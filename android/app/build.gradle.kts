@@ -176,12 +176,12 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.3.7")
 
     // Media3 / ExoPlayer for inline video playback
-    val media3Version = "1.4.1"
+    val media3Version = "1.9.0"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-ui:$media3Version")
 
     // QR code scanning via CameraX + ML Kit (bundled, no network needed).
-    val cameraxVersion = "1.4.1"
+    val cameraxVersion = "1.7.0"
     implementation("androidx.camera:camera-core:$cameraxVersion")
     implementation("androidx.camera:camera-camera2:$cameraxVersion")
     implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
