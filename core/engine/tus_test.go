@@ -356,6 +356,22 @@ func TestSyncUploads_TusInterruptThenResume(t *testing.T) {
 			data := tusPayload(10000)
 			item := enqueueFile(t, env.eng, env.dir, "big.mp4", data)
 
+			// What queue.db holds when the first PATCH arrives: the URL
+			// must already be on record before any byte is sent.
+			var urlAtFirstPatch []string
+			srv.mu.Lock()
+			q := env.q
+			srv.onPatch = func(http.ResponseWriter, *http.Request) bool {
+				var u string
+				_ = q.DB().QueryRow(`SELECT tus_upload_url FROM upload_queue WHERE id = ?`, item.ID).Scan(&u)
+				srv.mu.Lock()
+				urlAtFirstPatch = append(urlAtFirstPatch, u)
+				srv.onPatch = nil
+				srv.mu.Unlock()
+				return false
+			}
+			srv.mu.Unlock()
+
 			n, err := env.eng.SyncUploads(context.Background(), 10)
 			if err != nil || n != 0 {
 				t.Fatalf("first SyncUploads = %d, %v; want 0, nil", n, err)
@@ -366,6 +382,11 @@ func TestSyncUploads_TusInterruptThenResume(t *testing.T) {
 			}
 			assertNoInProgress(t, env.q)
 			saved := row.TusUploadURL
+			srv.mu.Lock()
+			if len(urlAtFirstPatch) != 1 || urlAtFirstPatch[0] != saved {
+				t.Errorf("tus_upload_url when the first PATCH arrived = %q, want %q", urlAtFirstPatch, saved)
+			}
+			srv.mu.Unlock()
 
 			if restart {
 				env.restart(t)
@@ -576,6 +597,61 @@ func TestSyncUploads_TusSavedUploadAlreadyComplete(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestSyncUploads_TusSecondOffsetMismatchFails: a 409, a re-HEAD and a
+// second 409 is a failed attempt: a retry is counted, the URL kept for the
+// next attempt, and no more than two PATCHes sent.
+func TestSyncUploads_TusSecondOffsetMismatchFails(t *testing.T) {
+	srv := newTusServer()
+	env := newTusEnv(t, srv)
+	data := tusPayload(3000)
+	item := enqueueFile(t, env.eng, env.dir, "racy.mp4", data)
+	path := srv.addUpload(int64(len(data)), data[:100])
+	if err := env.q.SetTusUploadURL(item.ID, env.ts.URL+path); err != nil {
+		t.Fatal(err)
+	}
+	srv.mu.Lock()
+	srv.staleHeads = 2 // both HEADs disagree with the PATCH answer
+	srv.mu.Unlock()
+
+	n, err := env.eng.SyncUploads(context.Background(), 10)
+	if err != nil || n != 0 {
+		t.Fatalf("SyncUploads = %d, %v; want 0, nil", n, err)
+	}
+	if st := srv.snap(); st.heads != 2 || fmt.Sprint(st.patchOffsets) != "[0 0]" || st.deletes != 0 || st.creates != 0 {
+		t.Errorf("heads=%d patches=%v deletes=%d creates=%d; want 2, [0 0], 0, 0", st.heads, st.patchOffsets, st.deletes, st.creates)
+	}
+	row := uploadRow(t, env.q, item.ID)
+	if row.Status != queue.UploadPending || row.RetryCount != 1 || row.TusUploadURL != env.ts.URL+path {
+		t.Fatalf("row = %s retries %d url %q; want PENDING, 1 retry, URL kept", row.Status, row.RetryCount, row.TusUploadURL)
+	}
+}
+
+// TestSyncUploads_TusURLNotPersisted: if the new upload's URL cannot be
+// recorded, no byte is sent, the upload is DELETEd so it does not hold a
+// partial-upload slot, and the row goes back without a retry.
+func TestSyncUploads_TusURLNotPersisted(t *testing.T) {
+	srv := newTusServer()
+	env := newTusEnv(t, srv)
+	item := enqueueFile(t, env.eng, env.dir, "nodb.mp4", tusPayload(3000))
+	if _, err := env.q.DB().Exec(`CREATE TRIGGER refuse_tus_url BEFORE UPDATE OF tus_upload_url ON upload_queue
+		WHEN NEW.tus_upload_url != '' BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := env.eng.SyncUploads(context.Background(), 10)
+	if err != nil || n != 0 {
+		t.Fatalf("SyncUploads = %d, %v; want 0, nil", n, err)
+	}
+	if st := srv.snap(); st.creates != 1 || len(st.patchOffsets) != 0 || fmt.Sprint(st.deleted) != "[u1]" {
+		t.Errorf("creates=%d patches=%v deleted=%v; want 1, none, [u1]", st.creates, st.patchOffsets, st.deleted)
+	}
+	row := uploadRow(t, env.q, item.ID)
+	if row.Status != queue.UploadPending || row.RetryCount != 0 || row.TusUploadURL != "" {
+		t.Fatalf("row = %s retries %d url %q; want PENDING, 0 retries, no URL", row.Status, row.RetryCount, row.TusUploadURL)
+	}
+	assertNoInProgress(t, env.q)
 }
 
 // TestSyncUploads_TusAuthFailureKeepsURL: a 401 on the PATCH stops the
