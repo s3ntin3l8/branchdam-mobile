@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -35,8 +36,8 @@ var (
 	// the upload is already complete. Ask TusOffset again.
 	ErrTusOffsetMismatch = errors.New("tus upload offset mismatch")
 	// ErrTusUploadRejected: invalid metadata, filename, path or hash (400),
-	// or a read-only target (403). Terminal for this upload: every retry
-	// fails the same way.
+	// a read-only target (403), or an upload over the size limit (413).
+	// Terminal for this upload: every retry fails the same way.
 	ErrTusUploadRejected = errors.New("tus upload rejected")
 	// ErrTusResultUnknown: the final PATCH succeeded, so the server has
 	// committed the bytes, but it sent no result headers (a recovered
@@ -275,15 +276,15 @@ func tusStatusError(method string, status int, body []byte) error {
 		ce.Cause = ErrTusUploadGone
 	case http.StatusConflict:
 		ce.Cause = ErrTusOffsetMismatch
-	case http.StatusBadRequest, http.StatusForbidden:
+	case http.StatusBadRequest, http.StatusForbidden, http.StatusRequestEntityTooLarge:
 		ce.Cause = ErrTusUploadRejected
 	}
 	return ce
 }
 
 // tusURL resolves an upload URL (absolute, or relative as a Location may
-// be) against the base URL, and refuses one on another host or scheme: the
-// request would carry X-API-Key there.
+// be) against the base URL, and refuses one on another host or scheme, or
+// outside the tus mount: the request would carry X-API-Key there.
 func (c *Client) tusURL(raw string) (string, error) {
 	base, err := url.Parse(c.baseURL)
 	if err != nil {
@@ -298,6 +299,13 @@ func (c *Client) tusURL(raw string) (string, error) {
 		return "", &ClientError{
 			Code:    CodeInvalidInput,
 			Message: fmt.Sprintf("tus upload URL %s is not on %s: refusing to send the API key there", u.Redacted(), base.Redacted()),
+		}
+	}
+	mount := strings.TrimRight(base.Path, "/") + tusPath
+	if !strings.HasPrefix(u.Path, mount+"/") || slices.Contains(strings.Split(u.Path, "/"), "..") {
+		return "", &ClientError{
+			Code:    CodeInvalidInput,
+			Message: fmt.Sprintf("tus upload URL %s is not under %s: refusing to send the API key there", u.Redacted(), mount),
 		}
 	}
 	return u.String(), nil

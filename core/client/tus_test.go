@@ -383,6 +383,7 @@ func TestTusStatusErrors(t *testing.T) {
 		{http.StatusConflict, ErrTusOffsetMismatch, CodeNetworkError},
 		{http.StatusBadRequest, ErrTusUploadRejected, CodeNetworkError},
 		{http.StatusForbidden, ErrTusUploadRejected, CodeNetworkError}, // not AUTH_FAILED
+		{http.StatusRequestEntityTooLarge, ErrTusUploadRejected, CodeNetworkError},
 		{http.StatusTooManyRequests, nil, CodeNetworkError},
 		{http.StatusServiceUnavailable, nil, CodeNetworkError},
 		{http.StatusUnauthorized, nil, CodeAuthFailed},
@@ -473,6 +474,60 @@ func TestTusRefusesOtherHost(t *testing.T) {
 	}
 	if hits != 0 {
 		t.Fatalf("the other host got %d requests carrying the API key", hits)
+	}
+}
+
+// TestTusCreateRefusesForeignLocation: a create answer whose Location
+// points at another host is not followed.
+func TestTusCreateRefusesForeignLocation(t *testing.T) {
+	var hits int
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++ }))
+	t.Cleanup(other.Close)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", other.URL+tusPath+"/u1")
+		w.WriteHeader(http.StatusCreated)
+	}))
+	t.Cleanup(srv.Close)
+	c := newTusClient(srv.URL)
+
+	uploadURL, err := c.TusCreate(context.Background(), 4, "a.jpg", UploadOptions{})
+	var ce *ClientError
+	if !errors.As(err, &ce) || ce.Code != CodeInvalidInput {
+		t.Fatalf("TusCreate = %q, %v; want CodeInvalidInput", uploadURL, err)
+	}
+	if hits != 0 {
+		t.Fatalf("the other host got %d requests", hits)
+	}
+}
+
+// TestTusRefusesPathOutsideMount: an upload URL on the right host but
+// outside the tus mount (another agent route) is refused before sending.
+func TestTusRefusesPathOutsideMount(t *testing.T) {
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++ }))
+	t.Cleanup(srv.Close)
+	c := newTusClient(srv.URL)
+	ctx := context.Background()
+
+	for _, target := range []string{
+		srv.URL + "/api/v1/agent/upload",
+		srv.URL + tusPath,
+		srv.URL + tusPath + "x/u1",
+		srv.URL + tusPath + "/%2e%2e/upload",
+		"/api/v1/agent/upload",
+	} {
+		if _, err := c.TusOffset(ctx, target); err == nil {
+			t.Errorf("TusOffset(%s) sent", target)
+		}
+		if _, err := c.TusPatch(ctx, target, strings.NewReader("data"), 0, 4, UploadOptions{}); err == nil {
+			t.Errorf("TusPatch(%s) sent", target)
+		}
+		if err := c.TusDelete(ctx, target); err == nil {
+			t.Errorf("TusDelete(%s) sent", target)
+		}
+	}
+	if hits != 0 {
+		t.Fatalf("the server got %d requests outside the tus mount", hits)
 	}
 }
 
