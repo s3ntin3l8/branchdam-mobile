@@ -47,6 +47,7 @@
 		A1000020 /* branchdam.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000020 /* branchdam.xcframework */; };
 		A1000021 /* branchdam.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = A2000020 /* branchdam.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		A1000022 /* BranchDamKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000022 /* BranchDamKeys.swift */; };
+		A1000023 /* PairingStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000023 /* PairingStatus.swift */; };
 		A1000101 /* ApplePairDetectorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000101 /* ApplePairDetectorTests.swift */; };
 		A1000102 /* AppleSafeSpaceManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000102 /* AppleSafeSpaceManagerTests.swift */; };
 		A1000103 /* AppleTrashSyncObserverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000103 /* AppleTrashSyncObserverTests.swift */; };
@@ -70,6 +71,7 @@
 		A1000111 /* PhotoKitObserverSerialTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000111 /* PhotoKitObserverSerialTests.swift */; };
 		A1000112 /* AppleKeychainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000112 /* AppleKeychainTests.swift */; };
 		A1000113 /* BranchDamKeysTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000113 /* BranchDamKeysTests.swift */; };
+		A1000115 /* PairingStatusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000115 /* PairingStatusTests.swift */; };
 		A1000120 /* branchdam.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000020 /* branchdam.xcframework */; };
 /* End PBXBuildFile section */
 
@@ -139,6 +141,7 @@
 		A2000019 /* AppleKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleKeychain.swift; sourceTree = "<group>"; };
 		A2000020 /* branchdam.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = branchdam.xcframework; sourceTree = "<group>"; };
 		A2000022 /* BranchDamKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BranchDamKeys.swift; sourceTree = "<group>"; };
+		A2000023 /* PairingStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingStatus.swift; sourceTree = "<group>"; };
 		A2000100 /* BranchDAMTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BranchDAMTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A2000101 /* ApplePairDetectorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplePairDetectorTests.swift; sourceTree = "<group>"; };
 		A2000102 /* AppleSafeSpaceManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSafeSpaceManagerTests.swift; sourceTree = "<group>"; };
@@ -163,6 +166,7 @@
 		A2000111 /* PhotoKitObserverSerialTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoKitObserverSerialTests.swift; sourceTree = "<group>"; };
 		A2000112 /* AppleKeychainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleKeychainTests.swift; sourceTree = "<group>"; };
 		A2000113 /* BranchDamKeysTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BranchDamKeysTests.swift; sourceTree = "<group>"; };
+		A2000115 /* PairingStatusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingStatusTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -220,6 +224,7 @@
 				A2000003 /* BranchDamCoreBridge.swift */,
 				A2000019 /* AppleKeychain.swift */,
 				A2000022 /* BranchDamKeys.swift */,
+				A2000023 /* PairingStatus.swift */,
 				11ADCA463051D1BC00D4BB7D /* AppleSyncLogger.swift */,
 			);
 			path = Core;
@@ -321,6 +326,7 @@
 				A2000111 /* PhotoKitObserverSerialTests.swift */,
 				A2000112 /* AppleKeychainTests.swift */,
 				A2000113 /* BranchDamKeysTests.swift */,
+				A2000115 /* PairingStatusTests.swift */,
 				B2000101 /* GalleryViewModelTests.swift */,
 				C2000101 /* LineageViewModelTests.swift */,
 				D2000101 /* SyncStatusViewModelTests.swift */,
@@ -430,6 +436,7 @@
 				11ADCA453051CF0100D4BB7D /* QrScanView.swift in Sources */,
 				A1000019 /* AppleKeychain.swift in Sources */,
 				A1000022 /* BranchDamKeys.swift in Sources */,
+				A1000023 /* PairingStatus.swift in Sources */,
 				A1000004 /* PhotoKitObserver.swift in Sources */,
 				A1000005 /* BackgroundSyncManager.swift in Sources */,
 				A1000006 /* ApplePairDetector.swift in Sources */,
@@ -482,6 +489,7 @@
 				A100010E /* QrPairingViewTests.swift in Sources */,
 				A1000112 /* AppleKeychainTests.swift in Sources */,
 				A1000113 /* BranchDamKeysTests.swift in Sources */,
+				A1000115 /* PairingStatusTests.swift in Sources */,
 				A100010F /* BackgroundSyncManagerCancelTests.swift in Sources */,
 				A1000110 /* AppleSafeSpaceManagerEligibleTests.swift in Sources */,
 				A1000111 /* PhotoKitObserverSerialTests.swift in Sources */,

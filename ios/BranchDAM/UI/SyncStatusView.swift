@@ -116,8 +116,24 @@ final class SyncStatusViewModel: ObservableObject {
         isTestingConnection = true
         connectionDiagnosticError = nil
         Task {
+            // Read the engine's URL before awaiting: the check probes the
+            // engine open now, and a Save and Connect that re-opens it on
+            // another server while the check runs must not get that other
+            // URL confirmed by this result. It differs from the stored URL
+            // after an unsaved edit of the field.
+            let testedServerUrl = BranchDamCoreBridge.shared.configuredBaseURL
             let err = await BranchDamCoreBridge.shared.testConnectionDetailedAsync()
             connectionDiagnosticError = err
+            // The probe runs later on the bridge's queue, so a re-open can
+            // still land between this read and the handshake: confirm only
+            // while the engine is still on the URL that was captured.
+            if err == nil,
+               BranchDamCoreBridge.shared.configuredBaseURL == testedServerUrl {
+                PairingStatus.confirmPairing(
+                    defaults: defaults,
+                    testedServerUrl: testedServerUrl
+                )
+            }
             isTestingConnection = false
         }
     }
@@ -170,13 +186,40 @@ final class SyncStatusViewModel: ObservableObject {
 
 public struct SyncStatusView: View {
     @StateObject private var viewModel = SyncStatusViewModel()
+    // Observed so the "Pair this device" card goes away as soon as a
+    // handshake confirms the configured URL.
+    @AppStorage(BranchDamKeys.serverUrl.rawValue) private var serverUrl = ""
+    @AppStorage(BranchDamKeys.pairedServerUrl.rawValue) private var pairedServerUrl = ""
 
     public init() {}
+
+    private var isPaired: Bool {
+        PairingStatus.isPaired(serverUrl: serverUrl, pairedServerUrl: pairedServerUrl)
+    }
 
     public var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    if !isPaired {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("Pair this device", systemImage: "link.badge.plus")
+                                .font(.headline)
+                            Text("This device isn't paired with a branchDAM server yet. Pair it in Settings by scanning the server's QR code to start syncing.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Button("Go to Settings") {
+                                NotificationCenter.default.post(name: .branchdamSwitchToSettings, object: nil)
+                            }
+                            .font(.caption.bold())
+                            .padding(.top, 2)
+                        }
+                        .padding()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(.secondarySystemBackground))
+                        .cornerRadius(12)
+                    }
+
                     if viewModel.needsRepair {
                         VStack(alignment: .leading, spacing: 8) {
                             Label("Re-pair this device", systemImage: "exclamationmark.triangle.fill")
@@ -222,7 +265,7 @@ public struct SyncStatusView: View {
                             .disabled(!viewModel.isEngineReady || viewModel.isTestingConnection)
                         }
 
-                        if !viewModel.isEngineReady {
+                        if !viewModel.isEngineReady && isPaired {
                             Text("Configure a server in Settings to initialize the engine.")
                                 .font(.caption)
                                 .foregroundColor(.secondary)

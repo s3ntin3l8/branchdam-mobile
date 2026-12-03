@@ -29,6 +29,17 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
   writes `BranchDamKeys.syncAuthFailedAt` on `AUTH_FAILED` and clears it on `.success`, `QrPairingView.handlePostConnect`
   also clears it after a successful re-pair (mirroring Android's connect-triggered immediate sync), and `SyncStatusViewModel`
   surfaces `needsRepair` as a "Re-pair this device" prompt linking to Settings (`QrPairingView`).
+- **Paired** (`Core/PairingStatus.swift`, mirroring Android's `PairingStatus.kt`) means a handshake succeeded against the
+  configured URL: `isPaired` is true only while `BranchDamKeys.pairedServerUrl` is non-blank and equals
+  `BranchDamKeys.serverUrl`, which Settings writes per keystroke, so a retyped URL reads as unpaired until it answers.
+  `QrPairingView.connectToServer` calls `invalidateIfServerChanged` first and `confirmPairing` only when
+  `testConnectionDetailedAsync()` returns nil after `initializeAsync` (`PairingResult.from`; an open engine alone is not
+  a pairing), as does the Sync tab's successful **Test Connection**; both confirm only the URL that was tested
+  (`confirmPairing(testedServerUrl:)`, the Sync tab passing `BranchDamCoreBridge.configuredBaseURL`, the URL the open
+  engine reaches, read before the check starts and confirmed only if the engine is still on it afterwards, so a concurrent re-open cannot swap it), so an unsaved edit of the
+  field is never confirmed. Settings' Connection page shows Connected only while the engine is open and `isPaired`
+  holds. `BranchDAMApp.init` runs `migrateIfNeeded` once, so an install that already had a URL counts as paired. While unpaired, the Sync tab shows a "Pair this device" card and
+  the Lineage tab a not-paired prompt, both observing the keys with `@AppStorage` and linking to Settings.
 - **Local IDs** are the bare `PHAsset.localIdentifier` (no `ph://`); a paired video child is `<id>/pairedVideo`.
 - **Background sync** is a `BGProcessingTask` (`com.branchdam.mobile.sync`) scheduled on entering the background and
   after pairing, and rescheduled when a run completes or expires (#305); any new exit path must call `scheduleBackgroundSync()`. Uploads run in the Go core's HTTP client; don't add a `URLSession`

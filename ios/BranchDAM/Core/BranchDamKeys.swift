@@ -102,6 +102,24 @@ public enum BranchDamKeys: String {
     /// removed on the next successful batch, and read by
     /// `SyncStatusViewModel` to prompt the user to re-pair.
     case syncAuthFailedAt = "branchdam_sync_auth_failed_at"
+
+    /// The server URL the device is configured with. Written per keystroke
+    /// by Settings' Server URL field (`@AppStorage`), read by
+    /// `BranchDamCoreBridge.startEngineIfNeeded` and `PairingStatus`.
+    /// iOS only: Android keeps its URL under `server_url`.
+    case serverUrl = "branchdam_server_url"
+
+    /// The server URL a handshake last succeeded against. Written by
+    /// `PairingStatus.confirmPairing` (Settings' connect, the Sync tab's
+    /// Test Connection) and `PairingStatus.migrateIfNeeded`, removed by
+    /// `PairingStatus.invalidateIfServerChanged`. The device counts as
+    /// paired only while it equals `serverUrl`.
+    case pairedServerUrl = "branchdam_paired_server_url"
+
+    /// Set once `PairingStatus.migrateIfNeeded` has run, so an install that
+    /// predates `pairedServerUrl` is confirmed only on its first launch of
+    /// the version that added it.
+    case pairedConfirmedMigrated = "branchdam_paired_confirmed_migrated"
 }
 
 extension BranchDamKeys {
@@ -120,5 +138,7 @@ extension BranchDamKeys {
         public static let THEME_MODE = "branchdam_theme_mode"
         public static let LAST_SYNC_TIME = "branchdam_last_sync_time"
         public static let SYNC_AUTH_FAILED_AT = "branchdam_sync_auth_failed_at"
+        public static let PAIRED_SERVER_URL = "branchdam_paired_server_url"
+        public static let PAIRED_CONFIRMED_MIGRATED = "branchdam_paired_confirmed_migrated"
     }
 }
