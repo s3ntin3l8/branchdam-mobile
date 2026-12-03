@@ -112,6 +112,9 @@ jobs:
     with:
       java-version: '21'
       android-ndk-version: '25.1.8937393'
+      # compileSdk is 37.1 (Compose 1.13 floor), so the reusable workflow's
+      # default (android-35 + android-37.0) is not enough.
+      android-sdk-packages: 'platform-tools platforms;android-35 platforms;android-37.1 build-tools;35.0.0 build-tools;36.0.0'
       xcode-version: '/Applications/Xcode_16.4.app/Contents/Developer'
       ios-scheme: 'BranchDamApp'
       ios-project: 'ios/BranchDamApp.xcodeproj'
@@ -127,7 +130,7 @@ jobs:
       - name: Set up Android SDK & NDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
-          packages: 'platform-tools platforms;android-37.0 build-tools;36.0.0 ndk;25.1.8937393'
+          packages: 'platform-tools platforms;android-37.1 build-tools;36.0.0 ndk;25.1.8937393'
 
       - name: Download Built AAR
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
