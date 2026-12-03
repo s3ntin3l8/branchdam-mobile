@@ -75,7 +75,6 @@ fun ImportSettingsScreen(
                 shape = MaterialTheme.shapes.large
             ) {
                 ListItem(
-                    headlineContent = { Text(stringResource(R.string.import_auto_import)) },
                     supportingContent = { Text(stringResource(R.string.import_auto_import_summary)) },
                     trailingContent = {
                         Switch(
@@ -89,7 +88,9 @@ fun ImportSettingsScreen(
                         onValueChange = { viewModel.setAutoImportEnabled(it) },
                     ),
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                )
+                ) {
+                    Text(stringResource(R.string.import_auto_import))
+                }
             }
 
             // Manual card import: opens the system folder picker. The
@@ -108,14 +109,15 @@ fun ImportSettingsScreen(
                 shape = MaterialTheme.shapes.large
             ) {
                 ListItem(
-                    headlineContent = { Text(stringResource(R.string.otg_import_from_card_title)) },
                     supportingContent = { Text(stringResource(R.string.otg_import_from_card_summary)) },
                     leadingContent = {
                         Icon(Icons.Default.SdCard, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     },
                     modifier = Modifier.clickable(onClick = pickCardFolder),
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                )
+                ) {
+                    Text(stringResource(R.string.otg_import_from_card_title))
+                }
             }
 
             // Included Gallery Folders Section
@@ -148,7 +150,6 @@ fun ImportSettingsScreen(
                     Column {
                         if (discoveredFolders.isEmpty()) {
                             ListItem(
-                                headlineContent = { Text(stringResource(R.string.import_camera_folder)) },
                                 supportingContent = { Text(stringResource(R.string.import_camera_folder_summary)) },
                                 leadingContent = {
                                     Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -157,12 +158,13 @@ fun ImportSettingsScreen(
                                     Switch(checked = true, onCheckedChange = null, enabled = false)
                                 },
                                 colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                            )
+                            ) {
+                                Text(stringResource(R.string.import_camera_folder))
+                            }
                         } else {
                             discoveredFolders.forEachIndexed { index, folder ->
                                 val isChecked = !noFoldersSelected && (includedFolders.isEmpty() || includedFolders.contains(folder))
                                 ListItem(
-                                    headlineContent = { Text(folder, fontWeight = FontWeight.Medium) },
                                     leadingContent = {
                                         Icon(
                                             Icons.Default.Folder,
@@ -185,7 +187,9 @@ fun ImportSettingsScreen(
                                         onValueChange = { viewModel.toggleFolderIncluded(folder, discoveredFolders) },
                                     ),
                                     colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                                )
+                                ) {
+                                    Text(folder, fontWeight = FontWeight.Medium)
+                                }
                                 if (index < discoveredFolders.size - 1) {
                                     HorizontalDivider(
                                         modifier = Modifier.padding(start = 56.dp),

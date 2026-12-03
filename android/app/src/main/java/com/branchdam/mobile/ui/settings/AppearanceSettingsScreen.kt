@@ -62,7 +62,6 @@ fun AppearanceSettingsScreen(
                     ThemeMode.entries.forEachIndexed { index, option ->
                         val selected = mode == option
                         ListItem(
-                            headlineContent = { Text(option.label()) },
                             leadingContent = {
                                 RadioButton(
                                     selected = selected,
@@ -75,7 +74,9 @@ fun AppearanceSettingsScreen(
                                 onClick = { viewModel.setThemeMode(option) },
                             ),
                             colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent)
-                        )
+                        ) {
+                            Text(option.label())
+                        }
                         if (index < ThemeMode.entries.size - 1) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 16.dp),

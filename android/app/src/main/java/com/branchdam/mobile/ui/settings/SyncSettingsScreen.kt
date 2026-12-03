@@ -63,7 +63,6 @@ fun SyncSettingsScreen(
             SettingsSubHeader(stringResource(R.string.sync_settings_network))
             SettingsCard {
                 ListItem(
-                    headlineContent = { Text(stringResource(R.string.sync_settings_mobile_data)) },
                     supportingContent = { Text(stringResource(R.string.sync_settings_mobile_data_summary)) },
                     trailingContent = {
                         // The whole row is the toggle (one TalkBack element
@@ -79,7 +78,9 @@ fun SyncSettingsScreen(
                         onValueChange = { viewModel.setSyncOnMobileData(it) },
                     ),
                     colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent)
-                )
+                ) {
+                    Text(stringResource(R.string.sync_settings_mobile_data))
+                }
             }
 
             Spacer(Modifier.height(24.dp))
@@ -126,7 +127,6 @@ fun SyncSettingsScreen(
             SettingsSubHeader(stringResource(R.string.sync_settings_battery))
             SettingsCard {
                 ListItem(
-                    headlineContent = { Text(stringResource(R.string.sync_settings_low_battery)) },
                     supportingContent = { Text(stringResource(R.string.sync_settings_low_battery_summary)) },
                     trailingContent = {
                         Switch(
@@ -140,7 +140,9 @@ fun SyncSettingsScreen(
                         onValueChange = { viewModel.setSyncOnBatteryOnly(it) },
                     ),
                     colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent)
-                )
+                ) {
+                    Text(stringResource(R.string.sync_settings_low_battery))
+                }
             }
         }
     }
