@@ -1145,6 +1145,17 @@ func (e *Engine) uploadViaTus(ctx, uploadCtx context.Context, file *os.File, ite
 				// already complete): HEAD again and PATCH once more.
 				repatched = true
 				continue
+			case isHashMismatch(err):
+				// The final PATCH committed every byte, so there is no
+				// partial upload left. If the server holds our content
+				// under our full hash, complete from that; otherwise
+				// tusFailed abandons the upload and the next attempt
+				// starts over.
+				if res, cerr := e.c.CheckContent(uploadCtx, item.FastHash, item.Blake3Hash); cerr == nil && res.Found && res.NodeUUID != "" {
+					slog.Info("engine: tus hash check failed but content check found the node",
+						"nodeUUID", res.NodeUUID, "localPath", item.LocalPath, "err", err)
+					return e.finishUpload(item, res.NodeUUID)
+				}
 			}
 		}
 		return e.tusFailed(ctx, uploadCtx, item, err, p)
@@ -1163,10 +1174,15 @@ func tusUploadUnusable(err error) bool {
 	return errors.As(err, &ce) && ce.Code == client.CodeInvalidInput
 }
 
+func isHashMismatch(err error) bool {
+	var ce *client.ClientError
+	return errors.As(err, &ce) && ce.Code == client.CodeHashMismatch
+}
+
 // tusFailed records a tus request that failed for good in this attempt.
 // A rejected upload is terminal for that upload, and a hash mismatch on
-// the final PATCH means the server committed bytes that are not ours:
-// either way it is deleted (freeing one of the device's partial upload
+// the final PATCH that check-content could not resolve means the server
+// committed bytes that are not ours: either way it is deleted (freeing one of the device's partial upload
 // slots) and its URL cleared, so the next attempt starts over. A gone
 // upload only loses its URL. Everything else keeps the URL for the next
 // attempt and is handled exactly as an UploadStream failure; once that
@@ -1174,10 +1190,8 @@ func tusUploadUnusable(err error) bool {
 // deleted too.
 func (e *Engine) tusFailed(ctx, uploadCtx context.Context, item *queue.UploadItem, err error, p SyncPolicy) (uploadOutcome, error) {
 	if !e.interrupted(ctx) && !client.IsAuthError(err) && item.TusUploadURL != "" {
-		var ce *client.ClientError
 		switch {
-		case errors.Is(err, client.ErrTusUploadRejected),
-			errors.As(err, &ce) && ce.Code == client.CodeHashMismatch:
+		case errors.Is(err, client.ErrTusUploadRejected), isHashMismatch(err):
 			e.abandonTusUpload(uploadCtx, item)
 		case errors.Is(err, client.ErrTusUploadGone):
 			if cerr := e.clearTusURL(item); cerr != nil {

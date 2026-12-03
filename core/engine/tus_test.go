@@ -805,6 +805,86 @@ func TestSyncUploads_TusTouchedFileKeepsUpload(t *testing.T) {
 	assertCompletedWithNode(t, env.q, item, "local:touched.mp4", "tus-node-"+strings.TrimPrefix(path, tusMount+"/"))
 }
 
+// TestSyncUploads_TusDedupCompletes: a final PATCH the server answers as
+// DEDUPLICATED (with the existing node and a matching hash) completes the
+// row through the same path as an upload: both the upload row and the
+// local media row carry the node, and the URL is cleared.
+func TestSyncUploads_TusDedupCompletes(t *testing.T) {
+	srv := newTusServer()
+	data := tusPayload(2200)
+	srv.onPatch = func(w http.ResponseWriter, r *http.Request) bool {
+		n, _ := io.Copy(io.Discard, r.Body)
+		w.Header().Set("Upload-Offset", strconv.FormatInt(n, 10))
+		w.Header().Set("X-Node-Uuid", "existing-node")
+		w.Header().Set("X-Blake3-Hash", blake3Hex(data))
+		w.Header().Set("X-Upload-Status", "DEDUPLICATED")
+		w.WriteHeader(http.StatusNoContent)
+		return true
+	}
+	env := newTusEnv(t, srv)
+	item := enqueueFile(t, env.eng, env.dir, "dup.mp4", data)
+
+	n, err := env.eng.SyncUploads(context.Background(), 10)
+	if err != nil || n != 1 {
+		t.Fatalf("SyncUploads = %d, %v; want 1", n, err)
+	}
+	assertCompletedWithNode(t, env.q, item, "local:dup.mp4", "existing-node")
+}
+
+// TestSyncUploads_TusHashMismatchResolvedByContentCheck: a final PATCH
+// whose X-Blake3-Hash does not match leaves no partial upload to resume.
+// When check-content then finds our full hash with a node, the row
+// completes from that, and the finalized upload is not DELETEd.
+func TestSyncUploads_TusHashMismatchResolvedByContentCheck(t *testing.T) {
+	srv := newTusServer()
+	srv.onPatch = func(w http.ResponseWriter, r *http.Request) bool {
+		n, _ := io.Copy(io.Discard, r.Body)
+		w.Header().Set("Upload-Offset", strconv.FormatInt(n, 10))
+		w.Header().Set("X-Node-Uuid", "mismatch-node")
+		w.Header().Set("X-Blake3-Hash", strings.Repeat("0", 64))
+		w.WriteHeader(http.StatusNoContent)
+		return true
+	}
+	srv.checkContent = func(n int) client.ContentCheckResult {
+		if n == 1 { // the pre-screen
+			return client.ContentCheckResult{}
+		}
+		return client.ContentCheckResult{Found: true, NodeUUID: "found-node"}
+	}
+	env := newTusEnv(t, srv)
+	item := enqueueFile(t, env.eng, env.dir, "mismatch.mp4", tusPayload(2100))
+
+	n, err := env.eng.SyncUploads(context.Background(), 10)
+	if err != nil || n != 1 {
+		t.Fatalf("SyncUploads = %d, %v; want 1", n, err)
+	}
+	if st := srv.snap(); st.deletes != 0 || st.checkCalls != 2 {
+		t.Errorf("deletes=%d checkCalls=%d; want 0, 2", st.deletes, st.checkCalls)
+	}
+	assertCompletedWithNode(t, env.q, item, "local:mismatch.mp4", "found-node")
+}
+
+// TestSyncUploads_TusForeignHostURLRecreated: a saved URL on another host
+// (as after re-pairing with a different server) is refused by the client
+// without a request; the URL is cleared and a fresh upload created here.
+func TestSyncUploads_TusForeignHostURLRecreated(t *testing.T) {
+	srv := newTusServer()
+	env := newTusEnv(t, srv)
+	item := enqueueFile(t, env.eng, env.dir, "repaired.mov", tusPayload(3300))
+	if err := env.q.SetTusUploadURL(item.ID, "https://other.invalid"+tusMount+"/u9"); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := env.eng.SyncUploads(context.Background(), 10)
+	if err != nil || n != 1 {
+		t.Fatalf("SyncUploads = %d, %v; want 1", n, err)
+	}
+	if st := srv.snap(); st.heads != 0 || st.creates != 1 || fmt.Sprint(st.patchOffsets) != "[0]" {
+		t.Errorf("heads=%d creates=%d patches=%v; want 0, 1, [0]", st.heads, st.creates, st.patchOffsets)
+	}
+	assertCompletedWithNode(t, env.q, item, "local:repaired.mov", "tus-node-u1")
+}
+
 // TestSyncUploads_BelowTusThresholdUsesStream: a file under the threshold
 // goes to /api/v1/agent/upload and no tus request is made.
 func TestSyncUploads_BelowTusThresholdUsesStream(t *testing.T) {
