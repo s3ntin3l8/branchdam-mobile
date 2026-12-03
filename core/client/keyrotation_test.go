@@ -176,7 +176,7 @@ func (rs *rotationServer) serve(w http.ResponseWriter, r *http.Request) {
 
 	// The signature must be made with the same key the request presents
 	// (uploads are not signed).
-	if r.URL.Path != "/api/v1/agent/upload" {
+	if r.URL.Path != "/api/v1/agent/upload" && !strings.HasPrefix(r.URL.Path, tusPath) {
 		want := signRequest(key, r.Method, r.URL.RequestURI(), r.Header.Get("X-Nonce"), r.Header.Get("X-Timestamp"), body)
 		if r.Header.Get("X-Signature") != want {
 			rs.t.Errorf("%s: X-Signature not made with the presented key", r.URL.Path)
@@ -222,6 +222,9 @@ func (rs *rotationServer) serve(w http.ResponseWriter, r *http.Request) {
 	case "/api/v1/agent/upload":
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"nodeUuid":"n"}`))
+	case tusPath + "/u1":
+		w.Header().Set("Upload-Offset", "0")
+		w.WriteHeader(http.StatusOK)
 	default:
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = w.Write([]byte(`{"eventId":"e"}`))
