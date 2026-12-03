@@ -35,6 +35,15 @@
 "Set Up Later" = "Set Up Later";
 "branchDAM logo" = "branchDAM logo";
 
+/* Onboarding: Pair page (WelcomeView); %@ is the server URL */
+"Pair with Your Server" = "Pair with Your Server";
+"Scan the pairing QR code your branchDAM server shows, or enter its address and API key." = "Scan the pairing QR code your branchDAM server shows, or enter its address and API key.";
+"Enter Manually" = "Enter Manually";
+"Pair Later" = "Pair Later";
+"Retry" = "Retry";
+"Continue" = "Continue";
+"Connected to %@" = "Connected to %@";
+
 /* Lineage audit */
 "Lineage Audit" = "Lineage Audit";
 "Lineage Triage Complete" = "Lineage Triage Complete";
