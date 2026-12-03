@@ -33,21 +33,53 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         DiscoveredAsset(localIdentifier: id, filename: "IMG_\(id.prefix(4)).HEIC", creationDateUnix: unix)
     }
 
+    /// One poll of the wait budget: 750 of them make up the 15 s default, and a
+    /// passing wait still returns as soon as its completion arrives.
+    private static let waitSlice: TimeInterval = 0.02
+
+    /// Waits up to `timeout` of *running* time for `start` to call its
+    /// completion, and reports whether it arrived (failing the test when the
+    /// budget is spent). The budget is spent in slices this thread actually
+    /// runs in, not in wall-clock seconds. CI (#284) left the test host
+    /// unscheduled between 17.3 s and 24.8 s on the two runs this suite failed,
+    /// while a sibling test in the same process that waits for nothing at all
+    /// recorded 29.7 s and 35.2 s -- so a wall-clock deadline expired on the
+    /// stall itself, not because the import queue dropped the work: the queue
+    /// ran as soon as the host was scheduled again. Time the process is not
+    /// running now costs at most one slice, while a completion that never comes
+    /// still spends the whole budget and fails.
+    @discardableResult
+    private func waitForRunningTime(
+        _ what: String,
+        timeout: TimeInterval = 15.0,
+        _ start: (@escaping @Sendable () -> Void) -> Void
+    ) -> Bool {
+        let done = DispatchSemaphore(value: 0)
+        start { done.signal() }
+        for _ in 0..<max(1, Int((timeout / Self.waitSlice).rounded())) {
+            // A signal that lands while this thread is descheduled is kept by
+            // the semaphore, so it cannot be missed on the way out of a stall.
+            if done.wait(timeout: .now() + Self.waitSlice) == .success {
+                return true
+            }
+        }
+        XCTFail("\(what) did not complete within \(timeout)s of running time")
+        return false
+    }
+
     private func run(
         _ notifier: AppleCameraRollImportNotifier,
         _ action: AppleCameraRollImportNotifier.Action,
         stagedBefore: Int64 = .max,
-        // Generous: a loaded CI simulator can starve the import queue for seconds (see #267);
-        // a passing run still returns as soon as the action completes.
         timeout: TimeInterval = 15.0
     ) -> Bool {
-        let done = expectation(description: "action handled")
         let handled = HandledFlag()
-        notifier.handleAction(action, stagedBeforeUnix: stagedBefore) { ok in
-            handled.value = ok
-            done.fulfill()
+        waitForRunningTime("\(action)", timeout: timeout) { complete in
+            notifier.handleAction(action, stagedBeforeUnix: stagedBefore) { ok in
+                handled.value = ok
+                complete()
+            }
         }
-        wait(for: [done], timeout: timeout)
         return handled.value
     }
 
@@ -229,6 +261,19 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         XCTAssertEqual(afterImport.first?.0, .later)
     }
 
+    func testGalleryImportOfAnAssetWhoseStagingFailsQueuesNothing() async {
+        // The same staging-failure path as above, driven without any wall-clock
+        // wait: `importAssets` suspends until the import finishes, so the only
+        // thing a starved CI host can do to this test is make it slower (#284).
+        let notifier = makeNotifier(failing: ["G/L0/005"])
+        let item = PendingImportItem(localId: "G/L0/005", filename: "g.heic", capturedAtUnix: 1, createdAtUnix: 0)
+
+        let queued = await notifier.importAssets([item])
+
+        XCTAssertEqual(queued, 0)
+        XCTAssertTrue(engine.enqueued.isEmpty, "an asset whose staging failed is not in the upload queue")
+    }
+
     func testSkipSuppressesAndScansDoNotReofferTheAsset() {
         let notifier = makeNotifier()
         _ = notifier.stagePendingAsset(asset("A/L0/001"))
@@ -270,13 +315,13 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         _ = engine.stagePendingImport(PendingImportItem(localId: "A/L0/001", filename: "a.heic", capturedAtUnix: 1, createdAtUnix: 1))
         let notifier = makeNotifier()
 
-        let done = expectation(description: "imported")
         let count = HandledCount()
-        notifier.importAllPending { queued in
-            count.value = queued
-            done.fulfill()
+        waitForRunningTime("importAllPending") { complete in
+            notifier.importAllPending { queued in
+                count.value = queued
+                complete()
+            }
         }
-        wait(for: [done], timeout: 15.0)
 
         XCTAssertEqual(count.value, 1)
         XCTAssertEqual(engine.enqueued.map { $0.localID }, ["A/L0/001"])
