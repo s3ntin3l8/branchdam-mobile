@@ -70,13 +70,6 @@ fun SyncStatusScreen(
                         )
                     ) {
                         ListItem(
-                            headlineContent = {
-                                Text(
-                                    stringResource(R.string.unpaired_title),
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                )
-                            },
                             supportingContent = {
                                 Text(
                                     stringResource(R.string.unpaired_sync_body),
@@ -92,7 +85,13 @@ fun SyncStatusScreen(
                                 )
                             },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                        )
+                        ) {
+                            Text(
+                                stringResource(R.string.unpaired_title),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
                         FilledTonalButton(
                             onClick = onPairDevice,
                             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp).fillMaxWidth(),
@@ -111,15 +110,6 @@ fun SyncStatusScreen(
                     )
                 ) {
                     ListItem(
-                        headlineContent = {
-                            Text(
-                                text = stringResource(if (uiState.isServerReachable) R.string.settings_connected else R.string.sync_server_unreachable),
-                                fontWeight = FontWeight.Bold,
-                                color = if (uiState.isServerReachable)
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                else MaterialTheme.colorScheme.onErrorContainer
-                            )
-                        },
                         supportingContent = {
                             if (!uiState.isServerReachable) {
                                 val errorDetail = uiState.connectionError ?: stringResource(if (uiState.isConnected) R.string.sync_handshake_failed else R.string.sync_engine_not_initialized)
@@ -135,7 +125,15 @@ fun SyncStatusScreen(
                             PulsingConnectionDot(isReachable = uiState.isServerReachable)
                         },
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                    )
+                    ) {
+                        Text(
+                            text = stringResource(if (uiState.isServerReachable) R.string.settings_connected else R.string.sync_server_unreachable),
+                            fontWeight = FontWeight.Bold,
+                            color = if (uiState.isServerReachable)
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
                 }
 
                 // Active Upload Card (Option 1 - Real-time progress & speed)
@@ -225,56 +223,55 @@ fun SyncStatusScreen(
                 ) {
                     Column {
                         ListItem(
-                            headlineContent = { Text(uiState.workerState, fontWeight = FontWeight.SemiBold) },
                             overlineContent = { Text(stringResource(R.string.sync_worker_state)) },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                        )
+                        ) {
+                            Text(uiState.workerState, fontWeight = FontWeight.SemiBold)
+                        }
                         HorizontalDivider(
                             modifier = Modifier.padding(horizontal = 16.dp),
                             thickness = 0.5.dp,
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                         )
                         ListItem(
-                            headlineContent = {
-                                Text(
-                                    text = if (uiState.pendingUploadsCount == 0L) {
-                                        stringResource(R.string.sync_all_backed_up)
-                                    } else {
-                                        quantityStringResource(
-                                            R.plurals.sync_pending_uploads,
-                                            uiState.pendingUploadsCount.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
-                                            uiState.pendingUploadsCount,
-                                        )
-                                    },
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            },
                             overlineContent = { Text(stringResource(R.string.sync_pending_uploads_label)) },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                        )
+                        ) {
+                            Text(
+                                text = if (uiState.pendingUploadsCount == 0L) {
+                                    stringResource(R.string.sync_all_backed_up)
+                                } else {
+                                    quantityStringResource(
+                                        R.plurals.sync_pending_uploads,
+                                        uiState.pendingUploadsCount.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                                        uiState.pendingUploadsCount,
+                                    )
+                                },
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                         HorizontalDivider(
                             modifier = Modifier.padding(horizontal = 16.dp),
                             thickness = 0.5.dp,
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                         )
                         ListItem(
-                            headlineContent = {
-                                Text(
-                                    text = if (uiState.lastSyncTime > 0) {
-                                        DateUtils.getRelativeTimeSpanString(
-                                            uiState.lastSyncTime,
-                                            System.currentTimeMillis(),
-                                            DateUtils.MINUTE_IN_MILLIS,
-                                        ).toString()
-                                    } else {
-                                        stringResource(R.string.sync_never_synced)
-                                    },
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            },
                             overlineContent = { Text(stringResource(R.string.sync_last_sync)) },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                        )
+                        ) {
+                            Text(
+                                text = if (uiState.lastSyncTime > 0) {
+                                    DateUtils.getRelativeTimeSpanString(
+                                        uiState.lastSyncTime,
+                                        System.currentTimeMillis(),
+                                        DateUtils.MINUTE_IN_MILLIS,
+                                    ).toString()
+                                } else {
+                                    stringResource(R.string.sync_never_synced)
+                                },
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }

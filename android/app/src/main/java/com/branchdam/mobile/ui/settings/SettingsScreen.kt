@@ -97,14 +97,6 @@ fun SettingsScreen(
                         shape = MaterialTheme.shapes.medium
                     ) {
                         ListItem(
-                            headlineContent = {
-                                Text(
-                                    text = stringResource(if (isConnected) R.string.settings_connected else R.string.settings_disconnected),
-                                    color = if (isConnected) MaterialTheme.colorScheme.primary
-                                           else MaterialTheme.colorScheme.error,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            },
                             supportingContent = {
                                 if (serverUrl.isNotBlank()) {
                                     Text(
@@ -126,7 +118,14 @@ fun SettingsScreen(
                                 )
                             },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                        )
+                        ) {
+                            Text(
+                                text = stringResource(if (isConnected) R.string.settings_connected else R.string.settings_disconnected),
+                                color = if (isConnected) MaterialTheme.colorScheme.primary
+                                       else MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
 
                     if (SettingsViewModel.shouldShowRepairPrompt(repairDeadlineUnix, System.currentTimeMillis())) {
@@ -286,13 +285,6 @@ private fun RepairPromptCard(deadlineUnix: Long, onClick: () -> Unit) {
         shape = MaterialTheme.shapes.medium
     ) {
         ListItem(
-            headlineContent = {
-                Text(
-                    text = stringResource(R.string.settings_repair_before, deadline),
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    fontWeight = FontWeight.Bold
-                )
-            },
             supportingContent = {
                 Text(
                     text = stringResource(R.string.settings_repair_before_detail),
@@ -310,7 +302,13 @@ private fun RepairPromptCard(deadlineUnix: Long, onClick: () -> Unit) {
             },
             modifier = Modifier.clickable(onClick = onClick),
             colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-        )
+        ) {
+            Text(
+                text = stringResource(R.string.settings_repair_before, deadline),
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                fontWeight = FontWeight.Bold
+            )
+        }
     }
 }
 
@@ -351,7 +349,6 @@ private fun SettingsCategoryRow(
     onClick: () -> Unit,
 ) {
     ListItem(
-        headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
         supportingContent = { Text(subtitle, maxLines = 1) },
         leadingContent = {
             Surface(
@@ -381,7 +378,9 @@ private fun SettingsCategoryRow(
             .fillMaxWidth()
             .clickable(onClick = onClick),
         colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-    )
+    ) {
+        Text(title, fontWeight = FontWeight.Medium)
+    }
 }
 
 @Preview(showBackground = true)
