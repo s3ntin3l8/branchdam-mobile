@@ -92,10 +92,17 @@ public enum BranchDamKeys: String {
     case lastSyncTime = "branchdam_last_sync_time"
 
     /// Whether the user has finished the first-run Welcome screen, by
-    /// granting camera-roll access or tapping "Set Up Later". Written by
-    /// `WelcomeView`, read by `BranchDAMApp` to skip the screen on launch.
-    /// iOS only: Android's onboarding is a separate flow.
+    /// leaving its Pair page (Continue after connecting, or "Pair Later").
+    /// Written by `WelcomeView`, read by `BranchDAMApp` to skip the screen
+    /// on launch. iOS only: Android's onboarding is a separate flow.
     case onboardingCompleted = "branchdam_onboarding_completed"
+
+    /// Set when the Welcome screen first appears and removed once
+    /// onboarding completes, so a camera-roll grant or a server URL made
+    /// during onboarding does not skip the Pair page the way an existing
+    /// install's grant or URL does (`OnboardingState.shouldSkipWelcome`).
+    /// iOS only.
+    case onboardingStarted = "branchdam_onboarding_started"
 
     /// Timestamp (seconds since epoch) when a sync batch failed with
     /// `AUTH_FAILED`. Written by `BackgroundSyncManager.recordOutcome`,
@@ -104,7 +111,8 @@ public enum BranchDamKeys: String {
     case syncAuthFailedAt = "branchdam_sync_auth_failed_at"
 
     /// The server URL the device is configured with. Written per keystroke
-    /// by Settings' Server URL field (`@AppStorage`), read by
+    /// by the connection form's Server URL field (`@AppStorage`) and by
+    /// `PairingController.pair`, read by
     /// `BranchDamCoreBridge.startEngineIfNeeded` and `PairingStatus`.
     /// iOS only: Android keeps its URL under `server_url`.
     case serverUrl = "branchdam_server_url"

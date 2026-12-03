@@ -26,13 +26,14 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
 - **Errors:** `coreErrorCode(_:)` (`Core/BranchDamCoreBridge.swift`) parses the error code from `branchdam: <CODE>: ...`
   messages (skill §5) with the same pattern and meanings as Android; never infer anything from other message text.
   `syncBatchOutcome` returns `SyncBatchOutcome` (`.success` / `.failed(code:)`); `BackgroundSyncManager.recordOutcome`
-  writes `BranchDamKeys.syncAuthFailedAt` on `AUTH_FAILED` and clears it on `.success`, `QrPairingView.handlePostConnect`
+  writes `BranchDamKeys.syncAuthFailedAt` on `AUTH_FAILED` and clears it on `.success`, `PairingPostConnect.run` (`UI/ConnectionForm.swift`)
   also clears it after a successful re-pair (mirroring Android's connect-triggered immediate sync), and `SyncStatusViewModel`
   surfaces `needsRepair` as a "Re-pair this device" prompt linking to Settings (`QrPairingView`).
 - **Paired** (`Core/PairingStatus.swift`, mirroring Android's `PairingStatus.kt`) means a handshake succeeded against the
   configured URL: `isPaired` is true only while `BranchDamKeys.pairedServerUrl` is non-blank and equals
   `BranchDamKeys.serverUrl`, which Settings writes per keystroke, so a retyped URL reads as unpaired until it answers.
-  `QrPairingView.connectToServer` calls `invalidateIfServerChanged` first and `confirmPairing` only when
+  `PairingController.pair` (`UI/ConnectionForm.swift`, which Settings and the onboarding Pair page share) calls
+  `invalidateIfServerChanged` first and `confirmPairing` only when
   `testConnectionDetailedAsync()` returns nil after `initializeAsync` (`PairingResult.from`; an open engine alone is not
   a pairing), as does the Sync tab's successful **Test Connection**; both confirm only the URL that was tested
   (`confirmPairing(testedServerUrl:)`, the Sync tab passing `BranchDamCoreBridge.configuredBaseURL`, the URL the open
@@ -52,7 +53,17 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
 
 ## First run
 
-`BranchDAMApp` shows `WelcomeView` only until onboarding is done: `OnboardingState` (`BranchDamKeys.onboardingCompleted`,
-written when access is granted or **Set Up Later** is tapped) or an already `.authorized`/`.limited` photo status skips
-it. On `.denied`/`.restricted` the Welcome screen shows the banner's wording and an **Open Settings** button instead of
-the grant button. The banner's Grant action reports the re-read status to `ContentView` so the banner clears at once.
+`BranchDAMApp` shows `WelcomeView` until onboarding is done (`OnboardingState.shouldSkipWelcome`). It skips it once
+`BranchDamKeys.onboardingCompleted` is set, or for an existing install, one that never started this onboarding, with an
+already `.authorized`/`.limited` photo status or a stored server URL. `WelcomeView` writes
+`BranchDamKeys.onboardingStarted` when it appears, so a grant (or a URL typed on the Pair page) during onboarding never
+swaps it for the tabs early. On `.denied`/`.restricted` the photo step shows the banner's wording and an **Open
+Settings** button instead of the grant button. The banner's Grant action reports the re-read status to `ContentView` so
+the banner clears at once.
+
+After the photo step (granted, limited, or **Set Up Later**) `OnboardingFlow` shows the Pair page, mirroring Android's
+`PairPage`: **Scan QR Code** (`QrScanSheet`), **Enter Manually** (the `ConnectionForm` Settings uses, in a sheet) and
+**Pair Later**. A `PairingController` drives it: Idle (the actions) → Connecting (spinner) → Connected ("Connected to
+<server>", **Continue**) or Failed (the message, **Retry**, and the actions again with Scan no longer primary).
+`OnboardingState.markCompleted()` runs only when the user leaves the Pair page (Continue or Pair Later), never from the
+photo step.

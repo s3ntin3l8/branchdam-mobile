@@ -48,6 +48,94 @@ final class WelcomeViewTests: XCTestCase {
         XCTAssertFalse(OnboardingState.shouldSkipWelcome(status: .restricted, defaults: defaults))
     }
 
+    func testStartedKeyRawValue() {
+        XCTAssertEqual(BranchDamKeys.onboardingStarted.rawValue, "branchdam_onboarding_started")
+    }
+
+    // MARK: - Skip rule
+
+    func testDoesNotSkipMidOnboardingAfterAGrant() {
+        OnboardingState.markStarted(defaults: defaults)
+        XCTAssertFalse(OnboardingState.shouldSkipWelcome(status: .authorized, defaults: defaults))
+        XCTAssertFalse(OnboardingState.shouldSkipWelcome(status: .limited, defaults: defaults))
+    }
+
+    func testDoesNotSkipMidOnboardingAfterAURLIsEntered() {
+        // The Pair page's form writes the URL per keystroke.
+        OnboardingState.markStarted(defaults: defaults)
+        defaults.set("https://dam.example.com", forKey: BranchDamKeys.serverUrl.rawValue)
+        XCTAssertFalse(OnboardingState.shouldSkipWelcome(status: .authorized, defaults: defaults))
+    }
+
+    func testStillSkipsForAnExistingInstallWithGrantedAccess() {
+        // Access granted by an earlier version; this onboarding never started.
+        XCTAssertTrue(OnboardingState.shouldSkipWelcome(status: .authorized, defaults: defaults))
+        XCTAssertTrue(OnboardingState.shouldSkipWelcome(status: .limited, defaults: defaults))
+    }
+
+    func testStillSkipsForAnExistingInstallWithAStoredServerUrl() {
+        defaults.set("https://dam.example.com", forKey: BranchDamKeys.serverUrl.rawValue)
+        XCTAssertTrue(OnboardingState.shouldSkipWelcome(status: .notDetermined, defaults: defaults))
+        XCTAssertTrue(OnboardingState.shouldSkipWelcome(status: .denied, defaults: defaults))
+    }
+
+    func testBlankStoredServerUrlDoesNotSkip() {
+        defaults.set("  ", forKey: BranchDamKeys.serverUrl.rawValue)
+        XCTAssertFalse(OnboardingState.shouldSkipWelcome(status: .notDetermined, defaults: defaults))
+    }
+
+    func testStillSkipsOnceMarkCompletedRan() {
+        OnboardingState.markStarted(defaults: defaults)
+        OnboardingState.markCompleted(defaults: defaults)
+        XCTAssertTrue(OnboardingState.shouldSkipWelcome(status: .notDetermined, defaults: defaults))
+        XCTAssertTrue(OnboardingState.shouldSkipWelcome(status: .authorized, defaults: defaults))
+        XCTAssertFalse(OnboardingState.isInProgress(defaults: defaults))
+    }
+
+    func testMarkStartedAfterCompletionDoesNotReopenOnboarding() {
+        OnboardingState.markCompleted(defaults: defaults)
+        OnboardingState.markStarted(defaults: defaults)
+        XCTAssertFalse(OnboardingState.isInProgress(defaults: defaults))
+        XCTAssertTrue(OnboardingState.shouldSkipWelcome(status: .authorized, defaults: defaults))
+    }
+
+    // MARK: - Flow
+
+    @MainActor
+    func testPhotoAccessStepAloneDoesNotMarkCompleted() {
+        let flow = OnboardingFlow(defaults: defaults)
+        flow.begin()
+        flow.photoAccessFinished()
+
+        XCTAssertEqual(flow.step, .pair)
+        XCTAssertFalse(OnboardingState.isCompleted(defaults: defaults))
+        XCTAssertTrue(OnboardingState.isInProgress(defaults: defaults))
+        // So the app does not swap to the tabs before the Pair page shows.
+        XCTAssertFalse(OnboardingState.shouldSkipWelcome(status: .authorized, defaults: defaults))
+    }
+
+    @MainActor
+    func testLeavingThePairPageMarksCompleted() {
+        let flow = OnboardingFlow(defaults: defaults)
+        flow.begin()
+        flow.photoAccessFinished()
+        flow.leavePairPage()
+
+        XCTAssertEqual(flow.step, .finished)
+        XCTAssertTrue(OnboardingState.isCompleted(defaults: defaults))
+        XCTAssertTrue(OnboardingState.shouldSkipWelcome(status: .notDetermined, defaults: defaults))
+    }
+
+    @MainActor
+    func testPhotoAccessFinishedDoesNotLeaveAFinishedFlow() {
+        let flow = OnboardingFlow(defaults: defaults)
+        flow.begin()
+        flow.photoAccessFinished()
+        flow.leavePairPage()
+        flow.photoAccessFinished()
+        XCTAssertEqual(flow.step, .finished)
+    }
+
     func testAccessStateMapping() {
         XCTAssertEqual(WelcomeAccessState(.notDetermined), .needsRequest)
         XCTAssertEqual(WelcomeAccessState(.denied), .denied)
