@@ -192,7 +192,7 @@ fun ImportSettingsScreen(
                                 }
                                 if (index < discoveredFolders.size - 1) {
                                     HorizontalDivider(
-                                        modifier = Modifier.padding(start = 56.dp),
+                                        modifier = Modifier.padding(start = 52.dp),
                                         thickness = 0.5.dp,
                                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                                     )
