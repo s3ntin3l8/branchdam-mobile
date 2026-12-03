@@ -453,3 +453,99 @@ func TestRecordLocalMediaWithBaseline(t *testing.T) {
 		t.Fatalf("after re-record without baseline = %+v", m)
 	}
 }
+
+// TestOpen_MigratesUploadQueueWithoutTusURL: a database from before the
+// tus_upload_url column gains it on Open, and its rows read back with no
+// URL.
+func TestOpen_MigratesUploadQueueWithoutTusURL(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "old.db")
+	old, err := sql.Open("sqlite", "file:"+dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	if _, err := old.Exec(`
+	CREATE TABLE upload_queue (
+	    id INTEGER PRIMARY KEY AUTOINCREMENT,
+	    local_path TEXT NOT NULL, target_filename TEXT NOT NULL,
+	    target_dir TEXT NOT NULL DEFAULT '', fast_hash TEXT NOT NULL DEFAULT '',
+	    blake3_hash TEXT NOT NULL DEFAULT '', camera_model TEXT NOT NULL DEFAULT '',
+	    source_path_hash TEXT NOT NULL DEFAULT '',
+	    size_bytes INTEGER NOT NULL DEFAULT 0, captured_at_unix INTEGER NOT NULL DEFAULT 0,
+	    status TEXT NOT NULL DEFAULT 'PENDING', retry_count INTEGER NOT NULL DEFAULT 0,
+	    last_attempt_unix INTEGER NOT NULL DEFAULT 0, error_msg TEXT NOT NULL DEFAULT '',
+	    node_uuid TEXT NOT NULL DEFAULT '', created_at_unix INTEGER NOT NULL,
+	    updated_at_unix INTEGER NOT NULL, mtime_unix_nano INTEGER NOT NULL DEFAULT 0);
+	INSERT INTO upload_queue (local_path, target_filename, blake3_hash, size_bytes, created_at_unix, updated_at_unix)
+	VALUES ('/sdcard/old.mp4', 'old.mp4', 'b3-old', 42, 1, 1);`); err != nil {
+		t.Fatalf("create old schema: %v", err)
+	}
+	_ = old.Close()
+
+	q, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open old db: %v", err)
+	}
+	t.Cleanup(func() { _ = q.Close() })
+	var n int
+	if err := q.DB().QueryRow(`SELECT COUNT(*) FROM pragma_table_info('upload_queue') WHERE name = 'tus_upload_url'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("tus_upload_url column after Open: count %d, %v", n, err)
+	}
+	item, err := q.GetUploadItem(1)
+	if err != nil {
+		t.Fatalf("GetUploadItem: %v", err)
+	}
+	if item.TusUploadURL != "" || item.SizeBytes != 42 {
+		t.Fatalf("migrated row = %+v", item)
+	}
+	if err := q.SetTusUploadURL(1, "https://dam/api/v1/agent/uploads/tus/x"); err != nil {
+		t.Fatalf("SetTusUploadURL on migrated row: %v", err)
+	}
+}
+
+// TestSetTusUploadURL: the URL is set and cleared, survives a reopen, and
+// is dropped by completion and by a re-hash (it is for the old bytes).
+func TestSetTusUploadURL(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "q.db")
+	q, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := enqueueTestUpload(t, q, "big.mp4")
+	const url = "https://dam/api/v1/agent/uploads/tus/abc"
+	if err := q.SetTusUploadURL(id, url); err != nil {
+		t.Fatalf("SetTusUploadURL: %v", err)
+	}
+	_ = q.Close()
+	if q, err = Open(dbPath); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = q.Close() })
+	if got, _ := q.GetUploadItem(id); got.TusUploadURL != url {
+		t.Fatalf("after reopen url = %q, want %q", got.TusUploadURL, url)
+	}
+	if err := q.SetTusUploadURL(id, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := q.GetUploadItem(id); got.TusUploadURL != "" {
+		t.Fatalf("after clear url = %q", got.TusUploadURL)
+	}
+	if err := q.SetTusUploadURL(id+100, url); err == nil {
+		t.Fatal("SetTusUploadURL on a missing row succeeded")
+	}
+
+	_ = q.SetTusUploadURL(id, url)
+	if err := q.UpdateUploadContent(id, "f", "b3-new", 7, 8); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := q.GetUploadItem(id); got.TusUploadURL != "" {
+		t.Fatalf("after re-hash url = %q, want cleared", got.TusUploadURL)
+	}
+
+	_ = q.SetTusUploadURL(id, url)
+	if err := q.MarkUploadComplete(id, "node-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := q.GetUploadItem(id); got.TusUploadURL != "" || got.Status != UploadCompleted {
+		t.Fatalf("after completion = %s url %q, want COMPLETED and no URL", got.Status, got.TusUploadURL)
+	}
+}

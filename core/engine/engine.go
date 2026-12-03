@@ -78,6 +78,9 @@ type Engine struct {
 	// hashSizeLimit overrides maxEnqueueFileBytes; tests only.
 	hashSizeLimit int64
 
+	// tusThreshold overrides tusThresholdBytes; tests only.
+	tusThreshold int64
+
 	// markUploadComplete overrides e.q.MarkUploadComplete; tests only.
 	markUploadComplete func(id int64, nodeUUID string) error
 
@@ -690,7 +693,8 @@ type uploadOutcome int
 
 const (
 	// uploadFailed: the attempt was recorded against the row (a retry
-	// counted, or a terminal failure); the batch goes on.
+	// counted, or a terminal failure), or the row was handed back to
+	// PENDING for the next sync without one; the batch goes on.
 	uploadFailed uploadOutcome = iota
 	uploadCompleted
 	// uploadReleased: the caller interrupted the upload, or the batch
@@ -781,6 +785,8 @@ func (e *Engine) refreshChangedUpload(file *os.File, item *queue.UploadItem) (*q
 	refreshed.Blake3Hash = fullHash
 	refreshed.SizeBytes = sizeBytes
 	refreshed.ModTimeUnixNano = mtime
+	// UpdateUploadContent dropped the saved tus upload with the old hashes.
+	refreshed.TusUploadURL = ""
 	return &refreshed, nil
 }
 
@@ -799,20 +805,9 @@ func (e *Engine) preScreen(ctx context.Context, item *queue.UploadItem) (bool, e
 	}
 	slog.Info("engine: background sync pre-screen dedup — content already exists on server",
 		"nodeUUID", checkRes.NodeUUID, "localPath", item.LocalPath)
-	markComplete := e.q.MarkUploadComplete
-	if e.markUploadComplete != nil {
-		markComplete = e.markUploadComplete
-	}
-	if err := markComplete(item.ID, checkRes.NodeUUID); err != nil {
-		// Hand the row back so the next sync asks again instead of
-		// stranding it IN_PROGRESS.
-		slog.Warn("engine: failed to mark prescreened upload complete; row released",
-			"id", item.ID, "nodeUUID", checkRes.NodeUUID, "err", err)
-		e.releaseUploads([]*queue.UploadItem{item})
+	if err := e.completeUpload(item, checkRes.NodeUUID); err != nil {
+		// The row was handed back, so the next sync asks again.
 		return false, err
-	}
-	if err := e.q.UpdateLocalMediaNodeUUID(item.Blake3Hash, checkRes.NodeUUID); err != nil {
-		slog.Warn("engine: failed to update local media state nodeUUID", "blake3", item.Blake3Hash, "err", err)
 	}
 	return true, nil
 }
@@ -905,12 +900,16 @@ func (e *Engine) uploadPendingItem(ctx context.Context, item *queue.UploadItem, 
 	}
 
 	if fileChangedSinceEnqueue(item, opened) {
+		staleTusURL := item.TusUploadURL
 		refreshed, err := e.refreshChangedUpload(file, item)
 		if err != nil {
 			_ = e.q.MarkUploadFailed(item.ID, fmt.Sprintf("file changed since enqueue: %v", err), p.MaxRetries)
 			return uploadFailed, err
 		}
 		item = refreshed
+		// A saved tus upload holds the old bytes. The re-hash already
+		// forgot it; free its slot on the server too.
+		e.deleteTusUpload(ctx, staleTusURL)
 		e.updateActiveUploadProgress(0, item.SizeBytes)
 	}
 
@@ -948,73 +947,295 @@ func (e *Engine) uploadPendingItem(ctx context.Context, item *queue.UploadItem, 
 		budget = e.uploadBudget(item.SizeBytes)
 	}
 	uploadCtx, done := e.uploadContext(ctx, budget)
+	defer done()
+	if e.usesTus(item.SizeBytes) {
+		return e.uploadViaTus(ctx, uploadCtx, file, item, uploadOpts, p)
+	}
 	resp, uploadErr := e.c.UploadStream(uploadCtx, file, item.SizeBytes, item.TargetFilename, uploadOpts)
-	done()
 	if uploadErr != nil {
-		// Interrupted by the caller: the attempt says nothing about the
-		// item, so it goes back to PENDING without using a retry.
-		if e.interrupted(ctx) {
-			slog.Info("engine: upload interrupted; item returned to queue", "id", item.ID, "localPath", item.LocalPath)
-			e.releaseUploads([]*queue.UploadItem{item})
-			return uploadReleased, uploadErr
-		}
-		if client.IsAuthError(uploadErr) {
-			slog.Warn("engine: server rejected device credentials; stopping upload batch", "id", item.ID)
-			e.releaseUploads([]*queue.UploadItem{item})
-			return uploadAuthFailed, uploadErr
-		}
-		// B.2.6: handle the new structured dedup / hash-mismatch
-		// codes by surfacing them as typed errors; the engine
-		// distinguishes "soft dedup, mark complete" from "hard
-		// dedup failure, re-queue" via the Code.
-		var ce *client.ClientError
-		if errors.As(uploadErr, &ce) {
-			switch ce.Code {
-			case client.CodeDedupNoNodeUUID, client.CodeHashMismatch, client.CodeResponseTooLarge:
-				// Hard failure; mark as failed so it retries.
-				_ = e.q.MarkUploadFailed(item.ID, uploadErr.Error(), p.MaxRetries)
-				return uploadFailed, uploadErr
-			}
-		}
-		if dedupResp, ok := client.AsDedupResponse(uploadErr); ok {
-			slog.Info("engine: upload dedup — server returned existing node",
-				"existingUUID", dedupResp.NodeUUID, "localPath", item.LocalPath)
-			if err := e.q.MarkUploadComplete(item.ID, dedupResp.NodeUUID); err != nil {
-				// Same as the success path below: hand the row back so
-				// the next sync asks again instead of stranding it.
-				e.releaseUploads([]*queue.UploadItem{item})
-				return uploadFailed, err
-			}
-			// Record the node on the local media row exactly as the
-			// pre-screen and success paths do; without it lineage events
-			// and Safe Space reclaim can't resolve this item's node.
-			if err := e.q.UpdateLocalMediaNodeUUID(item.Blake3Hash, dedupResp.NodeUUID); err != nil {
-				slog.Warn("engine: failed to update local media state nodeUUID", "blake3", item.Blake3Hash, "err", err)
-			}
-			return uploadCompleted, nil
-		}
-		// Anything else, including the upload running past its own
-		// budget, is a failed attempt.
-		_ = e.q.MarkUploadFailed(item.ID, uploadErr.Error(), p.MaxRetries)
-		return uploadFailed, uploadErr
+		return e.handleUploadError(ctx, item, uploadErr, p)
 	}
 
 	if resp.IsDedup {
 		slog.Info("engine: upload dedup — server acknowledged existing content via X-Dedup",
 			"existingUUID", resp.NodeUUID, "localPath", item.LocalPath)
 	}
+	return e.finishUpload(item, resp.NodeUUID)
+}
 
-	if err := e.q.MarkUploadComplete(item.ID, resp.NodeUUID); err != nil {
-		// The row is still IN_PROGRESS; hand it back so the next sync
-		// re-sends it (the server answers with a dedup).
+// handleUploadError records a failed upload request on item's row: the
+// UploadStream and tus paths share it, so an interrupt, AUTH_FAILED, a
+// hard ClientError and a network failure mean the same on both.
+func (e *Engine) handleUploadError(ctx context.Context, item *queue.UploadItem, uploadErr error, p SyncPolicy) (uploadOutcome, error) {
+	// Interrupted by the caller: the attempt says nothing about the
+	// item, so it goes back to PENDING without using a retry.
+	if e.interrupted(ctx) {
+		slog.Info("engine: upload interrupted; item returned to queue", "id", item.ID, "localPath", item.LocalPath)
 		e.releaseUploads([]*queue.UploadItem{item})
-		return uploadFailed, err
+		return uploadReleased, uploadErr
 	}
-	if err := e.q.UpdateLocalMediaNodeUUID(item.Blake3Hash, resp.NodeUUID); err != nil {
+	if client.IsAuthError(uploadErr) {
+		slog.Warn("engine: server rejected device credentials; stopping upload batch", "id", item.ID)
+		e.releaseUploads([]*queue.UploadItem{item})
+		return uploadAuthFailed, uploadErr
+	}
+	// B.2.6: handle the new structured dedup / hash-mismatch
+	// codes by surfacing them as typed errors; the engine
+	// distinguishes "soft dedup, mark complete" from "hard
+	// dedup failure, re-queue" via the Code.
+	var ce *client.ClientError
+	if errors.As(uploadErr, &ce) {
+		switch ce.Code {
+		case client.CodeDedupNoNodeUUID, client.CodeHashMismatch, client.CodeResponseTooLarge:
+			// Hard failure; mark as failed so it retries.
+			_ = e.q.MarkUploadFailed(item.ID, uploadErr.Error(), p.MaxRetries)
+			return uploadFailed, uploadErr
+		}
+	}
+	if dedupResp, ok := client.AsDedupResponse(uploadErr); ok {
+		slog.Info("engine: upload dedup — server returned existing node",
+			"existingUUID", dedupResp.NodeUUID, "localPath", item.LocalPath)
+		return e.finishUpload(item, dedupResp.NodeUUID)
+	}
+	// Anything else, including the upload running past its own
+	// budget, is a failed attempt.
+	_ = e.q.MarkUploadFailed(item.ID, uploadErr.Error(), p.MaxRetries)
+	return uploadFailed, uploadErr
+}
+
+// completeUpload is the one place an upload row is completed: it records
+// nodeUUID on the row (which also clears any saved tus upload URL) and on
+// the local media rows that recorded the item's BLAKE3, so lineage events
+// and Safe Space reclaim can resolve the node. If the row cannot be
+// marked, it is handed back to PENDING rather than stranded IN_PROGRESS,
+// and the error is returned.
+func (e *Engine) completeUpload(item *queue.UploadItem, nodeUUID string) error {
+	markComplete := e.q.MarkUploadComplete
+	if e.markUploadComplete != nil {
+		markComplete = e.markUploadComplete
+	}
+	if err := markComplete(item.ID, nodeUUID); err != nil {
+		slog.Warn("engine: failed to mark upload complete; row released",
+			"id", item.ID, "nodeUUID", nodeUUID, "err", err)
+		e.releaseUploads([]*queue.UploadItem{item})
+		return err
+	}
+	if err := e.q.UpdateLocalMediaNodeUUID(item.Blake3Hash, nodeUUID); err != nil {
 		slog.Warn("engine: failed to update local media state nodeUUID", "blake3", item.Blake3Hash, "err", err)
 	}
+	return nil
+}
 
+// finishUpload completes item with nodeUUID (see completeUpload) and
+// reports the outcome.
+func (e *Engine) finishUpload(item *queue.UploadItem, nodeUUID string) (uploadOutcome, error) {
+	if err := e.completeUpload(item, nodeUUID); err != nil {
+		return uploadFailed, err
+	}
 	return uploadCompleted, nil
+}
+
+// tusThresholdBytes is the size from which a file is sent as a resumable
+// tus upload (uploadViaTus) instead of one /upload body, so an
+// interrupted transfer resumes from the server's offset.
+const tusThresholdBytes = 64 << 20
+
+// tusDeleteTimeout bounds a best-effort DELETE of an abandoned tus upload.
+const tusDeleteTimeout = 10 * time.Second
+
+func (e *Engine) usesTus(sizeBytes int64) bool {
+	threshold := int64(tusThresholdBytes)
+	if e.tusThreshold > 0 {
+		threshold = e.tusThreshold
+	}
+	return sizeBytes >= threshold
+}
+
+// uploadViaTus sends item as a resumable tus upload (branchDAM
+// docs/agent-api.md §4.1). It resumes the upload saved on the row, or
+// creates one and saves its URL in queue.db before sending any bytes, and
+// then PATCHes the rest of the file from the server's offset. The URL is
+// kept on every path that leaves bytes worth resuming (interrupt,
+// AUTH_FAILED, network errors, the budget running out) and cleared once
+// the upload completes or is abandoned.
+//
+// ctx is the batch context, consulted only for e.interrupted; every
+// request runs under uploadCtx.
+func (e *Engine) uploadViaTus(ctx, uploadCtx context.Context, file *os.File, item *queue.UploadItem, opts client.UploadOptions, p SyncPolicy) (uploadOutcome, error) {
+	created := false   // a fresh upload was created in this attempt
+	repatched := false // the PATCH was retried after an offset mismatch
+	for {
+		var offset int64
+		if item.TusUploadURL == "" {
+			uploadURL, err := e.c.TusCreate(uploadCtx, item.SizeBytes, item.TargetFilename, opts)
+			if err != nil {
+				return e.tusFailed(ctx, uploadCtx, item, err, p)
+			}
+			created = true
+			if err := e.q.SetTusUploadURL(item.ID, uploadURL); err != nil {
+				// Without the URL on record a restart could not resume
+				// it, and it would hold one of the device's partial
+				// upload slots until it expires.
+				slog.Warn("engine: failed to record tus upload URL; abandoning it", "id", item.ID, "err", err)
+				e.deleteTusUpload(uploadCtx, uploadURL)
+				e.releaseUploads([]*queue.UploadItem{item})
+				return uploadFailed, err
+			}
+			item.TusUploadURL = uploadURL
+		} else {
+			off, err := e.c.TusOffset(uploadCtx, item.TusUploadURL)
+			if err != nil {
+				if !created && !e.interrupted(ctx) && tusUploadUnusable(err) {
+					// Expired, unknown to this server, or a URL the
+					// client refuses to send the key to: start over.
+					slog.Info("engine: saved tus upload is gone; creating a new one", "id", item.ID, "err", err)
+					if cerr := e.clearTusURL(item); cerr != nil {
+						e.releaseUploads([]*queue.UploadItem{item})
+						return uploadFailed, cerr
+					}
+					continue
+				}
+				return e.tusFailed(ctx, uploadCtx, item, err, p)
+			}
+			offset = off
+		}
+
+		if offset == item.SizeBytes {
+			// Every byte is on the server already; there is nothing to
+			// PATCH, only the node to look up.
+			return e.resolveTusResult(ctx, uploadCtx, item)
+		}
+		if offset > item.SizeBytes {
+			err := fmt.Errorf("tus upload holds %d bytes, more than the file's %d", offset, item.SizeBytes)
+			e.abandonTusUpload(uploadCtx, item)
+			_ = e.q.MarkUploadFailed(item.ID, err.Error(), p.MaxRetries)
+			return uploadFailed, err
+		}
+		// The body is never replayed: every PATCH reads the file afresh
+		// from the server's offset.
+		if _, err := file.Seek(offset, io.SeekStart); err != nil {
+			_ = e.q.MarkUploadFailed(item.ID, fmt.Sprintf("seek to tus offset %d: %v", offset, err), p.MaxRetries)
+			return uploadFailed, err
+		}
+		resp, err := e.c.TusPatch(uploadCtx, item.TusUploadURL, file, offset, item.SizeBytes, opts)
+		if err == nil {
+			if resp.IsDedup {
+				slog.Info("engine: tus upload dedup — server returned existing node",
+					"existingUUID", resp.NodeUUID, "localPath", item.LocalPath)
+			}
+			return e.finishUpload(item, resp.NodeUUID)
+		}
+		if !e.interrupted(ctx) && !client.IsAuthError(err) {
+			switch {
+			case errors.Is(err, client.ErrTusResultUnknown):
+				return e.resolveTusResult(ctx, uploadCtx, item)
+			case errors.Is(err, client.ErrTusUploadGone) && !created:
+				slog.Info("engine: tus upload expired mid-transfer; creating a new one", "id", item.ID)
+				if cerr := e.clearTusURL(item); cerr != nil {
+					e.releaseUploads([]*queue.UploadItem{item})
+					return uploadFailed, cerr
+				}
+				continue
+			case errors.Is(err, client.ErrTusOffsetMismatch) && !repatched:
+				// The server's offset is not ours (or the upload is
+				// already complete): HEAD again and PATCH once more.
+				repatched = true
+				continue
+			}
+		}
+		return e.tusFailed(ctx, uploadCtx, item, err, p)
+	}
+}
+
+// tusUploadUnusable reports whether a HEAD failed because the saved upload
+// cannot be resumed at all: the server no longer knows it, or the client
+// refuses the URL (another host or mount, as after re-pairing with a
+// different server), which would otherwise fail every attempt.
+func tusUploadUnusable(err error) bool {
+	if errors.Is(err, client.ErrTusUploadGone) {
+		return true
+	}
+	var ce *client.ClientError
+	return errors.As(err, &ce) && ce.Code == client.CodeInvalidInput
+}
+
+// tusFailed records a tus request that failed for good in this attempt.
+// A rejected upload is terminal for that upload, so it is deleted (freeing
+// one of the device's partial upload slots) and its URL cleared; a gone
+// one only loses its URL. Everything else keeps the URL for the next
+// attempt and is handled exactly as an UploadStream failure.
+func (e *Engine) tusFailed(ctx, uploadCtx context.Context, item *queue.UploadItem, err error, p SyncPolicy) (uploadOutcome, error) {
+	if !e.interrupted(ctx) && !client.IsAuthError(err) && item.TusUploadURL != "" {
+		switch {
+		case errors.Is(err, client.ErrTusUploadRejected):
+			e.abandonTusUpload(uploadCtx, item)
+		case errors.Is(err, client.ErrTusUploadGone):
+			if cerr := e.clearTusURL(item); cerr != nil {
+				slog.Warn("engine: failed to clear expired tus upload URL", "id", item.ID, "err", cerr)
+			}
+		}
+	}
+	return e.handleUploadError(ctx, item, err, p)
+}
+
+// resolveTusResult completes an upload whose bytes the server holds in
+// full but whose result it did not send (a final PATCH retried after a
+// lost answer, or an upload already complete). Only a check-content
+// "found" (a full-hash match) with a node completes the row; otherwise the
+// row goes back to PENDING without using a retry, keeping its URL, and the
+// next sync asks again.
+func (e *Engine) resolveTusResult(ctx, uploadCtx context.Context, item *queue.UploadItem) (uploadOutcome, error) {
+	res, err := e.c.CheckContent(uploadCtx, item.FastHash, item.Blake3Hash)
+	if err == nil && res.Found && res.NodeUUID != "" {
+		slog.Info("engine: tus upload complete; node resolved by content check",
+			"nodeUUID", res.NodeUUID, "localPath", item.LocalPath)
+		return e.finishUpload(item, res.NodeUUID)
+	}
+	e.releaseUploads([]*queue.UploadItem{item})
+	if e.interrupted(ctx) {
+		return uploadReleased, err
+	}
+	if client.IsAuthError(err) {
+		return uploadAuthFailed, err
+	}
+	if err == nil {
+		err = fmt.Errorf("tus upload %d is complete but the server has not ingested it yet", item.ID)
+	}
+	slog.Info("engine: tus upload complete but its node is not known yet; asking again next sync",
+		"id", item.ID, "err", err)
+	return uploadFailed, err
+}
+
+// clearTusURL forgets item's tus upload, in queue.db and in memory. The
+// in-memory copy is cleared even if the write fails.
+func (e *Engine) clearTusURL(item *queue.UploadItem) error {
+	item.TusUploadURL = ""
+	return e.q.SetTusUploadURL(item.ID, "")
+}
+
+// abandonTusUpload deletes item's tus upload on the server (best effort)
+// and forgets it.
+func (e *Engine) abandonTusUpload(ctx context.Context, item *queue.UploadItem) {
+	e.deleteTusUpload(ctx, item.TusUploadURL)
+	if err := e.clearTusURL(item); err != nil {
+		slog.Warn("engine: failed to clear abandoned tus upload URL", "id", item.ID, "err", err)
+	}
+}
+
+// deleteTusUpload asks the server to drop a tus upload this device no
+// longer needs, so it does not hold one of the device's partial upload
+// slots until it expires. Best effort: it runs even after ctx was
+// cancelled or expired, bounded by tusDeleteTimeout, and a failure is
+// only logged (the server expires the upload after 24 h idle).
+func (e *Engine) deleteTusUpload(ctx context.Context, uploadURL string) {
+	if e.c == nil || uploadURL == "" {
+		return
+	}
+	delCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tusDeleteTimeout)
+	defer cancel()
+	if err := e.c.TusDelete(delCtx, uploadURL); err != nil {
+		slog.Warn("engine: deleting abandoned tus upload failed", "err", err)
+	}
 }
 
 // SyncEvents dispatches pending events with the default SyncPolicy. See

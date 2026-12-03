@@ -76,7 +76,7 @@ func (q *Queue) GetUploadItem(id int64) (*UploadItem, error) {
 // uploadColumns is the column list scanUploadItem reads, in order.
 const uploadColumns = `id, local_path, target_filename, target_dir, fast_hash, blake3_hash,
 	       camera_model, source_path_hash, size_bytes, captured_at_unix, status, retry_count, last_attempt_unix,
-	       error_msg, node_uuid, created_at_unix, updated_at_unix, mtime_unix_nano`
+	       error_msg, node_uuid, created_at_unix, updated_at_unix, mtime_unix_nano, tus_upload_url`
 
 func scanUploadItem(row interface{ Scan(...any) error }) (*UploadItem, error) {
 	var item UploadItem
@@ -85,6 +85,7 @@ func scanUploadItem(row interface{ Scan(...any) error }) (*UploadItem, error) {
 		&item.ID, &item.LocalPath, &item.TargetFilename, &item.TargetDir, &item.FastHash, &item.Blake3Hash,
 		&item.CameraModel, &item.SourcePathHash, &item.SizeBytes, &item.CapturedAtUnix, &statusStr, &item.RetryCount, &item.LastAttemptUnix,
 		&item.ErrorMsg, &item.NodeUUID, &item.CreatedAtUnix, &item.UpdatedAtUnix, &item.ModTimeUnixNano,
+		&item.TusUploadURL,
 	)
 	if err != nil {
 		return nil, err
@@ -160,13 +161,15 @@ func (q *Queue) MarkUploadInProgress(id int64) error {
 	return err
 }
 
-// MarkUploadComplete marks the item as successfully uploaded with its assigned nodeUuid.
+// MarkUploadComplete marks the item as successfully uploaded with its
+// assigned nodeUuid. A completed row has nothing left to resume, so its
+// tus upload URL is cleared in the same statement.
 func (q *Queue) MarkUploadComplete(id int64, nodeUUID string) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
 	now := nowUnix()
-	query := `UPDATE upload_queue SET status = 'COMPLETED', node_uuid = ?, error_msg = '', updated_at_unix = ? WHERE id = ?`
+	query := `UPDATE upload_queue SET status = 'COMPLETED', node_uuid = ?, error_msg = '', tus_upload_url = '', updated_at_unix = ? WHERE id = ?`
 	_, err := q.db.Exec(query, nodeUUID, now, id)
 	return err
 }
@@ -188,6 +191,26 @@ func (q *Queue) MarkUploadFailed(id int64, errMsg string, maxRetries int) error 
 	`
 	_, err := q.db.Exec(query, maxRetries, errMsg, now, now, id)
 	return err
+}
+
+// SetTusUploadURL records (or, with url "", clears) the tus upload an
+// upload row's bytes are being sent to.
+func (q *Queue) SetTusUploadURL(id int64, url string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	res, err := q.db.Exec(`UPDATE upload_queue SET tus_upload_url = ?, updated_at_unix = ? WHERE id = ?`, url, nowUnix(), id)
+	if err != nil {
+		return fmt.Errorf("set tus upload url for upload %d: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("set tus upload url for upload %d: %w", id, err)
+	}
+	if n == 0 {
+		return fmt.Errorf("set tus upload url: no upload %d", id)
+	}
+	return nil
 }
 
 // CountPendingUploads returns the total number of non-completed upload tasks.
@@ -232,7 +255,8 @@ func (q *Queue) ResetUploadByBlake3Hash(hash string, localPath string, sizeBytes
 // with hashes that match its current bytes. Local media rows that recorded
 // the old hash and are not yet linked to a server node (and not offloaded)
 // move to the new hash with it, so the upload's node UUID still reaches
-// them once it completes.
+// them once it completes. A saved tus upload URL is for the old bytes, so
+// it is cleared in the same transaction.
 func (q *Queue) UpdateUploadContent(id int64, fastHash, blake3Hash string, sizeBytes, mtimeUnixNano int64) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -248,7 +272,7 @@ func (q *Queue) UpdateUploadContent(id int64, fastHash, blake3Hash string, sizeB
 		return fmt.Errorf("read upload %d: %w", id, err)
 	}
 	now := nowUnix()
-	if _, err := tx.Exec(`UPDATE upload_queue SET fast_hash = ?, blake3_hash = ?, size_bytes = ?, mtime_unix_nano = ?, updated_at_unix = ? WHERE id = ?`,
+	if _, err := tx.Exec(`UPDATE upload_queue SET fast_hash = ?, blake3_hash = ?, size_bytes = ?, mtime_unix_nano = ?, tus_upload_url = '', updated_at_unix = ? WHERE id = ?`,
 		fastHash, blake3Hash, sizeBytes, mtimeUnixNano, now, id); err != nil {
 		return fmt.Errorf("update upload %d content: %w", id, err)
 	}

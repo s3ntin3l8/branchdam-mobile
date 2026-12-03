@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS upload_queue (
     node_uuid           TEXT    NOT NULL DEFAULT '',
     created_at_unix     INTEGER NOT NULL,
     updated_at_unix     INTEGER NOT NULL,
-    mtime_unix_nano     INTEGER NOT NULL DEFAULT 0
+    mtime_unix_nano     INTEGER NOT NULL DEFAULT 0,
+    tus_upload_url      TEXT    NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_upload_queue_status_retry

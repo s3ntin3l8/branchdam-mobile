@@ -1,0 +1,666 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/s3ntin3l8/branchdam-mobile/core/client"
+	"github.com/s3ntin3l8/branchdam-mobile/core/queue"
+)
+
+const tusMount = "/api/v1/agent/uploads/tus"
+
+// tusTestThreshold stands in for tusThresholdBytes so the tests send
+// kilobytes, not 64 MiB.
+const tusTestThreshold = 1024
+
+type fakeTusUpload struct {
+	length int64
+	data   []byte
+	meta   map[string]string
+}
+
+// tusServer is a mock agent server that speaks the tus subset the engine
+// uses (POST, HEAD, PATCH, DELETE under tusMount), plus check-content and
+// the one-shot /upload route.
+type tusServer struct {
+	mu      sync.Mutex
+	uploads map[string]*fakeTusUpload
+	nextID  int
+
+	creates, heads, deletes, streamUploads int
+	patchOffsets                           []int64 // Upload-Offset of every PATCH
+	patchBodies                            []int64 // bytes the server read per PATCH
+	deleted                                []string
+
+	// cutNextPatch, when > 0, makes the next PATCH store that many bytes
+	// and then drop the connection mid-body.
+	cutNextPatch int64
+	// onPatch, when set, answers a PATCH before the default handling;
+	// true means it did.
+	onPatch func(w http.ResponseWriter, r *http.Request) bool
+	// staleHeads makes that many HEADs report offset 0 whatever the
+	// upload holds (a server that answered before a commit landed).
+	staleHeads int
+	// omitResult completes uploads without the X-Node-Uuid /
+	// X-Blake3-Hash result headers (a recovered upload).
+	omitResult bool
+
+	// checkContent answers the nth (1-based) check-content call; nil
+	// answers "not found".
+	checkContent func(n int) client.ContentCheckResult
+	checkCalls   int
+}
+
+func newTusServer() *tusServer {
+	return &tusServer{uploads: map[string]*fakeTusUpload{}}
+}
+
+// tusStats is a copy of the server's counters, taken under its lock (the
+// race detector does not see the HTTP round trip as synchronisation).
+type tusStats struct {
+	creates, heads, deletes, streamUploads, checkCalls int
+	patchOffsets, patchBodies                          []int64
+	deleted                                            []string
+}
+
+func (s *tusServer) snap() tusStats {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return tusStats{
+		creates: s.creates, heads: s.heads, deletes: s.deletes,
+		streamUploads: s.streamUploads, checkCalls: s.checkCalls,
+		patchOffsets: append([]int64(nil), s.patchOffsets...),
+		patchBodies:  append([]int64(nil), s.patchBodies...),
+		deleted:      append([]string(nil), s.deleted...),
+	}
+}
+
+func (st tusStats) tusRequests() int {
+	return st.creates + st.heads + len(st.patchOffsets) + st.deletes
+}
+
+// addUpload registers an upload the server already holds (as if created
+// by an earlier run) and returns its path.
+func (s *tusServer) addUpload(length int64, data []byte) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextID++
+	id := fmt.Sprintf("u%d", s.nextID)
+	s.uploads[id] = &fakeTusUpload{length: length, data: append([]byte(nil), data...), meta: map[string]string{}}
+	return tusMount + "/" + id
+}
+
+// uploadData returns a copy of the bytes the server holds for the upload
+// at path, or nil if it does not know it.
+func (s *tusServer) uploadData(path string) []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u := s.uploads[strings.TrimPrefix(path, tusMount+"/")]
+	if u == nil {
+		return nil
+	}
+	return append([]byte{}, u.data...)
+}
+
+func parseTusMetadata(raw string) map[string]string {
+	out := map[string]string{}
+	for _, pair := range strings.Split(raw, ",") {
+		k, v, _ := strings.Cut(strings.TrimSpace(pair), " ")
+		dec, _ := base64.StdEncoding.DecodeString(v)
+		out[k] = string(dec)
+	}
+	return out
+}
+
+func (s *tusServer) handler(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.URL.Path == "/api/v1/agent/check-content":
+		s.mu.Lock()
+		s.checkCalls++
+		n := s.checkCalls
+		fn := s.checkContent
+		s.mu.Unlock()
+		res := client.ContentCheckResult{}
+		if fn != nil {
+			res = fn(n)
+		}
+		_ = json.NewEncoder(w).Encode(res)
+	case r.URL.Path == "/api/v1/agent/upload":
+		body, _ := io.ReadAll(r.Body)
+		s.mu.Lock()
+		s.streamUploads++
+		s.mu.Unlock()
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(client.UploadResponse{
+			OK: true, NodeUUID: "stream-node", Blake3Hash: blake3Hex(body),
+		})
+	case r.URL.Path == tusMount && r.Method == http.MethodPost:
+		length, err := strconv.ParseInt(r.Header.Get("Upload-Length"), 10, 64)
+		if err != nil {
+			http.Error(w, "bad Upload-Length", http.StatusBadRequest)
+			return
+		}
+		s.mu.Lock()
+		s.creates++
+		s.nextID++
+		id := fmt.Sprintf("u%d", s.nextID)
+		s.uploads[id] = &fakeTusUpload{length: length, meta: parseTusMetadata(r.Header.Get("Upload-Metadata"))}
+		s.mu.Unlock()
+		w.Header().Set("Location", tusMount+"/"+id)
+		w.WriteHeader(http.StatusCreated)
+	case strings.HasPrefix(r.URL.Path, tusMount+"/"):
+		s.handleUpload(w, r, strings.TrimPrefix(r.URL.Path, tusMount+"/"))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (s *tusServer) handleUpload(w http.ResponseWriter, r *http.Request, id string) {
+	s.mu.Lock()
+	u := s.uploads[id]
+	switch r.Method {
+	case http.MethodHead:
+		s.heads++
+		if u == nil {
+			s.mu.Unlock()
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		offset := int64(len(u.data))
+		if s.staleHeads > 0 {
+			s.staleHeads--
+			offset = 0
+		}
+		s.mu.Unlock()
+		w.Header().Set("Upload-Offset", strconv.FormatInt(offset, 10))
+		w.Header().Set("Upload-Length", strconv.FormatInt(u.length, 10))
+		w.WriteHeader(http.StatusOK)
+		return
+	case http.MethodDelete:
+		s.deletes++
+		s.deleted = append(s.deleted, id)
+		delete(s.uploads, id)
+		s.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case http.MethodPatch:
+	default:
+		s.mu.Unlock()
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+
+	// PATCH
+	offset, _ := strconv.ParseInt(r.Header.Get("Upload-Offset"), 10, 64)
+	s.patchOffsets = append(s.patchOffsets, offset)
+	s.patchBodies = append(s.patchBodies, 0)
+	idx := len(s.patchBodies) - 1
+	cut := s.cutNextPatch
+	s.cutNextPatch = 0
+	onPatch := s.onPatch
+	s.mu.Unlock()
+
+	if onPatch != nil && onPatch(w, r) {
+		return
+	}
+	if u == nil {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	s.mu.Lock()
+	held := int64(len(u.data))
+	s.mu.Unlock()
+	if offset != held {
+		w.WriteHeader(http.StatusConflict)
+		return
+	}
+	if cut > 0 {
+		buf := make([]byte, cut)
+		n, _ := io.ReadFull(r.Body, buf)
+		s.mu.Lock()
+		u.data = append(u.data, buf[:n]...)
+		s.patchBodies[idx] = int64(n)
+		s.mu.Unlock()
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+		return
+	}
+	body, _ := io.ReadAll(r.Body)
+	s.mu.Lock()
+	s.patchBodies[idx] = int64(len(body))
+	u.data = append(u.data, body...)
+	held = int64(len(u.data))
+	complete := held == u.length
+	omit := s.omitResult
+	got := blake3Hex(u.data)
+	s.mu.Unlock()
+
+	w.Header().Set("Upload-Offset", strconv.FormatInt(held, 10))
+	if complete && !omit {
+		if want := u.meta["blake3"]; want != "" && want != got {
+			http.Error(w, "blake3 mismatch", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("X-Node-Uuid", "tus-node-"+id)
+		w.Header().Set("X-Blake3-Hash", got)
+		w.Header().Set("X-Upload-Status", "UPLOADED")
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type tusEnv struct {
+	srv    *tusServer
+	ts     *httptest.Server
+	c      *client.Client
+	dbPath string
+	dir    string
+	q      *queue.Queue
+	eng    *Engine
+}
+
+func newTusEnv(t *testing.T, srv *tusServer) *tusEnv {
+	t.Helper()
+	dir := t.TempDir()
+	env := &tusEnv{srv: srv, dir: dir, dbPath: filepath.Join(dir, "q.db")}
+	env.ts = httptest.NewServer(http.HandlerFunc(srv.handler))
+	t.Cleanup(env.ts.Close)
+	env.c = client.New(client.Config{BaseURL: env.ts.URL, APIKey: "k", AgentID: "pixel"})
+	env.open(t)
+	t.Cleanup(func() { _ = env.q.Close() })
+	return env
+}
+
+// open (re)opens the queue and builds a fresh engine over it, as an app
+// restart does.
+func (env *tusEnv) open(t *testing.T) {
+	t.Helper()
+	q, err := queue.Open(env.dbPath)
+	if err != nil {
+		t.Fatalf("queue.Open: %v", err)
+	}
+	env.q = q
+	env.eng = New(q, env.c)
+	env.eng.tusThreshold = tusTestThreshold
+}
+
+func (env *tusEnv) restart(t *testing.T) {
+	t.Helper()
+	if err := env.q.Close(); err != nil {
+		t.Fatalf("queue.Close: %v", err)
+	}
+	env.open(t)
+}
+
+// claimableNow lifts the retry backoff a failed attempt started, so the
+// next sync claims the row at once.
+func claimableNow(t *testing.T, q *queue.Queue, id int64) {
+	t.Helper()
+	if _, err := q.DB().Exec(`UPDATE upload_queue SET last_attempt_unix = 0 WHERE id = ?`, id); err != nil {
+		t.Fatalf("reset last_attempt_unix: %v", err)
+	}
+}
+
+func tusPayload(n int) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte(i*7 + i/251)
+	}
+	return b
+}
+
+func assertCompletedWithNode(t *testing.T, q *queue.Queue, item *queue.UploadItem, localID, wantNode string) {
+	t.Helper()
+	row := uploadRow(t, q, item.ID)
+	if row.Status != queue.UploadCompleted || row.NodeUUID != wantNode {
+		t.Fatalf("row = %s node %q, want COMPLETED node %q", row.Status, row.NodeUUID, wantNode)
+	}
+	if row.TusUploadURL != "" {
+		t.Errorf("completed row still holds tus URL %q", row.TusUploadURL)
+	}
+	media, err := q.GetMediaByLocalID(localID)
+	if err != nil || media == nil || media.NodeUUID != wantNode {
+		t.Fatalf("local media = %+v, %v; want node %q", media, err, wantNode)
+	}
+}
+
+// TestSyncUploads_TusInterruptThenResume: a PATCH cut off mid-body leaves
+// the row PENDING with its tus URL; the next sync (in the same process, or
+// after a restart that reopens queue.db) HEADs the upload, sends only the
+// remaining bytes from the server's offset, and completes the row.
+func TestSyncUploads_TusInterruptThenResume(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		name := "same process"
+		if restart {
+			name = "after restart"
+		}
+		t.Run(name, func(t *testing.T) {
+			srv := newTusServer()
+			srv.cutNextPatch = 4000
+			env := newTusEnv(t, srv)
+			data := tusPayload(10000)
+			item := enqueueFile(t, env.eng, env.dir, "big.mp4", data)
+
+			n, err := env.eng.SyncUploads(context.Background(), 10)
+			if err != nil || n != 0 {
+				t.Fatalf("first SyncUploads = %d, %v; want 0, nil", n, err)
+			}
+			row := uploadRow(t, env.q, item.ID)
+			if row.Status != queue.UploadPending || row.TusUploadURL == "" {
+				t.Fatalf("after cut-off: %s url %q; want PENDING with a tus URL", row.Status, row.TusUploadURL)
+			}
+			assertNoInProgress(t, env.q)
+			saved := row.TusUploadURL
+
+			if restart {
+				env.restart(t)
+			}
+			claimableNow(t, env.q, item.ID)
+			n, err = env.eng.SyncUploads(context.Background(), 10)
+			if err != nil || n != 1 {
+				t.Fatalf("second SyncUploads = %d, %v; want 1, nil", n, err)
+			}
+
+			st := srv.snap()
+			if st.creates != 1 || st.heads != 1 {
+				t.Errorf("creates=%d heads=%d, want 1 and 1 (the resume HEADs, never re-creates)", st.creates, st.heads)
+			}
+			if fmt.Sprint(st.patchOffsets) != "[0 4000]" || fmt.Sprint(st.patchBodies) != "[4000 6000]" {
+				t.Errorf("PATCH offsets %v bodies %v, want [0 4000] / [4000 6000]", st.patchOffsets, st.patchBodies)
+			}
+			path := saved[strings.Index(saved, tusMount):]
+			if got := srv.uploadData(path); !bytes.Equal(got, data) {
+				t.Fatalf("server did not assemble the file at the saved upload %s", saved)
+			}
+			assertCompletedWithNode(t, env.q, item, "local:big.mp4", "tus-node-"+strings.TrimPrefix(path, tusMount+"/"))
+		})
+	}
+}
+
+// TestSyncUploads_TusExpiredUploadRecreated: a saved URL the server no
+// longer knows (404 on HEAD) is dropped and a fresh upload created and
+// completed in the same attempt.
+func TestSyncUploads_TusExpiredUploadRecreated(t *testing.T) {
+	srv := newTusServer()
+	env := newTusEnv(t, srv)
+	data := tusPayload(5000)
+	item := enqueueFile(t, env.eng, env.dir, "old.mov", data)
+	if err := env.q.SetTusUploadURL(item.ID, env.ts.URL+tusMount+"/expired"); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := env.eng.SyncUploads(context.Background(), 10)
+	if err != nil || n != 1 {
+		t.Fatalf("SyncUploads = %d, %v; want 1", n, err)
+	}
+	if st := srv.snap(); st.heads != 1 || st.creates != 1 || fmt.Sprint(st.patchOffsets) != "[0]" {
+		t.Errorf("heads=%d creates=%d patches=%v; want 1, 1, [0]", st.heads, st.creates, st.patchOffsets)
+	}
+	assertCompletedWithNode(t, env.q, item, "local:old.mov", "tus-node-u1")
+}
+
+// TestSyncUploads_TusRejectedFinalPatch: a 400 on the final PATCH is
+// terminal for that upload: it is DELETEd (freeing the device's slot), the
+// URL cleared, and the attempt counted.
+func TestSyncUploads_TusRejectedFinalPatch(t *testing.T) {
+	srv := newTusServer()
+	srv.onPatch = func(w http.ResponseWriter, r *http.Request) bool {
+		_, _ = io.Copy(io.Discard, r.Body)
+		http.Error(w, "invalid metadata", http.StatusBadRequest)
+		return true
+	}
+	env := newTusEnv(t, srv)
+	item := enqueueFile(t, env.eng, env.dir, "bad.mp4", tusPayload(3000))
+
+	n, err := env.eng.SyncUploads(context.Background(), 10)
+	if err != nil || n != 0 {
+		t.Fatalf("SyncUploads = %d, %v; want 0, nil", n, err)
+	}
+	if st := srv.snap(); fmt.Sprint(st.deleted) != "[u1]" {
+		t.Errorf("server deletes %v, want [u1]", st.deleted)
+	}
+	row := uploadRow(t, env.q, item.ID)
+	if row.Status != queue.UploadPending || row.RetryCount != 1 || row.TusUploadURL != "" {
+		t.Fatalf("row = %s retries %d url %q; want PENDING, 1 retry, no URL", row.Status, row.RetryCount, row.TusUploadURL)
+	}
+	assertNoInProgress(t, env.q)
+}
+
+// TestSyncUploads_TusResultUnknown: a final PATCH that completes without
+// result headers is resolved by check-content, and only a "found" with a
+// node completes the row; anything else hands it back without a retry and
+// keeps the URL.
+func TestSyncUploads_TusResultUnknown(t *testing.T) {
+	cases := []struct {
+		name     string
+		answer   client.ContentCheckResult
+		complete bool
+	}{
+		{"found with node", client.ContentCheckResult{Found: true, NodeUUID: "resolved-node"}, true},
+		{"found without node", client.ContentCheckResult{Found: true}, false},
+		{"not found", client.ContentCheckResult{Found: false, NodeUUID: "ignored"}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			srv := newTusServer()
+			srv.omitResult = true
+			srv.checkContent = func(n int) client.ContentCheckResult {
+				if n == 1 { // the pre-screen, before any byte is sent
+					return client.ContentCheckResult{}
+				}
+				return c.answer
+			}
+			env := newTusEnv(t, srv)
+			item := enqueueFile(t, env.eng, env.dir, "lost.mp4", tusPayload(2048))
+
+			n, err := env.eng.SyncUploads(context.Background(), 10)
+			if err != nil {
+				t.Fatalf("SyncUploads: %v", err)
+			}
+			if st := srv.snap(); st.checkCalls != 2 {
+				t.Errorf("check-content calls = %d, want 2 (pre-screen, then resolve)", st.checkCalls)
+			}
+			if c.complete {
+				if n != 1 {
+					t.Fatalf("SyncUploads = %d, want 1", n)
+				}
+				assertCompletedWithNode(t, env.q, item, "local:lost.mp4", "resolved-node")
+				return
+			}
+			if n != 0 {
+				t.Fatalf("SyncUploads = %d, want 0", n)
+			}
+			row := uploadRow(t, env.q, item.ID)
+			if row.Status != queue.UploadPending || row.RetryCount != 0 || row.NodeUUID != "" || row.TusUploadURL == "" {
+				t.Fatalf("row = %s retries %d node %q url %q; want PENDING, 0 retries, no node, URL kept",
+					row.Status, row.RetryCount, row.NodeUUID, row.TusUploadURL)
+			}
+			assertNoInProgress(t, env.q)
+		})
+	}
+}
+
+// TestSyncUploads_TusSavedUploadAlreadyComplete: a saved upload whose
+// bytes are all on the server sends none: a HEAD at offset == size, or a
+// 409 on the PATCH followed by such a HEAD, is resolved by check-content.
+// While the server has not ingested it, the row is handed back without
+// using a retry, so it never wedges as a repeated failed attempt.
+func TestSyncUploads_TusSavedUploadAlreadyComplete(t *testing.T) {
+	for _, staleHead := range []bool{false, true} {
+		name := "HEAD at size"
+		if staleHead {
+			name = "409 then HEAD at size"
+		}
+		t.Run(name, func(t *testing.T) {
+			srv := newTusServer()
+			// foundFrom is the first check-content call that finds the
+			// node; 0 means none does.
+			var foundFrom atomic.Int64
+			srv.checkContent = func(n int) client.ContentCheckResult {
+				if f := foundFrom.Load(); f > 0 && int64(n) >= f {
+					return client.ContentCheckResult{Found: true, NodeUUID: "ingested-node"}
+				}
+				return client.ContentCheckResult{}
+			}
+			env := newTusEnv(t, srv)
+			data := tusPayload(4096)
+			item := enqueueFile(t, env.eng, env.dir, "done.mp4", data)
+			path := srv.addUpload(int64(len(data)), data)
+			if err := env.q.SetTusUploadURL(item.ID, env.ts.URL+path); err != nil {
+				t.Fatal(err)
+			}
+
+			// Not ingested yet, over several syncs: no retry is used.
+			for i := 0; i < 3; i++ {
+				srv.mu.Lock()
+				if staleHead {
+					srv.staleHeads = 1
+				}
+				srv.mu.Unlock()
+				n, err := env.eng.SyncUploads(context.Background(), 10)
+				if err != nil || n != 0 {
+					t.Fatalf("sync %d = %d, %v; want 0, nil", i, n, err)
+				}
+				row := uploadRow(t, env.q, item.ID)
+				if row.Status != queue.UploadPending || row.RetryCount != 0 || row.TusUploadURL == "" {
+					t.Fatalf("sync %d: row = %s retries %d url %q; want PENDING, 0 retries, URL kept",
+						i, row.Status, row.RetryCount, row.TusUploadURL)
+				}
+			}
+
+			// Ingested now, but after this sync's pre-screen: the node
+			// is resolved by the check-content that follows the tus
+			// requests, not by the pre-screen.
+			foundFrom.Store(int64(srv.snap().checkCalls) + 2)
+			srv.mu.Lock()
+			if staleHead {
+				srv.staleHeads = 1
+			}
+			srv.mu.Unlock()
+			n, err := env.eng.SyncUploads(context.Background(), 10)
+			if err != nil || n != 1 {
+				t.Fatalf("final sync = %d, %v; want 1", n, err)
+			}
+			assertCompletedWithNode(t, env.q, item, "local:done.mp4", "ingested-node")
+
+			wantPatches := 0
+			if staleHead {
+				wantPatches = 4 // one 409 PATCH per sync
+			}
+			st := srv.snap()
+			if st.creates != 0 || len(st.patchOffsets) != wantPatches {
+				t.Errorf("creates=%d patches=%d, want 0 and %d", st.creates, len(st.patchOffsets), wantPatches)
+			}
+			for i, b := range st.patchBodies {
+				if b != 0 {
+					t.Errorf("PATCH %d stored %d bytes, want none", i, b)
+				}
+			}
+			if got := srv.uploadData(path); !bytes.Equal(got, data) {
+				t.Error("server upload changed")
+			}
+		})
+	}
+}
+
+// TestSyncUploads_TusAuthFailureKeepsURL: a 401 on the PATCH stops the
+// batch with AUTH_FAILED, hands the row back without a retry, keeps the
+// URL for the next attempt, and sends exactly one PATCH.
+func TestSyncUploads_TusAuthFailureKeepsURL(t *testing.T) {
+	srv := newTusServer()
+	srv.onPatch = func(w http.ResponseWriter, r *http.Request) bool {
+		_, _ = io.Copy(io.Discard, r.Body)
+		http.Error(w, `{"error":"invalid api key"}`, http.StatusUnauthorized)
+		return true
+	}
+	env := newTusEnv(t, srv)
+	item := enqueueFile(t, env.eng, env.dir, "auth.mp4", tusPayload(2000))
+
+	n, err := env.eng.SyncUploads(context.Background(), 10)
+	if n != 0 || !client.IsAuthError(err) {
+		t.Fatalf("SyncUploads = %d, %v; want 0 and AUTH_FAILED", n, err)
+	}
+	row := uploadRow(t, env.q, item.ID)
+	if row.Status != queue.UploadPending || row.RetryCount != 0 || row.TusUploadURL == "" {
+		t.Fatalf("row = %s retries %d url %q; want PENDING, 0 retries, URL kept", row.Status, row.RetryCount, row.TusUploadURL)
+	}
+	if st := srv.snap(); len(st.patchOffsets) != 1 || st.deletes != 0 {
+		t.Errorf("patches=%d deletes=%d, want 1 and 0", len(st.patchOffsets), st.deletes)
+	}
+	assertNoInProgress(t, env.q)
+}
+
+// TestSyncUploads_TusChangedFileDropsSavedUpload: a file rewritten after
+// a partial upload is re-hashed; the saved upload (holding the old bytes)
+// is DELETEd and forgotten, and the new bytes go to a fresh upload.
+func TestSyncUploads_TusChangedFileDropsSavedUpload(t *testing.T) {
+	srv := newTusServer()
+	env := newTusEnv(t, srv)
+	old := tusPayload(3000)
+	item := enqueueFile(t, env.eng, env.dir, "edit.mp4", old)
+	stale := srv.addUpload(int64(len(old)), old[:1000])
+	if err := env.q.SetTusUploadURL(item.ID, env.ts.URL+stale); err != nil {
+		t.Fatal(err)
+	}
+	edited := append(tusPayload(3500), 'x')
+	if err := os.WriteFile(filepath.Join(env.dir, "edit.mp4"), edited, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := env.eng.SyncUploads(context.Background(), 10)
+	if err != nil || n != 1 {
+		t.Fatalf("SyncUploads = %d, %v; want 1", n, err)
+	}
+	if st := srv.snap(); fmt.Sprint(st.deleted) != "[u1]" || st.creates != 1 || st.heads != 0 {
+		t.Errorf("deleted=%v creates=%d heads=%d; want [u1], 1, 0", st.deleted, st.creates, st.heads)
+	}
+	row := uploadRow(t, env.q, item.ID)
+	if row.Blake3Hash != blake3Hex(edited) {
+		t.Fatalf("row hash %s, want the edited bytes' hash", row.Blake3Hash)
+	}
+	assertCompletedWithNode(t, env.q, item, "local:edit.mp4", "tus-node-u2")
+	if got := srv.uploadData(tusMount + "/u2"); !bytes.Equal(got, edited) {
+		t.Fatal("fresh upload does not hold the edited bytes")
+	}
+}
+
+// TestSyncUploads_BelowTusThresholdUsesStream: a file under the threshold
+// goes to /api/v1/agent/upload and no tus request is made.
+func TestSyncUploads_BelowTusThresholdUsesStream(t *testing.T) {
+	srv := newTusServer()
+	env := newTusEnv(t, srv)
+	env.eng.tusThreshold = 0 // the production threshold
+	item := enqueueFile(t, env.eng, env.dir, "photo.jpg", tusPayload(tusTestThreshold*4))
+
+	n, err := env.eng.SyncUploads(context.Background(), 10)
+	if err != nil || n != 1 {
+		t.Fatalf("SyncUploads = %d, %v; want 1", n, err)
+	}
+	if st := srv.snap(); st.streamUploads != 1 || st.tusRequests() != 0 {
+		t.Fatalf("stream uploads=%d tus requests=%d, want 1 and 0", st.streamUploads, st.tusRequests())
+	}
+	assertCompletedWithNode(t, env.q, item, "local:photo.jpg", "stream-node")
+}
+
+// TestUsesTus pins the production threshold: 64 MiB and up goes over tus.
+func TestUsesTus(t *testing.T) {
+	e := &Engine{}
+	if e.usesTus(tusThresholdBytes-1) || !e.usesTus(tusThresholdBytes) || tusThresholdBytes != 64<<20 {
+		t.Fatalf("threshold is not 64 MiB inclusive")
+	}
+}
