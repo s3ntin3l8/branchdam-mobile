@@ -183,7 +183,7 @@ public struct QrPairingView: View {
 
 @MainActor
 private struct ConnectionSettingsView: View {
-    @AppStorage("branchdam_server_url") private var serverUrl = ""
+    @AppStorage(BranchDamKeys.serverUrl.rawValue) private var serverUrl = ""
     @State private var apiKey = ""
     @State private var agentId = ""
     @State private var namingTemplate = ""
@@ -284,21 +284,42 @@ private struct ConnectionSettingsView: View {
             return
         }
 
+        // A confirmation made for another server no longer holds: the
+        // device is unpaired until this URL answers.
+        PairingStatus.invalidateIfServerChanged(serverUrl: url)
+
         let paths = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)
         let dbPath = paths[0].appendingPathComponent("branchdam_queue.db").path
         isConnecting = true
         Task {
-            let connected = await BranchDamCoreBridge.shared.initializeAsync(
+            let bridge = BranchDamCoreBridge.shared
+            let initialized = await bridge.initializeAsync(
                 dbPath: dbPath,
                 baseURL: url,
                 apiKey: key,
                 agentID: resolvedAgentId
             )
-            isConnected = connected
-            if connected {
+            // Opening the engine does not prove the server answered; only
+            // a reachability check without an error counts as connected.
+            let connectionError = initialized ? await bridge.testConnectionDetailedAsync() : nil
+            let result = PairingResult.from(
+                initialized: initialized,
+                connectionError: connectionError,
+                serverUrl: url
+            )
+            switch result {
+            case .connected:
+                isConnected = true
+                // Confirm only the URL that was tested, not one typed
+                // into the field while the check ran.
+                if PairingStatus.storedServerUrl() == url {
+                    PairingStatus.confirmPairing()
+                }
                 QrPairingView.handlePostConnect()
-                namingTemplate = await BranchDamCoreBridge.shared.fetchNamingTemplateAsync() ?? ""
-            } else {
+                namingTemplate = await bridge.fetchNamingTemplateAsync() ?? ""
+            case .failed(let message):
+                isConnected = false
+                pairingError = message
                 namingTemplate = ""
             }
             isConnecting = false

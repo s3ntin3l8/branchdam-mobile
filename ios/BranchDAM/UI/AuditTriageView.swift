@@ -265,8 +265,16 @@ enum LineageReviewError: LocalizedError {
 
 public struct AuditTriageView: View {
     @StateObject private var viewModel = LineageViewModel()
+    // Observed so the not-paired prompt goes away as soon as a handshake
+    // confirms the configured URL.
+    @AppStorage(BranchDamKeys.serverUrl.rawValue) private var serverUrl = ""
+    @AppStorage(BranchDamKeys.pairedServerUrl.rawValue) private var pairedServerUrl = ""
 
     public init() {}
+
+    private var isPaired: Bool {
+        PairingStatus.isPaired(serverUrl: serverUrl, pairedServerUrl: pairedServerUrl)
+    }
 
     public var body: some View {
         NavigationStack {
@@ -352,6 +360,17 @@ public struct AuditTriageView: View {
                         }
                     }
                     .padding()
+                } else if !isPaired {
+                    ContentUnavailableView {
+                        Label("This device isn't paired", systemImage: "link.badge.plus")
+                    } description: {
+                        Text("Pair it with a branchDAM server to detect and review RAW+JPEG pairs and edits.")
+                    } actions: {
+                        Button("Pair this device") {
+                            NotificationCenter.default.post(name: .branchdamSwitchToSettings, object: nil)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
                 } else {
                     ContentUnavailableView(
                         "Lineage Triage Complete",

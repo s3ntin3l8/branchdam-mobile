@@ -118,6 +118,9 @@ final class SyncStatusViewModel: ObservableObject {
         Task {
             let err = await BranchDamCoreBridge.shared.testConnectionDetailedAsync()
             connectionDiagnosticError = err
+            if err == nil {
+                PairingStatus.confirmPairing(defaults: defaults)
+            }
             isTestingConnection = false
         }
     }
@@ -170,13 +173,40 @@ final class SyncStatusViewModel: ObservableObject {
 
 public struct SyncStatusView: View {
     @StateObject private var viewModel = SyncStatusViewModel()
+    // Observed so the "Pair this device" card goes away as soon as a
+    // handshake confirms the configured URL.
+    @AppStorage(BranchDamKeys.serverUrl.rawValue) private var serverUrl = ""
+    @AppStorage(BranchDamKeys.pairedServerUrl.rawValue) private var pairedServerUrl = ""
 
     public init() {}
+
+    private var isPaired: Bool {
+        PairingStatus.isPaired(serverUrl: serverUrl, pairedServerUrl: pairedServerUrl)
+    }
 
     public var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    if !isPaired {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("Pair this device", systemImage: "link.badge.plus")
+                                .font(.headline)
+                            Text("This device isn't paired with a branchDAM server yet. Pair it in Settings by scanning the server's QR code to start syncing.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Button("Go to Settings") {
+                                NotificationCenter.default.post(name: .branchdamSwitchToSettings, object: nil)
+                            }
+                            .font(.caption.bold())
+                            .padding(.top, 2)
+                        }
+                        .padding()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(.secondarySystemBackground))
+                        .cornerRadius(12)
+                    }
+
                     if viewModel.needsRepair {
                         VStack(alignment: .leading, spacing: 8) {
                             Label("Re-pair this device", systemImage: "exclamationmark.triangle.fill")
@@ -222,7 +252,7 @@ public struct SyncStatusView: View {
                             .disabled(!viewModel.isEngineReady || viewModel.isTestingConnection)
                         }
 
-                        if !viewModel.isEngineReady {
+                        if !viewModel.isEngineReady && isPaired {
                             Text("Configure a server in Settings to initialize the engine.")
                                 .font(.caption)
                                 .foregroundColor(.secondary)

@@ -240,7 +240,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         if isInitialized { return true }
         let docsDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let dbPath = docsDir.appendingPathComponent("branchdam_queue.db").path
-        let storedServer = UserDefaults.standard.string(forKey: "branchdam_server_url") ?? ""
+        let storedServer = UserDefaults.standard.string(forKey: BranchDamKeys.serverUrl.rawValue) ?? ""
         if !storedServer.isEmpty {
             let agentID = PairingCredentialStore(store: AppleKeychain.shared).resolvedAgentID()
             return initialize(dbPath: dbPath, baseURL: storedServer, agentID: agentID)

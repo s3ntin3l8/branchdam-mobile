@@ -6,6 +6,11 @@ import Photos
 struct BranchDAMApp: App {
 
     init() {
+        // Before any view reads PairingStatus.isPaired: an install that
+        // was set up before the confirmed URL existed keeps counting as
+        // paired.
+        PairingStatus.migrateIfNeeded()
+
         let authorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
 
         // Only initialize engine and start observing if camera-roll
