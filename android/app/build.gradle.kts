@@ -5,7 +5,13 @@ plugins {
 
 android {
     namespace = "com.branchdam.mobile"
-    compileSdk = 37
+    // Compose 1.13 (BOM 2026.11.01) declares minCompileMinorSdk = 1, so the
+    // app compiles against android-37.1 rather than 37.0.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     val appVersionName = System.getenv("APP_VERSION_NAME")?.removePrefix("v") ?: run {
         val manifestFile = rootProject.file("../.release-please-manifest.json")
