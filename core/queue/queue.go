@@ -135,6 +135,10 @@ var addedColumns = []struct{ table, name, ddl string }{
 	// are never reclaimed (see engine.ReasonNoLocalBaseline).
 	{"local_media_state", "size_bytes", "INTEGER NOT NULL DEFAULT 0"},
 	{"local_media_state", "modified_unix", "INTEGER NOT NULL DEFAULT 0"},
+	// tus_upload_url is the resumable (tus) upload this row's bytes are
+	// being sent to, saved before the first PATCH so a later attempt (or a
+	// restarted app) resumes from the server's offset. '' when none.
+	{"upload_queue", "tus_upload_url", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // ensureColumn adds column name to table unless it already exists.

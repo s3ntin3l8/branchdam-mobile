@@ -43,6 +43,9 @@ type UploadItem struct {
 	// ModTimeUnixNano is the file's modification time when it was hashed
 	// for this row; 0 on rows queued before it was recorded.
 	ModTimeUnixNano int64 `json:"modTimeUnixNano,omitempty"`
+	// TusUploadURL is the tus upload the row's bytes are being resumed
+	// into; empty when no resumable upload is open.
+	TusUploadURL string `json:"-"`
 }
 
 type EventItem struct {
