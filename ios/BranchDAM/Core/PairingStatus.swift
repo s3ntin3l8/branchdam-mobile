@@ -42,6 +42,16 @@ public enum PairingStatus {
         }
     }
 
+    /// Records `testedServerUrl` as confirmed, but only while it is still the
+    /// configured URL. The handshake reaches the server the engine was opened
+    /// with; the field may have been edited since (it writes per keystroke
+    /// without re-opening the engine), and a URL that never answered must not
+    /// read as paired.
+    public static func confirmPairing(defaults: UserDefaults = .standard, testedServerUrl: String?) {
+        guard let testedServerUrl, storedServerUrl(defaults: defaults) == testedServerUrl else { return }
+        confirmPairing(defaults: defaults)
+    }
+
     /// Called when `serverUrl` is about to be connected: a confirmation made
     /// for a different server no longer holds, so a device re-pointed at a
     /// mistyped URL is unpaired until that URL answers.

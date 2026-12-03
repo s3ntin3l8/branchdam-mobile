@@ -64,6 +64,20 @@ final class PairingStatusTests: XCTestCase {
         XCTAssertFalse(PairingStatus.isPaired(defaults: defaults))
     }
 
+    func testConfirmPairingWithTestedUrlConfirmsOnlyTheTestedUrl() {
+        // Engine open on A, field edited to B without reconnecting: a check
+        // that reached A must not mark B as paired.
+        storeServerUrl("https://b.example.com")
+        PairingStatus.confirmPairing(defaults: defaults, testedServerUrl: "https://a.example.com")
+        XCTAssertFalse(PairingStatus.isPaired(defaults: defaults))
+
+        PairingStatus.confirmPairing(defaults: defaults, testedServerUrl: nil)
+        XCTAssertFalse(PairingStatus.isPaired(defaults: defaults))
+
+        PairingStatus.confirmPairing(defaults: defaults, testedServerUrl: "https://b.example.com")
+        XCTAssertTrue(PairingStatus.isPaired(defaults: defaults))
+    }
+
     func testIsPairedOverValuesRequiresNonBlankMatch() {
         XCTAssertFalse(PairingStatus.isPaired(serverUrl: "", pairedServerUrl: ""))
         XCTAssertFalse(PairingStatus.isPaired(serverUrl: "a", pairedServerUrl: "b"))

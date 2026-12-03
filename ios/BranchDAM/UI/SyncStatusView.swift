@@ -119,7 +119,12 @@ final class SyncStatusViewModel: ObservableObject {
             let err = await BranchDamCoreBridge.shared.testConnectionDetailedAsync()
             connectionDiagnosticError = err
             if err == nil {
-                PairingStatus.confirmPairing(defaults: defaults)
+                // The check reached the server the engine was opened with,
+                // which differs from the stored URL after an unsaved edit.
+                PairingStatus.confirmPairing(
+                    defaults: defaults,
+                    testedServerUrl: BranchDamCoreBridge.shared.configuredBaseURL
+                )
             }
             isTestingConnection = false
         }

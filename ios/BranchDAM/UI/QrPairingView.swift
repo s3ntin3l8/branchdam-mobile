@@ -236,7 +236,9 @@ private struct ConnectionSettingsView: View {
         .navigationTitle("Connection")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            isConnected = BranchDamCoreBridge.shared.isInitialized
+            // An open engine is not a pairing: show Connected only while
+            // the handshake-backed state agrees.
+            isConnected = BranchDamCoreBridge.shared.isInitialized && PairingStatus.isPaired()
             apiKey = AppleKeychain.shared.apiKey ?? ""
             agentId = PairingCredentialStore(store: AppleKeychain.shared).resolvedAgentID()
             if isConnected {
@@ -312,9 +314,7 @@ private struct ConnectionSettingsView: View {
                 isConnected = true
                 // Confirm only the URL that was tested, not one typed
                 // into the field while the check ran.
-                if PairingStatus.storedServerUrl() == url {
-                    PairingStatus.confirmPairing()
-                }
+                PairingStatus.confirmPairing(testedServerUrl: url)
                 QrPairingView.handlePostConnect()
                 namingTemplate = await bridge.fetchNamingTemplateAsync() ?? ""
             case .failed(let message):

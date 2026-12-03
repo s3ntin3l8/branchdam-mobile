@@ -131,6 +131,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
 
     private let stateLock = NSLock()
     private var initializedFlag = false
+    private var configuredBaseURLValue: String?
     private var mockOffloadedSet = Set<String>()
 
     public var isInitialized: Bool {
@@ -139,10 +140,19 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         return initializedFlag
     }
 
-    private func setInitialized(_ value: Bool) {
+    private func setInitialized(_ value: Bool, baseURL: String? = nil) {
         stateLock.lock()
         initializedFlag = value
+        configuredBaseURLValue = value ? baseURL : nil
         stateLock.unlock()
+    }
+
+    /// The server URL the open engine was configured with (the one a
+    /// reachability check reaches), or nil while the engine is closed.
+    public var configuredBaseURL: String? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return configuredBaseURLValue
     }
 
     /// Runs a query-class engine call on `queryQueue`, so it never
@@ -197,7 +207,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
             branchdam.bindingSetKeyStore(KeychainRotatedKeyStore())
             do {
                 try branchdam.bindingOpen(dbPath, baseURL, keyToUse, agentID, clientVersion, devCleartextHosts)
-                self.setInitialized(true)
+                self.setInitialized(true, baseURL: baseURL)
                 success = true
             } catch {
                 self.setInitialized(false)
@@ -206,7 +216,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         }
         return success
         #else
-        setInitialized(true)
+        setInitialized(true, baseURL: baseURL)
         return true
         #endif
     }
