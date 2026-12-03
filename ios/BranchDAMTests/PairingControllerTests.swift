@@ -65,6 +65,65 @@ final class PairingControllerTests: XCTestCase {
         XCTAssertEqual(controller.state, .connected("https://one.example.com"))
     }
 
+    func testBlankUrlStartsNoAttempt() {
+        var attempted = false
+        let controller = PairingController { _, _, _ in
+            attempted = true
+            return .connected("")
+        }
+        XCTAssertNil(controller.connect(url: "  \n", key: "k", agentId: "a"))
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertFalse(attempted)
+    }
+
+    func testUrlIsTrimmedBeforeTheAttempt() async {
+        var urls: [String] = []
+        let controller = PairingController { url, _, _ in
+            urls.append(url)
+            return .connected(url)
+        }
+        await controller.connect(url: " https://dam.example.com\n", key: "k", agentId: "a")?.value
+        XCTAssertEqual(urls, ["https://dam.example.com"])
+        XCTAssertEqual(controller.state, .connected("https://dam.example.com"))
+    }
+
+    func testResumeFromIdleShowsConnected() {
+        let controller = PairingController { _, _, _ in .connected("unused") }
+        controller.resume(serverUrl: "https://dam.example.com")
+        XCTAssertEqual(controller.state, .connected("https://dam.example.com"))
+    }
+
+    func testResumeLeavesAnAttemptsResultAlone() async {
+        let controller = PairingController { _, _, _ in .failed("timeout") }
+        await controller.connect(url: "https://dam.example.com", key: "k", agentId: "a")?.value
+        controller.resume(serverUrl: "https://other.example.com")
+        XCTAssertEqual(controller.state, .failed("timeout"))
+    }
+
+    func testPostConnectClearsSyncAuthFailedAtAndTriggersSync() {
+        let suiteName = "PairingControllerTests.postConnect.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        defaults.set(1_700_000_000.0, forKey: BranchDamKeys.syncAuthFailedAt.rawValue)
+
+        var scheduled = false
+        var triggered = false
+        var scanned = false
+
+        PairingPostConnect.run(
+            defaults: defaults,
+            scheduleSync: { scheduled = true },
+            triggerSync: { triggered = true },
+            scanChanges: { scanned = true }
+        )
+
+        XCTAssertNil(defaults.object(forKey: BranchDamKeys.syncAuthFailedAt.rawValue))
+        XCTAssertTrue(scheduled)
+        XCTAssertTrue(triggered)
+        XCTAssertTrue(scanned)
+    }
+
     func testRetryRepeatsTheLastAttempt() async {
         var calls: [Call] = []
         var results: [PairingResult] = [.failed("timeout"), .connected("https://dam.example.com")]

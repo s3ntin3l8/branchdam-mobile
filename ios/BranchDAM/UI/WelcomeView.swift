@@ -294,6 +294,13 @@ private struct OnboardingPairPage: View {
                 }
             }
         }
+        .onAppear {
+            // A pairing made here before the app was closed, ahead of
+            // Continue, still holds: show it rather than asking again.
+            if PairingStatus.isPaired(), let serverUrl = PairingStatus.storedServerUrl() {
+                controller.resume(serverUrl: serverUrl)
+            }
+        }
         .onChange(of: controller.state) { _, state in
             // The page shows Connected and Continue; the form has done its job.
             if case .connected = state { showManualEntry = false }

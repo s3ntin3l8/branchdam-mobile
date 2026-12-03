@@ -49,21 +49,6 @@ public struct QrPairingView: View {
 
     public init() {}
 
-    /// Clears any stale auth-failure banner and kicks off both an immediate
-    /// sync (mirroring Android's SettingsViewModel.connect) and the periodic
-    /// background schedule + catch-up camera-roll scan.
-    static func handlePostConnect(
-        defaults: UserDefaults = .standard,
-        scheduleSync: () -> Void = { BackgroundSyncManager.shared.scheduleBackgroundSync() },
-        triggerSync: () -> Void = { BackgroundSyncManager.shared.triggerImmediateSync() },
-        scanChanges: () -> Void = { PhotoKitObserver.shared.scanForChanges() }
-    ) {
-        defaults.removeObject(forKey: BranchDamKeys.syncAuthFailedAt.rawValue)
-        scheduleSync()
-        triggerSync()
-        scanChanges()
-    }
-
     public var body: some View {
         NavigationStack {
             Form {

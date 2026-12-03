@@ -37,16 +37,27 @@ final class PairingController: ObservableObject {
 
     var isConnecting: Bool { state == .connecting }
 
-    /// Starts an attempt unless the URL is empty or one is already running.
+    /// Starts an attempt unless the URL is blank or one is already running.
+    /// The URL is trimmed first, matching `PairingStatus.storedServerUrl`, so
+    /// a blank URL never replaces a configured server.
     /// The returned task finishes once `state` holds the result.
     @discardableResult
-    func connect(url: String, key: String, agentId: String) -> Task<Void, Never>? {
+    func connect(url rawUrl: String, key: String, agentId: String) -> Task<Void, Never>? {
+        let url = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !url.isEmpty, !isConnecting else { return nil }
         lastRequest = (url, key, agentId)
         state = .connecting
         return Task {
             state = PairingUiState(await attempt(url, key, agentId))
         }
+    }
+
+    /// Shows an earlier, still-confirmed pairing as Connected, so a screen
+    /// reopened after a successful attempt does not ask to pair again.
+    /// Only from Idle: a running or finished attempt keeps its state.
+    func resume(serverUrl: String) {
+        guard state == .idle else { return }
+        state = .connected(serverUrl)
     }
 
     /// Repeats the last attempt with the same values.
@@ -104,9 +115,29 @@ final class PairingController: ObservableObject {
             // Confirm only the URL that was tested, not one typed into
             // the field while the check ran.
             PairingStatus.confirmPairing(testedServerUrl: url)
-            QrPairingView.handlePostConnect()
+            PairingPostConnect.run()
         }
         return result
+    }
+}
+
+// MARK: - After a connection
+
+/// What follows a successful pairing, wherever it was made.
+enum PairingPostConnect {
+    /// Clears any stale auth-failure banner and kicks off both an immediate
+    /// sync (mirroring Android's SettingsViewModel.connect) and the periodic
+    /// background schedule + catch-up camera-roll scan.
+    static func run(
+        defaults: UserDefaults = .standard,
+        scheduleSync: () -> Void = { BackgroundSyncManager.shared.scheduleBackgroundSync() },
+        triggerSync: () -> Void = { BackgroundSyncManager.shared.triggerImmediateSync() },
+        scanChanges: () -> Void = { PhotoKitObserver.shared.scanForChanges() }
+    ) {
+        defaults.removeObject(forKey: BranchDamKeys.syncAuthFailedAt.rawValue)
+        scheduleSync()
+        triggerSync()
+        scanChanges()
     }
 }
 
@@ -151,7 +182,10 @@ struct ConnectionForm<Status: View>: View {
                 Button("Save and Connect") {
                     controller.connect(url: serverUrl, key: apiKey, agentId: agentId)
                 }
-                .disabled(serverUrl.isEmpty || controller.isConnecting)
+                .disabled(
+                    serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || controller.isConnecting
+                )
             }
         }
         .onAppear {

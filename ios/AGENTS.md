@@ -26,7 +26,7 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
 - **Errors:** `coreErrorCode(_:)` (`Core/BranchDamCoreBridge.swift`) parses the error code from `branchdam: <CODE>: ...`
   messages (skill §5) with the same pattern and meanings as Android; never infer anything from other message text.
   `syncBatchOutcome` returns `SyncBatchOutcome` (`.success` / `.failed(code:)`); `BackgroundSyncManager.recordOutcome`
-  writes `BranchDamKeys.syncAuthFailedAt` on `AUTH_FAILED` and clears it on `.success`, `QrPairingView.handlePostConnect`
+  writes `BranchDamKeys.syncAuthFailedAt` on `AUTH_FAILED` and clears it on `.success`, `PairingPostConnect.run` (`UI/ConnectionForm.swift`)
   also clears it after a successful re-pair (mirroring Android's connect-triggered immediate sync), and `SyncStatusViewModel`
   surfaces `needsRepair` as a "Re-pair this device" prompt linking to Settings (`QrPairingView`).
 - **Paired** (`Core/PairingStatus.swift`, mirroring Android's `PairingStatus.kt`) means a handshake succeeded against the
