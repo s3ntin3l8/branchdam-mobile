@@ -36,7 +36,7 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
   `testConnectionDetailedAsync()` returns nil after `initializeAsync` (`PairingResult.from`; an open engine alone is not
   a pairing), as does the Sync tab's successful **Test Connection**; both confirm only the URL that was tested
   (`confirmPairing(testedServerUrl:)`, the Sync tab passing `BranchDamCoreBridge.configuredBaseURL`, the URL the open
-  engine reaches, read before the check starts so a concurrent re-open cannot swap it), so an unsaved edit of the
+  engine reaches, read before the check starts and confirmed only if the engine is still on it afterwards, so a concurrent re-open cannot swap it), so an unsaved edit of the
   field is never confirmed. Settings' Connection page shows Connected only while the engine is open and `isPaired`
   holds. `BranchDAMApp.init` runs `migrateIfNeeded` once, so an install that already had a URL counts as paired. While unpaired, the Sync tab shows a "Pair this device" card and
   the Lineage tab a not-paired prompt, both observing the keys with `@AppStorage` and linking to Settings.

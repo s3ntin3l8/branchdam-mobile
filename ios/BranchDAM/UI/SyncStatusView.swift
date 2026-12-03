@@ -124,7 +124,11 @@ final class SyncStatusViewModel: ObservableObject {
             let testedServerUrl = BranchDamCoreBridge.shared.configuredBaseURL
             let err = await BranchDamCoreBridge.shared.testConnectionDetailedAsync()
             connectionDiagnosticError = err
-            if err == nil {
+            // The probe runs later on the bridge's queue, so a re-open can
+            // still land between this read and the handshake: confirm only
+            // while the engine is still on the URL that was captured.
+            if err == nil,
+               BranchDamCoreBridge.shared.configuredBaseURL == testedServerUrl {
                 PairingStatus.confirmPairing(
                     defaults: defaults,
                     testedServerUrl: testedServerUrl
