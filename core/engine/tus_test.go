@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/s3ntin3l8/branchdam-mobile/core/client"
 	"github.com/s3ntin3l8/branchdam-mobile/core/queue"
@@ -713,6 +714,95 @@ func TestSyncUploads_TusChangedFileDropsSavedUpload(t *testing.T) {
 	if got := srv.uploadData(tusMount + "/u2"); !bytes.Equal(got, edited) {
 		t.Fatal("fresh upload does not hold the edited bytes")
 	}
+}
+
+// TestSyncUploads_TusFinalPatchWithoutHash: a final PATCH whose answer
+// carries a node but no X-Blake3-Hash is not verified: the row is not
+// completed, a retry is counted, and the upload (whose bytes are committed,
+// so nothing is left to resume) is DELETEd and forgotten.
+func TestSyncUploads_TusFinalPatchWithoutHash(t *testing.T) {
+	srv := newTusServer()
+	srv.onPatch = func(w http.ResponseWriter, r *http.Request) bool {
+		n, _ := io.Copy(io.Discard, r.Body)
+		w.Header().Set("Upload-Offset", strconv.FormatInt(n, 10))
+		w.Header().Set("X-Node-Uuid", "unverified-node")
+		w.WriteHeader(http.StatusNoContent)
+		return true
+	}
+	env := newTusEnv(t, srv)
+	item := enqueueFile(t, env.eng, env.dir, "nohash.mp4", tusPayload(2500))
+
+	n, err := env.eng.SyncUploads(context.Background(), 10)
+	if err != nil || n != 0 {
+		t.Fatalf("SyncUploads = %d, %v; want 0, nil", n, err)
+	}
+	row := uploadRow(t, env.q, item.ID)
+	if row.Status != queue.UploadPending || row.RetryCount != 1 || row.NodeUUID != "" || row.TusUploadURL != "" {
+		t.Fatalf("row = %s retries %d node %q url %q; want PENDING, 1 retry, no node, no URL",
+			row.Status, row.RetryCount, row.NodeUUID, row.TusUploadURL)
+	}
+	if st := srv.snap(); fmt.Sprint(st.deleted) != "[u1]" {
+		t.Errorf("deleted = %v, want [u1]", st.deleted)
+	}
+	if media, _ := env.q.GetMediaByLocalID("local:nohash.mp4"); media != nil && media.NodeUUID != "" {
+		t.Errorf("local media got node %q from an unverified upload", media.NodeUUID)
+	}
+}
+
+// TestSyncUploads_TusTerminalFailureDeletesUpload: when a failed attempt
+// moves the row to FAILED, its partial upload is DELETEd, since nothing
+// will resume it.
+func TestSyncUploads_TusTerminalFailureDeletesUpload(t *testing.T) {
+	srv := newTusServer()
+	srv.onPatch = func(w http.ResponseWriter, r *http.Request) bool {
+		_, _ = io.Copy(io.Discard, r.Body)
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return true
+	}
+	env := newTusEnv(t, srv)
+	item := enqueueFile(t, env.eng, env.dir, "doomed.mp4", tusPayload(2000))
+
+	n, err := env.eng.SyncUploadsWithPolicy(context.Background(), 10, SyncPolicy{MaxRetries: 1})
+	if err != nil || n != 0 {
+		t.Fatalf("SyncUploads = %d, %v; want 0, nil", n, err)
+	}
+	row := uploadRow(t, env.q, item.ID)
+	if row.Status != queue.UploadFailed || row.TusUploadURL != "" {
+		t.Fatalf("row = %s url %q; want FAILED with no URL", row.Status, row.TusUploadURL)
+	}
+	if st := srv.snap(); fmt.Sprint(st.deleted) != "[u1]" {
+		t.Errorf("deleted = %v, want [u1]", st.deleted)
+	}
+}
+
+// TestSyncUploads_TusTouchedFileKeepsUpload: a file whose mtime changed
+// but whose bytes did not is re-hashed to the same BLAKE3; its saved
+// upload stays valid and is resumed, not deleted.
+func TestSyncUploads_TusTouchedFileKeepsUpload(t *testing.T) {
+	srv := newTusServer()
+	env := newTusEnv(t, srv)
+	data := tusPayload(3000)
+	item := enqueueFile(t, env.eng, env.dir, "touched.mp4", data)
+	path := srv.addUpload(int64(len(data)), data[:1000])
+	if err := env.q.SetTusUploadURL(item.ID, env.ts.URL+path); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(env.dir, "touched.mp4"), later, later); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := env.eng.SyncUploads(context.Background(), 10)
+	if err != nil || n != 1 {
+		t.Fatalf("SyncUploads = %d, %v; want 1", n, err)
+	}
+	if st := srv.snap(); st.deletes != 0 || st.creates != 0 || fmt.Sprint(st.patchOffsets) != "[1000]" {
+		t.Errorf("deletes=%d creates=%d patches=%v; want 0, 0, [1000]", st.deletes, st.creates, st.patchOffsets)
+	}
+	if got := srv.uploadData(path); !bytes.Equal(got, data) {
+		t.Fatal("resumed upload does not hold the file")
+	}
+	assertCompletedWithNode(t, env.q, item, "local:touched.mp4", "tus-node-"+strings.TrimPrefix(path, tusMount+"/"))
 }
 
 // TestSyncUploads_BelowTusThresholdUsesStream: a file under the threshold

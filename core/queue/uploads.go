@@ -255,8 +255,9 @@ func (q *Queue) ResetUploadByBlake3Hash(hash string, localPath string, sizeBytes
 // with hashes that match its current bytes. Local media rows that recorded
 // the old hash and are not yet linked to a server node (and not offloaded)
 // move to the new hash with it, so the upload's node UUID still reaches
-// them once it completes. A saved tus upload URL is for the old bytes, so
-// it is cleared in the same transaction.
+// them once it completes. A saved tus upload URL is cleared in the same
+// transaction when the BLAKE3 changed (it holds the old bytes); a file
+// that was only touched keeps it, so its upload still resumes.
 func (q *Queue) UpdateUploadContent(id int64, fastHash, blake3Hash string, sizeBytes, mtimeUnixNano int64) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -272,8 +273,9 @@ func (q *Queue) UpdateUploadContent(id int64, fastHash, blake3Hash string, sizeB
 		return fmt.Errorf("read upload %d: %w", id, err)
 	}
 	now := nowUnix()
-	if _, err := tx.Exec(`UPDATE upload_queue SET fast_hash = ?, blake3_hash = ?, size_bytes = ?, mtime_unix_nano = ?, tus_upload_url = '', updated_at_unix = ? WHERE id = ?`,
-		fastHash, blake3Hash, sizeBytes, mtimeUnixNano, now, id); err != nil {
+	if _, err := tx.Exec(`UPDATE upload_queue SET fast_hash = ?, blake3_hash = ?, size_bytes = ?, mtime_unix_nano = ?,
+		tus_upload_url = CASE WHEN blake3_hash = ? THEN tus_upload_url ELSE '' END, updated_at_unix = ? WHERE id = ?`,
+		fastHash, blake3Hash, sizeBytes, mtimeUnixNano, blake3Hash, now, id); err != nil {
 		return fmt.Errorf("update upload %d content: %w", id, err)
 	}
 	if oldHash != "" && oldHash != blake3Hash {

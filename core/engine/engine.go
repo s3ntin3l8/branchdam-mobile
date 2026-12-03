@@ -785,8 +785,10 @@ func (e *Engine) refreshChangedUpload(file *os.File, item *queue.UploadItem) (*q
 	refreshed.Blake3Hash = fullHash
 	refreshed.SizeBytes = sizeBytes
 	refreshed.ModTimeUnixNano = mtime
-	// UpdateUploadContent dropped the saved tus upload with the old hashes.
-	refreshed.TusUploadURL = ""
+	// UpdateUploadContent dropped a saved tus upload of other bytes.
+	if fullHash != item.Blake3Hash {
+		refreshed.TusUploadURL = ""
+	}
 	return &refreshed, nil
 }
 
@@ -900,16 +902,18 @@ func (e *Engine) uploadPendingItem(ctx context.Context, item *queue.UploadItem, 
 	}
 
 	if fileChangedSinceEnqueue(item, opened) {
-		staleTusURL := item.TusUploadURL
+		savedTusURL := item.TusUploadURL
 		refreshed, err := e.refreshChangedUpload(file, item)
 		if err != nil {
 			_ = e.q.MarkUploadFailed(item.ID, fmt.Sprintf("file changed since enqueue: %v", err), p.MaxRetries)
 			return uploadFailed, err
 		}
 		item = refreshed
-		// A saved tus upload holds the old bytes. The re-hash already
-		// forgot it; free its slot on the server too.
-		e.deleteTusUpload(ctx, staleTusURL)
+		// A saved tus upload of other bytes was forgotten with the old
+		// hashes; free its slot on the server too.
+		if savedTusURL != "" && refreshed.TusUploadURL == "" {
+			e.deleteTusUpload(ctx, savedTusURL)
+		}
 		e.updateActiveUploadProgress(0, item.SizeBytes)
 	}
 
@@ -1160,14 +1164,20 @@ func tusUploadUnusable(err error) bool {
 }
 
 // tusFailed records a tus request that failed for good in this attempt.
-// A rejected upload is terminal for that upload, so it is deleted (freeing
-// one of the device's partial upload slots) and its URL cleared; a gone
-// one only loses its URL. Everything else keeps the URL for the next
-// attempt and is handled exactly as an UploadStream failure.
+// A rejected upload is terminal for that upload, and a hash mismatch on
+// the final PATCH means the server committed bytes that are not ours:
+// either way it is deleted (freeing one of the device's partial upload
+// slots) and its URL cleared, so the next attempt starts over. A gone
+// upload only loses its URL. Everything else keeps the URL for the next
+// attempt and is handled exactly as an UploadStream failure; once that
+// moves the row to FAILED, nothing will resume the upload, so it is
+// deleted too.
 func (e *Engine) tusFailed(ctx, uploadCtx context.Context, item *queue.UploadItem, err error, p SyncPolicy) (uploadOutcome, error) {
 	if !e.interrupted(ctx) && !client.IsAuthError(err) && item.TusUploadURL != "" {
+		var ce *client.ClientError
 		switch {
-		case errors.Is(err, client.ErrTusUploadRejected):
+		case errors.Is(err, client.ErrTusUploadRejected),
+			errors.As(err, &ce) && ce.Code == client.CodeHashMismatch:
 			e.abandonTusUpload(uploadCtx, item)
 		case errors.Is(err, client.ErrTusUploadGone):
 			if cerr := e.clearTusURL(item); cerr != nil {
@@ -1175,7 +1185,13 @@ func (e *Engine) tusFailed(ctx, uploadCtx context.Context, item *queue.UploadIte
 			}
 		}
 	}
-	return e.handleUploadError(ctx, item, err, p)
+	outcome, err := e.handleUploadError(ctx, item, err, p)
+	if outcome == uploadFailed && item.TusUploadURL != "" {
+		if row, rerr := e.q.GetUploadItem(item.ID); rerr == nil && row.Status == queue.UploadFailed {
+			e.abandonTusUpload(uploadCtx, item)
+		}
+	}
+	return outcome, err
 }
 
 // resolveTusResult completes an upload whose bytes the server holds in

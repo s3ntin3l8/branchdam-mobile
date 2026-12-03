@@ -534,6 +534,12 @@ func TestSetTusUploadURL(t *testing.T) {
 	}
 
 	_ = q.SetTusUploadURL(id, url)
+	if err := q.UpdateUploadContent(id, "f", "b3-big.mp4", 0, 9); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := q.GetUploadItem(id); got.TusUploadURL != url {
+		t.Fatalf("after a same-hash re-hash url = %q, want it kept", got.TusUploadURL)
+	}
 	if err := q.UpdateUploadContent(id, "f", "b3-new", 7, 8); err != nil {
 		t.Fatal(err)
 	}
