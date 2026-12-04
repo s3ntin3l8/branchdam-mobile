@@ -1,0 +1,7 @@
+== Devices ==
+-- iOS 26.2 --
+    iPad Air 13-inch (M3) (44444444-4444-4444-4444-444444444444) (Shutdown)
+-- watchOS 26.2 --
+    Apple Watch Series 11 (46mm) (55555555-5555-5555-5555-555555555555) (Booted)
+-- visionOS 26.2 --
+    Apple Vision Pro (88888888-8888-8888-8888-888888888888) (Shutdown)
