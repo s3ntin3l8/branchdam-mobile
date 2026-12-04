@@ -3,6 +3,7 @@ package branchdam
 import (
 	"bytes"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -24,11 +25,26 @@ func TestIOSSimDestScript(t *testing.T) {
 		{"newest runtime, nothing booted", "newest-none-booted.txt", "id=22222222-2222-2222-2222-222222222222", 0},
 		{"no iPhone (iPad, watch, vision only)", "no-iphone.txt", "", 1},
 		{"empty listing", "empty.txt", "", 1},
+		// Real simctl output ends each device line with a trailing space, which
+		// the trailing-whitespace hook strips from committed fixtures, so this
+		// case writes its listing at run time.
+		{"device lines with trailing space", "", "id=33333333-3333-3333-3333-333333333333", 0},
 	}
+	trailingSpaceListing := "== Devices == \n" +
+		"-- iOS 26.2 -- \n" +
+		"    iPhone 17 (22222222-2222-2222-2222-222222222222) (Shutdown) \n" +
+		"    iPhone 17 Pro (33333333-3333-3333-3333-333333333333) (Booted) \n"
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			listFile := filepath.Join("testdata", "simctl", tc.fixture)
+			if tc.fixture == "" {
+				listFile = filepath.Join(t.TempDir(), "simctl.txt")
+				if err := os.WriteFile(listFile, []byte(trailingSpaceListing), 0o600); err != nil {
+					t.Fatalf("write listing: %v", err)
+				}
+			}
 			cmd := exec.Command("sh", "scripts/ios-sim-dest.sh")
-			cmd.Env = append(cmd.Environ(), "SIMCTL_LIST_FILE="+filepath.Join("testdata", "simctl", tc.fixture))
+			cmd.Env = append(cmd.Environ(), "SIMCTL_LIST_FILE="+listFile)
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
 			err := cmd.Run()
