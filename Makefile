@@ -1,10 +1,16 @@
 .PHONY: all check test lint check-libc-overlay contract-sync android android-test ios-test mobile-build mobile-build-android mobile-build-ios screenshots screenshots-landing clean
 
 UNAME_S := $(shell uname -s)
-IOS_DEST := $(shell xcodebuild -showdestinations -project ios/BranchDamApp.xcodeproj -scheme BranchDamApp 2>/dev/null | grep 'platform:iOS Simulator' | grep 'iPhone' | grep -v 'Placeholder' | head -1 | sed -n 's/.*id:\([^,]*\).*/id=\1/p')
-ifeq ($(IOS_DEST),)
-IOS_DEST := platform=iOS Simulator,name=iPhone 16
-endif
+
+# Simulator for the two iOS XCTest steps below. Empty means "resolve one at
+# recipe time" with scripts/ios-sim-dest.sh (an available iPhone under the
+# newest iOS runtime); `make ios-test IOS_DEST=id=<udid>` passes its own
+# destination through unchanged. The recipe fails if nothing resolves.
+IOS_DEST ?=
+IOS_XCTEST = @dest='$(IOS_DEST)'; \
+	if [ -z "$$dest" ]; then dest=$$(./scripts/ios-sim-dest.sh) || exit 1; fi; \
+	echo "==> iOS simulator destination: $$dest"; \
+	xcodebuild test -project ios/BranchDamApp.xcodeproj -scheme BranchDamApp -destination "$$dest" CODE_SIGNING_ALLOWED=NO
 
 # The iOS app links the gomobile-bound Go core. It is gitignored, so a fresh
 # checkout or worktree has none and `xcodebuild test` cannot link without it.
@@ -34,7 +40,7 @@ test:
 ifeq ($(UNAME_S),Darwin)
 	@echo "==> Running iOS unit tests..."
 	$(BUILD_IOS_XCFRAMEWORK)
-	xcodebuild test -project ios/BranchDamApp.xcodeproj -scheme BranchDamApp -destination '$(IOS_DEST)' CODE_SIGNING_ALLOWED=NO
+	$(IOS_XCTEST)
 else
 	@echo "==> Linux detected: Skipping iOS xcodebuild tests."
 endif
@@ -107,7 +113,7 @@ screenshots-landing:
 ios-test:
 ifeq ($(UNAME_S),Darwin)
 	$(BUILD_IOS_XCFRAMEWORK)
-	xcodebuild test -project ios/BranchDamApp.xcodeproj -scheme BranchDamApp -destination '$(IOS_DEST)' CODE_SIGNING_ALLOWED=NO
+	$(IOS_XCTEST)
 else
 	@echo "==> Linux detected: xcodebuild is unavailable on Linux."
 endif
