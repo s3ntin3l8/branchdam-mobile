@@ -172,11 +172,12 @@ func (c *Client) TusPatch(ctx context.Context, uploadURL string, r io.Reader, of
 		return nil, ErrTusResultUnknown
 	}
 	out := &UploadResponse{
-		OK:         true,
-		NodeUUID:   nodeUUID,
-		Status:     resp.Header.Get("X-Upload-Status"),
-		Blake3Hash: resp.Header.Get("X-Blake3-Hash"),
-		SizeBytes:  sizeBytes,
+		OK:           true,
+		NodeUUID:     nodeUUID,
+		Status:       resp.Header.Get("X-Upload-Status"),
+		Blake3Hash:   resp.Header.Get("X-Blake3-Hash"),
+		RelativePath: unescapeRelativePath(resp.Header.Get("X-Relative-Path")),
+		SizeBytes:    sizeBytes,
 	}
 	out.IsDedup = strings.EqualFold(out.Status, "DEDUPLICATED")
 
@@ -196,6 +197,24 @@ func (c *Client) TusPatch(ctx context.Context, uploadURL string, r io.Reader, of
 		}
 	}
 	return out, nil
+}
+
+// unescapeRelativePath decodes X-Relative-Path, whose /-separated segments
+// the server url.PathEscapes one by one. The path is informational, so a
+// segment that does not unescape yields "" rather than failing the upload.
+func unescapeRelativePath(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	segs := strings.Split(raw, "/")
+	for i, seg := range segs {
+		dec, err := url.PathUnescape(seg)
+		if err != nil {
+			return ""
+		}
+		segs[i] = dec
+	}
+	return strings.Join(segs, "/")
 }
 
 // TusDelete abandons the upload, freeing the server's partial data.

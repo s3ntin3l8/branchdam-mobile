@@ -157,9 +157,11 @@ func AsDedupResponse(err error) (DedupResponse, bool) {
 }
 
 // ContentCheckResult is the response body for GET /api/v1/agent/check-content.
+// RelativePath is location-relative and slash-separated; nothing reads it yet.
 type ContentCheckResult struct {
 	Found          bool   `json:"found"`
 	NodeUUID       string `json:"nodeUuid,omitempty"`
 	FilePath       string `json:"filePath,omitempty"`
+	RelativePath   string `json:"relativePath,omitempty"`
 	LifecycleState string `json:"lifecycleState,omitempty"`
 }
