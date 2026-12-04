@@ -88,7 +88,19 @@ func TestIOSUnitTestsHookUsesSimulatorResolver(t *testing.T) {
 	hook, _, _ = strings.Cut(hook, "\n      - id:")
 	_, entry, found := strings.Cut(hook, "\n        entry:")
 	entry, _, _ = strings.Cut(entry, "\n        language:")
-	if !found || !strings.Contains(entry, "scripts/ios-sim-dest.sh") {
-		t.Error("ios-unit-tests entry must use scripts/ios-sim-dest.sh")
+	if !found {
+		t.Fatal("ios-unit-tests entry is missing")
+	}
+	for _, required := range []string{
+		`dest="${IOS_DEST:-}"`,
+		`dest=$(./scripts/ios-sim-dest.sh) || exit 1`,
+		`-destination "$dest"`,
+	} {
+		if !strings.Contains(entry, required) {
+			t.Errorf("ios-unit-tests entry must contain %q", required)
+		}
+	}
+	if strings.Contains(entry, "platform=iOS Simulator,name=") {
+		t.Error("ios-unit-tests entry must not hard-code a simulator name")
 	}
 }
