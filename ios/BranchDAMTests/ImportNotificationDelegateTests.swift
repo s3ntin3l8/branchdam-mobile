@@ -43,7 +43,7 @@ final class ImportNotificationDelegateTests: XCTestCase {
         )
 
         XCTAssertTrue(routed)
-        wait(for: [finished], timeout: 15.0)
+        waitForRunningTime(for: [finished], timeout: 15.0)
         XCTAssertEqual(received.action, .importNow)
         XCTAssertEqual(received.stagedBefore, 1_724_000_000)
     }
@@ -84,7 +84,7 @@ final class ImportNotificationDelegateTests: XCTestCase {
         // released, not how quickly, so wait generously: a loaded CI
         // simulator was seen firing it ~12s late on a utility-QoS queue
         // (the timer is userInitiated now). A passing run returns at ~0.1s.
-        wait(for: [finished], timeout: 30.0)
+        waitForRunningTime(for: [finished], timeout: 30.0)
     }
 
     func testCompletionRunsOnceWhenTheHandlerFinishesFirst() {
@@ -99,11 +99,11 @@ final class ImportNotificationDelegateTests: XCTestCase {
             completion: { finished.fulfill() }
         )
 
-        wait(for: [finished], timeout: 15.0)
+        waitForRunningTime(for: [finished], timeout: 15.0)
         // Let the deadline pass; an over-fulfil would fail the test.
         let settle = expectation(description: "deadline passed")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { settle.fulfill() }
-        wait(for: [settle], timeout: 15.0)
+        waitForRunningTime(for: [settle], timeout: 15.0)
     }
 
     func testNotificationWithoutAPostingTimeAppliesToEverything() {
@@ -126,7 +126,7 @@ final class ImportNotificationDelegateTests: XCTestCase {
             completion: { finished.fulfill() }
         )
 
-        wait(for: [finished], timeout: 15.0)
+        waitForRunningTime(for: [finished], timeout: 15.0)
         XCTAssertTrue(engine.isImportSuppressed(localID: "A/L0/001"))
     }
 
