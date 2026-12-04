@@ -64,7 +64,7 @@ final class BackgroundSyncManagerTests: XCTestCase {
             expectation.fulfill()
         }
 
-        wait(for: [expectation], timeout: 15.0)
+        waitForRunningTime(for: [expectation], timeout: 15.0)
     }
 
     // MARK: - Measured network path (NWPathMonitor)
@@ -114,7 +114,7 @@ final class BackgroundSyncManagerTests: XCTestCase {
             XCTAssertTrue(uploaded)
             finished.fulfill()
         }
-        wait(for: [finished], timeout: 15.0)
+        waitForRunningTime(for: [finished], timeout: 15.0)
 
         XCTAssertEqual(calls.calls, ["batch", "sweep"], "the sweep runs once, after the batch")
     }
@@ -137,7 +137,7 @@ final class BackgroundSyncManagerTests: XCTestCase {
 
         let skipped = expectation(description: "sync skipped on cellular")
         manager.triggerImmediateSync(isOnCellular: true) { _ in skipped.fulfill() }
-        wait(for: [skipped], timeout: 15.0)
+        waitForRunningTime(for: [skipped], timeout: 15.0)
 
         XCTAssertEqual(calls.calls, [])
     }
@@ -196,7 +196,7 @@ final class BackgroundSyncManagerTests: XCTestCase {
             XCTAssertFalse(success)
             finished.fulfill()
         }
-        wait(for: [finished], timeout: 15.0)
+        waitForRunningTime(for: [finished], timeout: 15.0)
 
         XCTAssertGreaterThan(UserDefaults.standard.double(forKey: key), 0)
     }
@@ -241,13 +241,13 @@ final class BackgroundSyncManagerTests: XCTestCase {
             cancel: { calls.record("cancel") }
         )
 
-        wait(for: [batchStarted], timeout: 15.0)
+        waitForRunningTime(for: [batchStarted], timeout: 15.0)
         expire()
 
         XCTAssertEqual(calls.calls, ["cancel", "complete(false)", "schedule"])
 
         releaseBatch.signal()
-        wait(for: [batchSwept], timeout: 15.0)
+        waitForRunningTime(for: [batchSwept], timeout: 15.0)
     }
 
     func testBackgroundSyncExpiryThenBatchCompletionCompletesAndSchedulesOnce() {
@@ -289,10 +289,10 @@ final class BackgroundSyncManagerTests: XCTestCase {
             cancel: { calls.record("cancel") }
         )
 
-        wait(for: [batchStarted], timeout: 15.0)
+        waitForRunningTime(for: [batchStarted], timeout: 15.0)
         expire()
         releaseBatch.signal()
-        wait(for: [batchSwept], timeout: 15.0)
+        waitForRunningTime(for: [batchSwept], timeout: 15.0)
         // Drain the serial queue so tracker.completeOnce finishes before asserting.
         queue.sync {}
 
@@ -364,7 +364,7 @@ final class BackgroundSyncManagerTests: XCTestCase {
             cancel: { calls.record("cancel") }
         )
 
-        wait(for: [scheduled], timeout: 15.0)
+        waitForRunningTime(for: [scheduled], timeout: 15.0)
         XCTAssertEqual(calls.calls, ["complete(true)", "schedule"])
     }
 }

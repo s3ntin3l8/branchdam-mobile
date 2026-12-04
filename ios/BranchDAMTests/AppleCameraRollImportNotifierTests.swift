@@ -33,40 +33,6 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         DiscoveredAsset(localIdentifier: id, filename: "IMG_\(id.prefix(4)).HEIC", creationDateUnix: unix)
     }
 
-    /// One poll of the wait budget: 750 of them make up the 15 s default, and a
-    /// passing wait still returns as soon as its completion arrives.
-    private static let waitSlice: TimeInterval = 0.02
-
-    /// Waits up to `timeout` of *running* time for `start` to call its
-    /// completion, and reports whether it arrived (failing the test when the
-    /// budget is spent). The budget is spent in slices this thread actually
-    /// runs in, not in wall-clock seconds. CI (#284) left the test host
-    /// unscheduled between 17.3 s and 24.8 s on the two runs this suite failed,
-    /// while a sibling test in the same process that waits for nothing at all
-    /// recorded 29.7 s and 35.2 s -- so a wall-clock deadline expired on the
-    /// stall itself, not because the import queue dropped the work: the queue
-    /// ran as soon as the host was scheduled again. Time the process is not
-    /// running now costs at most one slice, while a completion that never comes
-    /// still spends the whole budget and fails.
-    @discardableResult
-    private func waitForRunningTime(
-        _ what: String,
-        timeout: TimeInterval = 15.0,
-        _ start: (@escaping @Sendable () -> Void) -> Void
-    ) -> Bool {
-        let done = DispatchSemaphore(value: 0)
-        start { done.signal() }
-        for _ in 0..<max(1, Int((timeout / Self.waitSlice).rounded())) {
-            // A signal that lands while this thread is descheduled is kept by
-            // the semaphore, so it cannot be missed on the way out of a stall.
-            if done.wait(timeout: .now() + Self.waitSlice) == .success {
-                return true
-            }
-        }
-        XCTFail("\(what) did not complete within \(timeout)s of running time")
-        return false
-    }
-
     private func run(
         _ notifier: AppleCameraRollImportNotifier,
         _ action: AppleCameraRollImportNotifier.Action,

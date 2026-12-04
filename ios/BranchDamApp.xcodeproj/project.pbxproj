@@ -74,6 +74,8 @@
 		A1000113 /* BranchDamKeysTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000113 /* BranchDamKeysTests.swift */; };
 		A1000115 /* PairingStatusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000115 /* PairingStatusTests.swift */; };
 		A1000116 /* PairingControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000116 /* PairingControllerTests.swift */; };
+		A1000117 /* RunningTimeWait.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000117 /* RunningTimeWait.swift */; };
+		A1000118 /* RunningTimeWaitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000118 /* RunningTimeWaitTests.swift */; };
 		A1000120 /* branchdam.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000020 /* branchdam.xcframework */; };
 /* End PBXBuildFile section */
 
@@ -171,6 +173,8 @@
 		A2000113 /* BranchDamKeysTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BranchDamKeysTests.swift; sourceTree = "<group>"; };
 		A2000115 /* PairingStatusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingStatusTests.swift; sourceTree = "<group>"; };
 		A2000116 /* PairingControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingControllerTests.swift; sourceTree = "<group>"; };
+		A2000117 /* RunningTimeWait.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunningTimeWait.swift; sourceTree = "<group>"; };
+		A2000118 /* RunningTimeWaitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunningTimeWaitTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -333,6 +337,8 @@
 				A2000113 /* BranchDamKeysTests.swift */,
 				A2000115 /* PairingStatusTests.swift */,
 				A2000116 /* PairingControllerTests.swift */,
+				A2000117 /* RunningTimeWait.swift */,
+				A2000118 /* RunningTimeWaitTests.swift */,
 				B2000101 /* GalleryViewModelTests.swift */,
 				C2000101 /* LineageViewModelTests.swift */,
 				D2000101 /* SyncStatusViewModelTests.swift */,
@@ -498,6 +504,8 @@
 				A1000113 /* BranchDamKeysTests.swift in Sources */,
 				A1000115 /* PairingStatusTests.swift in Sources */,
 				A1000116 /* PairingControllerTests.swift in Sources */,
+				A1000117 /* RunningTimeWait.swift in Sources */,
+				A1000118 /* RunningTimeWaitTests.swift in Sources */,
 				A100010F /* BackgroundSyncManagerCancelTests.swift in Sources */,
 				A1000110 /* AppleSafeSpaceManagerEligibleTests.swift in Sources */,
 				A1000111 /* PhotoKitObserverSerialTests.swift in Sources */,

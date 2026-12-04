@@ -90,7 +90,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
         }
 
         manager.onCardDetected(deviceLabel: "CANON R5", directory: tempDir)
-        wait(for: [expectation], timeout: 15.0)
+        waitForRunningTime(for: [expectation], timeout: 15.0)
         cancellable.cancel()
     }
 
@@ -140,7 +140,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
         }
 
         manager.confirmImport(scanResult: scanResult, stageDirectory: stageDir)
-        wait(for: [expectation], timeout: 15.0)
+        waitForRunningTime(for: [expectation], timeout: 15.0)
         cancellable.cancel()
 
         let staged1 = stageDir.appendingPathComponent("DCIM/100EOSR5/IMG_0001.CR3")
@@ -199,13 +199,14 @@ final class AppleOtgIngestManagerTests: XCTestCase {
             var didCancel = false
         }
         let box = TestStateBox()
-        // Signalled once the cancel has run on the main queue. The copy
-        // loop is held on it after its first file (see `onFileStaged`
-        // below), so the cancel is deterministically mid-flight: without
-        // the hold, a fast host could finish all 120 small files before the
-        // main-queue hop landed and `.completed` would be (legitimately)
-        // published.
-        let cancelLanded = DispatchSemaphore(value: 0)
+        // Left once the cancel has run on the main queue. The copy loop is
+        // held on it after its first file (see `onFileStaged` below), so the
+        // cancel is deterministically mid-flight: without the hold, a fast
+        // host could finish all 120 small files before the main-queue hop
+        // landed and `.completed` would be (legitimately) published. A group,
+        // not a semaphore, so the hold can wait on it through `notify`.
+        let cancelLanded = DispatchGroup()
+        cancelLanded.enter()
 
         // Cancel the moment the loop publishes its first `.ingesting` state.
         let cancellable = manager.$state.sink { state in
@@ -222,20 +223,26 @@ final class AppleOtgIngestManagerTests: XCTestCase {
                 box.lock.unlock()
                 DispatchQueue.main.async {
                     manager.cancelImport()
-                    cancelLanded.signal()
+                    cancelLanded.leave()
                 }
             }
         }
 
+        // The hold below runs on the copy loop's thread, inside a @Sendable
+        // closure the non-Sendable test case cannot be captured in. It only
+        // reads the case to wait and record a failure, both safe off the main
+        // thread, and the case outlives the loop (it waits for idle below).
+        nonisolated(unsafe) let testCase = self
         manager.confirmImport(scanResult: scanResult, stageDirectory: stageDir, onFileStaged: { _, _ in
             // Shorter than the idle expectation below (5s), so a main queue
             // that never ran the cancel fails here, as itself, instead of as
             // a misleading "Manager reaches idle after cancel" later.
-            XCTAssertEqual(
-                cancelLanded.wait(timeout: .now() + 4),
-                .success,
-                "The cancel never ran on the main queue while the copy loop was held"
-            )
+            testCase.waitForRunningTime(
+                "The cancel never ran on the main queue while the copy loop was held",
+                timeout: 4
+            ) { complete in
+                cancelLanded.notify(queue: .global()) { complete() }
+            }
         })
 
         let idleExpectation = expectation(description: "Manager reaches idle after cancel")
@@ -256,7 +263,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.01)
             }
         }
-        wait(for: [idleExpectation], timeout: 5.0)
+        waitForRunningTime(for: [idleExpectation], timeout: 5.0)
         cancellable.cancel()
 
         box.lock.lock()
@@ -304,7 +311,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
             exp.fulfill()
         }
 
-        wait(for: [exp], timeout: 10.0)
+        waitForRunningTime(for: [exp], timeout: 10.0)
         XCTAssertEqual(manager.state, .idle, "Final state should be .idle after 1000 cancel iterations")
     }
 
@@ -343,7 +350,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
             scanResult: AppleOtgScanResult(deviceLabel: "CARD", rootUrl: tempDir, candidates: candidates),
             stageDirectory: stageDirectory
         )
-        wait(for: [done], timeout: 5.0)
+        waitForRunningTime(for: [done], timeout: 5.0)
         cancellable.cancel()
         return outcome.map { (count: $0.0, bytes: $0.1, failures: $0.2) }
     }
@@ -495,7 +502,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
             if case .error = state { reported.fulfill() }
         }
         manager.onCardFolderPicked(empty)
-        wait(for: [reported], timeout: 15.0)
+        waitForRunningTime(for: [reported], timeout: 15.0)
         cancellable.cancel()
     }
 
