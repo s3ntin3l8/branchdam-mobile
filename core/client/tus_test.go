@@ -36,6 +36,8 @@ type tusServer struct {
 	nextID  int
 	// result headers for the completing PATCH; nodeUUID "" sends none.
 	nodeUUID, status, blake3 string
+	// relativePath, when set, is sent raw as X-Relative-Path.
+	relativePath string
 	// patchDone receives once per PATCH after its body has been stored.
 	patchDone chan struct{}
 }
@@ -147,6 +149,9 @@ func (ts *tusServer) serve(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Upload-Status", ts.status)
 			if ts.blake3 != "" {
 				w.Header().Set("X-Blake3-Hash", ts.blake3)
+			}
+			if ts.relativePath != "" {
+				w.Header().Set("X-Relative-Path", ts.relativePath)
 			}
 		}
 		w.Header().Set("Upload-Offset", strconv.Itoa(int(offset)+len(body)))
@@ -327,6 +332,40 @@ func TestTusPatch_CompletionResult(t *testing.T) {
 				t.Fatalf("TusPatch: %v", err)
 			}
 			if res.NodeUUID != ts.nodeUUID || res.Status != tc.status || res.Blake3Hash != ts.blake3 || res.IsDedup != tc.dedup {
+				t.Fatalf("result = %+v", res)
+			}
+		})
+	}
+}
+
+// TestTusPatch_RelativePath: X-Relative-Path is unescaped per segment; an
+// absent header or one that does not unescape leaves RelativePath empty and
+// does not fail the upload.
+func TestTusPatch_RelativePath(t *testing.T) {
+	cases := map[string]struct{ header, want string }{
+		"escaped segments": {header: "2025/a%20b/c.MOV", want: "2025/a b/c.MOV"},
+		"missing":          {header: "", want: ""},
+		"invalid escape":   {header: "2025/a%zzb/c.MOV", want: ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			ts, srv := newTusServer(t)
+			ts.blake3 = tusTestHash
+			ts.relativePath = tc.header
+			c := newTusClient(srv.URL)
+			ctx := context.Background()
+			uploadURL, err := c.TusCreate(ctx, 4, "c.MOV", UploadOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := c.TusPatch(ctx, uploadURL, strings.NewReader("data"), 0, 4, UploadOptions{Blake3Hash: tusTestHash})
+			if err != nil {
+				t.Fatalf("TusPatch: %v", err)
+			}
+			if res.RelativePath != tc.want {
+				t.Fatalf("RelativePath = %q, want %q", res.RelativePath, tc.want)
+			}
+			if res.NodeUUID != ts.nodeUUID {
 				t.Fatalf("result = %+v", res)
 			}
 		})
