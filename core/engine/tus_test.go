@@ -465,8 +465,8 @@ func TestSyncUploads_TusRejectedFinalPatch(t *testing.T) {
 
 // TestSyncUploads_TusResultUnknown: a final PATCH that completes without
 // result headers is resolved by check-content, and only a "found" with a
-// node completes the row; anything else hands it back without a retry and
-// keeps the URL.
+// node completes the row; anything else is a failed attempt that counts a
+// retry and keeps the URL.
 func TestSyncUploads_TusResultUnknown(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -508,9 +508,12 @@ func TestSyncUploads_TusResultUnknown(t *testing.T) {
 				t.Fatalf("SyncUploads = %d, want 0", n)
 			}
 			row := uploadRow(t, env.q, item.ID)
-			if row.Status != queue.UploadPending || row.RetryCount != 0 || row.NodeUUID != "" || row.TusUploadURL == "" {
-				t.Fatalf("row = %s retries %d node %q url %q; want PENDING, 0 retries, no node, URL kept",
+			if row.Status != queue.UploadPending || row.RetryCount != 1 || row.NodeUUID != "" || row.TusUploadURL == "" {
+				t.Fatalf("row = %s retries %d node %q url %q; want PENDING, 1 retry, no node, URL kept",
 					row.Status, row.RetryCount, row.NodeUUID, row.TusUploadURL)
+			}
+			if st := srv.snap(); st.deletes != 0 {
+				t.Errorf("deletes = %d, want 0 (a retry is left)", st.deletes)
 			}
 			assertNoInProgress(t, env.q)
 		})
@@ -520,8 +523,9 @@ func TestSyncUploads_TusResultUnknown(t *testing.T) {
 // TestSyncUploads_TusSavedUploadAlreadyComplete: a saved upload whose
 // bytes are all on the server sends none: a HEAD at offset == size, or a
 // 409 on the PATCH followed by such a HEAD, is resolved by check-content.
-// While the server has not ingested it, the row is handed back without
-// using a retry, so it never wedges as a repeated failed attempt.
+// While the server has not ingested it, each sync is a failed attempt that
+// keeps the URL, so once the ingest finishes a later sync (within the retry
+// budget) completes the row, and the upload is never DELETEd.
 func TestSyncUploads_TusSavedUploadAlreadyComplete(t *testing.T) {
 	for _, staleHead := range []bool{false, true} {
 		name := "HEAD at size"
@@ -547,8 +551,9 @@ func TestSyncUploads_TusSavedUploadAlreadyComplete(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			// Not ingested yet, over several syncs: no retry is used.
+			// Not ingested yet, over several syncs: each counts a retry.
 			for i := 0; i < 3; i++ {
+				claimableNow(t, env.q, item.ID)
 				srv.mu.Lock()
 				if staleHead {
 					srv.staleHeads = 1
@@ -559,9 +564,9 @@ func TestSyncUploads_TusSavedUploadAlreadyComplete(t *testing.T) {
 					t.Fatalf("sync %d = %d, %v; want 0, nil", i, n, err)
 				}
 				row := uploadRow(t, env.q, item.ID)
-				if row.Status != queue.UploadPending || row.RetryCount != 0 || row.TusUploadURL == "" {
-					t.Fatalf("sync %d: row = %s retries %d url %q; want PENDING, 0 retries, URL kept",
-						i, row.Status, row.RetryCount, row.TusUploadURL)
+				if row.Status != queue.UploadPending || row.RetryCount != i+1 || row.TusUploadURL != env.ts.URL+path {
+					t.Fatalf("sync %d: row = %s retries %d url %q; want PENDING, %d retries, URL kept",
+						i, row.Status, row.RetryCount, row.TusUploadURL, i+1)
 				}
 			}
 
@@ -569,6 +574,7 @@ func TestSyncUploads_TusSavedUploadAlreadyComplete(t *testing.T) {
 			// is resolved by the check-content that follows the tus
 			// requests, not by the pre-screen.
 			foundFrom.Store(int64(srv.snap().checkCalls) + 2)
+			claimableNow(t, env.q, item.ID)
 			srv.mu.Lock()
 			if staleHead {
 				srv.staleHeads = 1
@@ -585,8 +591,8 @@ func TestSyncUploads_TusSavedUploadAlreadyComplete(t *testing.T) {
 				wantPatches = 4 // one 409 PATCH per sync
 			}
 			st := srv.snap()
-			if st.creates != 0 || len(st.patchOffsets) != wantPatches {
-				t.Errorf("creates=%d patches=%d, want 0 and %d", st.creates, len(st.patchOffsets), wantPatches)
+			if st.creates != 0 || len(st.patchOffsets) != wantPatches || st.deletes != 0 {
+				t.Errorf("creates=%d patches=%d deletes=%d, want 0, %d, 0", st.creates, len(st.patchOffsets), st.deletes, wantPatches)
 			}
 			for i, b := range st.patchBodies {
 				if b != 0 {
@@ -598,6 +604,137 @@ func TestSyncUploads_TusSavedUploadAlreadyComplete(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestSyncUploads_TusUnresolvedCompletionBounded: a saved upload at offset
+// == size that check-content never finds is a failed attempt on every
+// sync, so the row reaches FAILED after MaxRetries syncs instead of being
+// claimed first forever. Only the last attempt DELETEs the upload and
+// clears the URL. With a batch of one, the row queued behind it still
+// uploads once it has failed.
+func TestSyncUploads_TusUnresolvedCompletionBounded(t *testing.T) {
+	srv := newTusServer() // check-content never finds anything
+	env := newTusEnv(t, srv)
+	data := tusPayload(4096)
+	stuck := enqueueFile(t, env.eng, env.dir, "never.mp4", data)
+	path := srv.addUpload(int64(len(data)), data)
+	if err := env.q.SetTusUploadURL(stuck.ID, env.ts.URL+path); err != nil {
+		t.Fatal(err)
+	}
+	next := enqueueFile(t, env.eng, env.dir, "next.jpg", tusPayload(500))
+
+	for i := 1; i <= DefaultMaxRetries; i++ {
+		claimableNow(t, env.q, stuck.ID)
+		n, err := env.eng.SyncUploads(context.Background(), 1)
+		if err != nil || n != 0 {
+			t.Fatalf("sync %d = %d, %v; want 0, nil", i, n, err)
+		}
+		row := uploadRow(t, env.q, stuck.ID)
+		st := srv.snap()
+		if i < DefaultMaxRetries {
+			if row.Status != queue.UploadPending || row.RetryCount != i || row.TusUploadURL != env.ts.URL+path || st.deletes != 0 {
+				t.Fatalf("sync %d: row = %s retries %d url %q deletes %d; want PENDING, %d retries, URL kept, no DELETE",
+					i, row.Status, row.RetryCount, row.TusUploadURL, st.deletes, i)
+			}
+			continue
+		}
+		if row.Status != queue.UploadFailed || row.RetryCount != i || row.TusUploadURL != "" || row.NodeUUID != "" {
+			t.Fatalf("last sync: row = %s retries %d url %q node %q; want FAILED, %d retries, no URL, no node",
+				row.Status, row.RetryCount, row.TusUploadURL, row.NodeUUID, i)
+		}
+		if fmt.Sprint(st.deleted) != "[u1]" {
+			t.Fatalf("last sync: deleted = %v, want [u1]", st.deleted)
+		}
+	}
+	if got := uploadRow(t, env.q, next.ID); got.Status != queue.UploadPending || got.RetryCount != 0 {
+		t.Fatalf("queued row = %s retries %d before the stuck row failed; want PENDING, untouched", got.Status, got.RetryCount)
+	}
+
+	n, err := env.eng.SyncUploads(context.Background(), 1)
+	if err != nil || n != 1 {
+		t.Fatalf("sync after FAILED = %d, %v; want 1 (the queued row)", n, err)
+	}
+	assertCompletedWithNode(t, env.q, next, "local:next.jpg", "stream-node")
+	if st := srv.snap(); st.creates != 0 || len(st.patchOffsets) != 0 {
+		t.Errorf("creates=%d patches=%d, want none", st.creates, len(st.patchOffsets))
+	}
+	assertNoInProgress(t, env.q)
+}
+
+// TestSyncUploads_TusPreScreenDeletesSavedUpload: a row with a saved
+// partial upload that the pre-screen completes (the server already holds
+// the content) DELETEs that upload, since completing the row forgets its
+// URL and nothing else would free the device's slot.
+func TestSyncUploads_TusPreScreenDeletesSavedUpload(t *testing.T) {
+	srv := newTusServer()
+	srv.checkContent = func(int) client.ContentCheckResult {
+		return client.ContentCheckResult{Found: true, NodeUUID: "known-node"}
+	}
+	env := newTusEnv(t, srv)
+	data := tusPayload(3000)
+	item := enqueueFile(t, env.eng, env.dir, "known.mp4", data)
+	path := srv.addUpload(int64(len(data)), data[:1200])
+	if err := env.q.SetTusUploadURL(item.ID, env.ts.URL+path); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := env.eng.SyncUploads(context.Background(), 10)
+	if err != nil || n != 1 {
+		t.Fatalf("SyncUploads = %d, %v; want 1", n, err)
+	}
+	st := srv.snap()
+	if fmt.Sprint(st.deleted) != "[u1]" || st.heads != 0 || st.creates != 0 || len(st.patchOffsets) != 0 {
+		t.Errorf("deleted=%v heads=%d creates=%d patches=%d; want [u1], 0, 0, 0",
+			st.deleted, st.heads, st.creates, len(st.patchOffsets))
+	}
+	assertCompletedWithNode(t, env.q, item, "local:known.mp4", "known-node")
+}
+
+// TestSyncUploads_TusRefreshFailureLastRetryDeletesUpload: a row with a
+// saved upload whose file grew past the hash bound fails its re-hash. A
+// failed attempt with retries left keeps the URL; the one that uses up the
+// last retry DELETEs the upload and leaves the row FAILED with no URL.
+func TestSyncUploads_TusRefreshFailureLastRetryDeletesUpload(t *testing.T) {
+	srv := newTusServer()
+	env := newTusEnv(t, srv)
+	data := tusPayload(2000)
+	item := enqueueFile(t, env.eng, env.dir, "grown.mp4", data)
+	path := srv.addUpload(int64(len(data)), data[:500])
+	if err := env.q.SetTusUploadURL(item.ID, env.ts.URL+path); err != nil {
+		t.Fatal(err)
+	}
+	env.eng.hashSizeLimit = 3000
+	if err := os.WriteFile(filepath.Join(env.dir, "grown.mp4"), tusPayload(4000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Two retries left.
+	if _, err := env.q.DB().Exec(`UPDATE upload_queue SET retry_count = ? WHERE id = ?`, DefaultMaxRetries-2, item.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := env.eng.SyncUploads(context.Background(), 10)
+	if err != nil || n != 0 {
+		t.Fatalf("first SyncUploads = %d, %v; want 0, nil", n, err)
+	}
+	row := uploadRow(t, env.q, item.ID)
+	if row.Status != queue.UploadPending || row.TusUploadURL != env.ts.URL+path || srv.snap().deletes != 0 {
+		t.Fatalf("retry left: row = %s url %q deletes %d; want PENDING, URL kept, no DELETE",
+			row.Status, row.TusUploadURL, srv.snap().deletes)
+	}
+
+	claimableNow(t, env.q, item.ID)
+	n, err = env.eng.SyncUploads(context.Background(), 10)
+	if err != nil || n != 0 {
+		t.Fatalf("last SyncUploads = %d, %v; want 0, nil", n, err)
+	}
+	row = uploadRow(t, env.q, item.ID)
+	if row.Status != queue.UploadFailed || row.TusUploadURL != "" {
+		t.Fatalf("last retry: row = %s url %q; want FAILED, no URL", row.Status, row.TusUploadURL)
+	}
+	if st := srv.snap(); fmt.Sprint(st.deleted) != "[u1]" || st.creates != 0 || len(st.patchOffsets) != 0 {
+		t.Errorf("deleted=%v creates=%d patches=%d; want [u1], 0, 0", st.deleted, st.creates, len(st.patchOffsets))
+	}
+	assertNoInProgress(t, env.q)
 }
 
 // TestSyncUploads_TusSecondOffsetMismatchFails: a 409, a re-HEAD and a

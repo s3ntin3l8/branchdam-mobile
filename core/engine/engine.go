@@ -807,6 +807,13 @@ func (e *Engine) preScreen(ctx context.Context, item *queue.UploadItem) (bool, e
 	}
 	slog.Info("engine: background sync pre-screen dedup — content already exists on server",
 		"nodeUUID", checkRes.NodeUUID, "localPath", item.LocalPath)
+	// Completing the row clears its saved tus URL, after which nothing
+	// would free the partial upload's slot. DELETE never touches an
+	// ingested node (branchDAM only removes the staging directory), so it
+	// is safe whatever state the upload is in.
+	if item.TusUploadURL != "" {
+		e.deleteTusUpload(ctx, item.TusUploadURL)
+	}
 	if err := e.completeUpload(item, checkRes.NodeUUID); err != nil {
 		// The row was handed back, so the next sync asks again.
 		return false, err
@@ -828,7 +835,7 @@ func (e *Engine) uploadPendingItem(ctx context.Context, item *queue.UploadItem, 
 		} else if done {
 			return uploadCompleted, nil
 		}
-		_ = e.q.MarkUploadFailed(item.ID, fmt.Sprintf("file stat failed: %v", statErr), p.MaxRetries)
+		e.failUpload(ctx, item, fmt.Sprintf("file stat failed: %v", statErr), p)
 		return uploadFailed, statErr
 	}
 
@@ -849,7 +856,7 @@ func (e *Engine) uploadPendingItem(ctx context.Context, item *queue.UploadItem, 
 			Code:    client.CodeInvalidInput,
 			Message: fmt.Sprintf("local path is not a regular file: %s", item.LocalPath),
 		}
-		_ = e.q.MarkUploadFailed(item.ID, notRegular.Error(), p.MaxRetries)
+		e.failUpload(ctx, item, notRegular.Error(), p)
 		return uploadFailed, notRegular
 	}
 
@@ -860,7 +867,7 @@ func (e *Engine) uploadPendingItem(ctx context.Context, item *queue.UploadItem, 
 		} else if done {
 			return uploadCompleted, nil
 		}
-		_ = e.q.MarkUploadFailed(item.ID, fmt.Sprintf("file open failed: %v", openErr), p.MaxRetries)
+		e.failUpload(ctx, item, fmt.Sprintf("file open failed: %v", openErr), p)
 		return uploadFailed, openErr
 	}
 	// B.2.5: defer close inside helper method so cleanup is guaranteed.
@@ -884,7 +891,7 @@ func (e *Engine) uploadPendingItem(ctx context.Context, item *queue.UploadItem, 
 		} else if done {
 			return uploadCompleted, nil
 		}
-		_ = e.q.MarkUploadFailed(item.ID, fmt.Sprintf("file stat failed: %v", openedStatErr), p.MaxRetries)
+		e.failUpload(ctx, item, fmt.Sprintf("file stat failed: %v", openedStatErr), p)
 		return uploadFailed, openedStatErr
 	}
 	if !opened.Mode().IsRegular() {
@@ -897,7 +904,7 @@ func (e *Engine) uploadPendingItem(ctx context.Context, item *queue.UploadItem, 
 			Code:    client.CodeInvalidInput,
 			Message: fmt.Sprintf("local path is not a regular file: %s", item.LocalPath),
 		}
-		_ = e.q.MarkUploadFailed(item.ID, notRegular.Error(), p.MaxRetries)
+		e.failUpload(ctx, item, notRegular.Error(), p)
 		return uploadFailed, notRegular
 	}
 
@@ -905,7 +912,7 @@ func (e *Engine) uploadPendingItem(ctx context.Context, item *queue.UploadItem, 
 		savedTusURL := item.TusUploadURL
 		refreshed, err := e.refreshChangedUpload(file, item)
 		if err != nil {
-			_ = e.q.MarkUploadFailed(item.ID, fmt.Sprintf("file changed since enqueue: %v", err), p.MaxRetries)
+			e.failUpload(ctx, item, fmt.Sprintf("file changed since enqueue: %v", err), p)
 			return uploadFailed, err
 		}
 		item = refreshed
@@ -992,7 +999,7 @@ func (e *Engine) handleUploadError(ctx context.Context, item *queue.UploadItem, 
 		switch ce.Code {
 		case client.CodeDedupNoNodeUUID, client.CodeHashMismatch, client.CodeResponseTooLarge:
 			// Hard failure; mark as failed so it retries.
-			_ = e.q.MarkUploadFailed(item.ID, uploadErr.Error(), p.MaxRetries)
+			e.failUpload(ctx, item, uploadErr.Error(), p)
 			return uploadFailed, uploadErr
 		}
 	}
@@ -1003,7 +1010,7 @@ func (e *Engine) handleUploadError(ctx context.Context, item *queue.UploadItem, 
 	}
 	// Anything else, including the upload running past its own
 	// budget, is a failed attempt.
-	_ = e.q.MarkUploadFailed(item.ID, uploadErr.Error(), p.MaxRetries)
+	e.failUpload(ctx, item, uploadErr.Error(), p)
 	return uploadFailed, uploadErr
 }
 
@@ -1107,18 +1114,18 @@ func (e *Engine) uploadViaTus(ctx, uploadCtx context.Context, file *os.File, ite
 		if offset == item.SizeBytes {
 			// Every byte is on the server already; there is nothing to
 			// PATCH, only the node to look up.
-			return e.resolveTusResult(ctx, uploadCtx, item)
+			return e.resolveTusResult(ctx, uploadCtx, item, p)
 		}
 		if offset > item.SizeBytes {
 			err := fmt.Errorf("tus upload holds %d bytes, more than the file's %d", offset, item.SizeBytes)
 			e.abandonTusUpload(uploadCtx, item)
-			_ = e.q.MarkUploadFailed(item.ID, err.Error(), p.MaxRetries)
+			e.failUpload(uploadCtx, item, err.Error(), p)
 			return uploadFailed, err
 		}
 		// The body is never replayed: every PATCH reads the file afresh
 		// from the server's offset.
 		if _, err := file.Seek(offset, io.SeekStart); err != nil {
-			_ = e.q.MarkUploadFailed(item.ID, fmt.Sprintf("seek to tus offset %d: %v", offset, err), p.MaxRetries)
+			e.failUpload(uploadCtx, item, fmt.Sprintf("seek to tus offset %d: %v", offset, err), p)
 			return uploadFailed, err
 		}
 		resp, err := e.c.TusPatch(uploadCtx, item.TusUploadURL, file, offset, item.SizeBytes, opts)
@@ -1132,7 +1139,7 @@ func (e *Engine) uploadViaTus(ctx, uploadCtx context.Context, file *os.File, ite
 		if !e.interrupted(ctx) && !client.IsAuthError(err) {
 			switch {
 			case errors.Is(err, client.ErrTusResultUnknown):
-				return e.resolveTusResult(ctx, uploadCtx, item)
+				return e.resolveTusResult(ctx, uploadCtx, item, p)
 			case errors.Is(err, client.ErrTusUploadGone) && !created:
 				slog.Info("engine: tus upload expired mid-transfer; creating a new one", "id", item.ID)
 				if cerr := e.clearTusURL(item); cerr != nil {
@@ -1185,9 +1192,9 @@ func isHashMismatch(err error) bool {
 // committed bytes that are not ours: either way it is deleted (freeing one of the device's partial upload
 // slots) and its URL cleared, so the next attempt starts over. A gone
 // upload only loses its URL. Everything else keeps the URL for the next
-// attempt and is handled exactly as an UploadStream failure; once that
-// moves the row to FAILED, nothing will resume the upload, so it is
-// deleted too.
+// attempt and is handled exactly as an UploadStream failure; the attempt
+// that moves the row to FAILED deletes the upload first (failUpload),
+// since nothing will resume it.
 func (e *Engine) tusFailed(ctx, uploadCtx context.Context, item *queue.UploadItem, err error, p SyncPolicy) (uploadOutcome, error) {
 	if !e.interrupted(ctx) && !client.IsAuthError(err) && item.TusUploadURL != "" {
 		switch {
@@ -1199,41 +1206,55 @@ func (e *Engine) tusFailed(ctx, uploadCtx context.Context, item *queue.UploadIte
 			}
 		}
 	}
-	outcome, err := e.handleUploadError(ctx, item, err, p)
-	if outcome == uploadFailed && item.TusUploadURL != "" {
-		if row, rerr := e.q.GetUploadItem(item.ID); rerr == nil && row.Status == queue.UploadFailed {
-			e.abandonTusUpload(uploadCtx, item)
-		}
-	}
-	return outcome, err
+	return e.handleUploadError(ctx, item, err, p)
 }
 
 // resolveTusResult completes an upload whose bytes the server holds in
 // full but whose result it did not send (a final PATCH retried after a
 // lost answer, or an upload already complete). Only a check-content
-// "found" (a full-hash match) with a node completes the row; otherwise the
-// row goes back to PENDING without using a retry, keeping its URL, and the
-// next sync asks again.
-func (e *Engine) resolveTusResult(ctx, uploadCtx context.Context, item *queue.UploadItem) (uploadOutcome, error) {
+// "found" (a full-hash match) with a node completes the row. An
+// interrupted attempt or an auth failure hands the row back without using
+// a retry. Anything else is a failed attempt (failUpload): the URL is kept
+// so a later attempt can find the ingest finished, the retry backoff and
+// MaxRetries apply, and the attempt that uses up the last retry deletes the
+// upload. Without that bound a row the server never ingests would be
+// claimed first on every sync, and a batch of them would starve the queue.
+func (e *Engine) resolveTusResult(ctx, uploadCtx context.Context, item *queue.UploadItem, p SyncPolicy) (uploadOutcome, error) {
 	res, err := e.c.CheckContent(uploadCtx, item.FastHash, item.Blake3Hash)
 	if err == nil && res.Found && res.NodeUUID != "" {
 		slog.Info("engine: tus upload complete; node resolved by content check",
 			"nodeUUID", res.NodeUUID, "localPath", item.LocalPath)
 		return e.finishUpload(item, res.NodeUUID)
 	}
-	e.releaseUploads([]*queue.UploadItem{item})
 	if e.interrupted(ctx) {
+		e.releaseUploads([]*queue.UploadItem{item})
 		return uploadReleased, err
 	}
 	if client.IsAuthError(err) {
+		e.releaseUploads([]*queue.UploadItem{item})
 		return uploadAuthFailed, err
 	}
 	if err == nil {
 		err = fmt.Errorf("tus upload %d is complete but the server has not ingested it yet", item.ID)
 	}
-	slog.Info("engine: tus upload complete but its node is not known yet; asking again next sync",
-		"id", item.ID, "err", err)
+	slog.Info("engine: tus upload complete but its node is not known yet; counted as a failed attempt",
+		"id", item.ID, "retries", item.RetryCount+1, "maxRetries", p.MaxRetries, "err", err)
+	e.failUpload(uploadCtx, item, err.Error(), p)
 	return uploadFailed, err
+}
+
+// failUpload records a failed attempt on item's row (MarkUploadFailed). It
+// is the one place an upload row is marked failed. On the attempt that
+// uses up the last retry, the row moves to FAILED and nothing will resume
+// its tus upload, so the upload is DELETEd and its URL cleared first. The
+// row is still claimed by this attempt, so no other attempt uses that URL.
+func (e *Engine) failUpload(ctx context.Context, item *queue.UploadItem, msg string, p SyncPolicy) {
+	if item.TusUploadURL != "" && item.RetryCount+1 >= p.MaxRetries {
+		e.abandonTusUpload(ctx, item)
+	}
+	if err := e.q.MarkUploadFailed(item.ID, msg, p.MaxRetries); err != nil {
+		slog.Warn("engine: failed to record failed upload attempt", "id", item.ID, "err", err)
+	}
 }
 
 // clearTusURL forgets item's tus upload, in queue.db and in memory. The
