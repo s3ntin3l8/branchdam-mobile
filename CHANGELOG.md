@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.7.16](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.15...branchdam-mobile-v0.7.16) (2026-12-04)
+
+
+### Features
+
+* **client:** tus 1.0.0 client for /api/v1/agent/uploads/tus ([4ee1173](https://github.com/s3ntin3l8/branchdam-mobile/commit/4ee117342c6f5dfd47d121dbd8ae210ff428674f))
+* **engine:** resume large uploads over tus across restarts ([b3f9a6f](https://github.com/s3ntin3l8/branchdam-mobile/commit/b3f9a6f6cc23ac2a9f47c2da21dc34d242731e12))
+* **ios:** confirm pairing on a successful handshake and prompt unpaired users ([b28f08b](https://github.com/s3ntin3l8/branchdam-mobile/commit/b28f08b30155a2a4280c7a5378037c539f7b9508))
+* **ios:** pair with the server from onboarding ([3b878da](https://github.com/s3ntin3l8/branchdam-mobile/commit/3b878dae6e2c602e4bd5c4296e48d41e4c691a31))
+
+
+### Bug Fixes
+
+* **engine:** bound unresolved tus completions and delete partial uploads the engine abandons ([6826350](https://github.com/s3ntin3l8/branchdam-mobile/commit/6826350cc433a3f754fed49b7502d3d76a6e2eac))
+* **ios:** resolve an available iPhone simulator for make ios-test instead of a hard-coded iPhone 16 ([bbddb9c](https://github.com/s3ntin3l8/branchdam-mobile/commit/bbddb9c7faf2d1a1caed9a5702785485599cffb1))
+* **ios:** resolve the pre-push ios-unit-tests hook's simulator with scripts/ios-sim-dest.sh ([895db9d](https://github.com/s3ntin3l8/branchdam-mobile/commit/895db9d201eb96dd9eaaca58df5d8da0c85706bf))
+* **security:** move the pinned cosign release from v2.6.1 to v2.6.5 ([8aefebd](https://github.com/s3ntin3l8/branchdam-mobile/commit/8aefebdff0b9b3c0af2fb1a756e1df16aa179434))
+
 ## [0.7.15](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.14...branchdam-mobile-v0.7.15) (2026-11-27)
 
 
