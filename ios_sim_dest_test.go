@@ -68,3 +68,39 @@ func TestIOSSimDestScript(t *testing.T) {
 		})
 	}
 }
+
+func TestIOSUnitTestsHookUsesSimulatorResolver(t *testing.T) {
+	config, err := os.ReadFile(".pre-commit-config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, legacy := range []string{"iPhone 16", "showdestinations"} {
+		if bytes.Contains(config, []byte(legacy)) {
+			t.Errorf(".pre-commit-config.yaml contains legacy simulator lookup %q", legacy)
+		}
+	}
+
+	// Limit the lookup to the hook's entry, including folded YAML lines.
+	_, hook, found := strings.Cut(string(config), "\n      - id: ios-unit-tests\n")
+	if !found {
+		t.Fatal("ios-unit-tests hook is missing")
+	}
+	hook, _, _ = strings.Cut(hook, "\n      - id:")
+	_, entry, found := strings.Cut(hook, "\n        entry:")
+	entry, _, _ = strings.Cut(entry, "\n        language:")
+	if !found {
+		t.Fatal("ios-unit-tests entry is missing")
+	}
+	for _, required := range []string{
+		`dest="${IOS_DEST:-}"`,
+		`dest=$(./scripts/ios-sim-dest.sh) || exit 1`,
+		`-destination "$dest"`,
+	} {
+		if !strings.Contains(entry, required) {
+			t.Errorf("ios-unit-tests entry must contain %q", required)
+		}
+	}
+	if strings.Contains(entry, "platform=iOS Simulator,name=") {
+		t.Error("ios-unit-tests entry must not hard-code a simulator name")
+	}
+}
