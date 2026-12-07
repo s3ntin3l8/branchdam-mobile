@@ -146,7 +146,8 @@ func TestContractCheckContentQuery(t *testing.T) {
 }
 
 // TestContractUploadHeaders: UploadStream sends every header the server's
-// upload route reads, and no metadata header it doesn't.
+// upload route reads (except those in notSent), and no metadata header it
+// doesn't.
 func TestContractUploadHeaders(t *testing.T) {
 	var fx map[string]string
 	if err := json.Unmarshal(contracttest.Read(t, "upload_request_headers"), &fx); err != nil {
@@ -154,6 +155,9 @@ func TestContractUploadHeaders(t *testing.T) {
 	}
 	clientOnly := map[string]string{
 		"X-Fast-Hash": "sent for older servers; branchDAM's upload route does not read it",
+	}
+	notSent := map[string]string{
+		"X-Storage-Location-Id": "optional target; the app uploads to the server's default location",
 	}
 	transport := map[string]bool{"X-Api-Key": true, "X-Timestamp": true, "X-Nonce": true, "X-Signature": true}
 
@@ -181,6 +185,9 @@ func TestContractUploadHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range fx {
+		if _, skip := notSent[name]; skip {
+			want = ""
+		}
 		if v := got.Get(name); v != want {
 			t.Errorf("header %s = %q, want %q", name, v, want)
 		}

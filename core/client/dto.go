@@ -20,6 +20,18 @@ type HandshakeResponse struct {
 	// the one the request used; Client.Handshake acts on it
 	// (keyrotation.go).
 	PendingRotation *PendingRotation `json:"pendingRotation,omitempty"`
+	// StorageLocations are the server's active Tier-3 archive and Tier-0
+	// staging locations, ordered by id. Nothing reads them yet.
+	StorageLocations []StorageLocation `json:"storageLocations"`
+}
+
+// StorageLocation is one entry of HandshakeResponse.StorageLocations.
+type StorageLocation struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Tier     string `json:"tier"`
+	RootPath string `json:"rootPath"`
+	ReadOnly bool   `json:"readOnly"`
 }
 
 // PendingRotation mirrors branchDAM's pendingRotationDTO
