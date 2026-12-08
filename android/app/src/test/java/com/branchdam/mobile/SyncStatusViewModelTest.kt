@@ -299,4 +299,25 @@ class SyncStatusViewModelTest {
         assertEquals("Sync Now must enqueue exactly one immediate sync", 1, infos.size)
         return infos.single().constraints.requiredNetworkType
     }
+
+    @Test
+    fun testSelectDisplayWorkInfoPrefersUnfinishedRunningThenEnqueuedOverFinished() {
+        fun info(state: androidx.work.WorkInfo.State, attempt: Int): androidx.work.WorkInfo {
+            val w = org.mockito.kotlin.mock<androidx.work.WorkInfo>()
+            org.mockito.kotlin.whenever(w.state).thenReturn(state)
+            org.mockito.kotlin.whenever(w.runAttemptCount).thenReturn(attempt)
+            return w
+        }
+
+        val succeeded = info(androidx.work.WorkInfo.State.SUCCEEDED, attempt = 3)
+        val enqueued = info(androidx.work.WorkInfo.State.ENQUEUED, attempt = 0)
+        val blocked = info(androidx.work.WorkInfo.State.BLOCKED, attempt = 1)
+        val running = info(androidx.work.WorkInfo.State.RUNNING, attempt = 0)
+
+        assertEquals(enqueued, SyncStatusViewModel.selectDisplayWorkInfo(listOf(succeeded, enqueued)))
+        assertEquals(blocked, SyncStatusViewModel.selectDisplayWorkInfo(listOf(succeeded, enqueued, blocked)))
+        assertEquals(running, SyncStatusViewModel.selectDisplayWorkInfo(listOf(succeeded, enqueued, blocked, running)))
+        assertEquals(succeeded, SyncStatusViewModel.selectDisplayWorkInfo(listOf(succeeded)))
+        assertEquals(null, SyncStatusViewModel.selectDisplayWorkInfo(emptyList()))
+    }
 }

@@ -86,7 +86,7 @@ class SyncWorkerOutcomeTest {
         )
         assertEquals(
             SyncWorker.Decision.SUCCESS,
-            SyncWorker.decide(SyncBatchOutcome.Success, 2, SyncWorker.MAX_ATTEMPTS)
+            SyncWorker.decide(SyncBatchOutcome.Success(1, 0), 2, SyncWorker.MAX_ATTEMPTS)
         )
     }
 
@@ -151,5 +151,253 @@ class SyncWorkerOutcomeTest {
         assertEquals("CONTEXT_CANCELED", coreErrorCode("go.Error: branchdam: CONTEXT_CANCELED: sync uploads cancelled"))
         assertEquals(null, coreErrorCode("connection refused"))
         assertEquals(null, coreErrorCode(null))
+    }
+
+    @Test
+    fun testParseSyncBatchCounts() {
+        assertEquals(SyncBatchOutcome.Success(10, 3), parseSyncBatchCounts("10,3"))
+        assertEquals(SyncBatchOutcome.Success(0, 0), parseSyncBatchCounts("0,0"))
+        assertEquals(SyncBatchOutcome.Success(0, 0), parseSyncBatchCounts(null))
+        assertEquals(SyncBatchOutcome.Success(0, 0), parseSyncBatchCounts("malformed"))
+        assertEquals(SyncBatchOutcome.Success(0, 0), parseSyncBatchCounts("-1,abc"))
+    }
+}
+
+/**
+ * End-to-end [SyncWorker.doWork] drain loop tests driven through
+ * [androidx.work.testing.TestListenableWorkerBuilder] with injected batch,
+ * pending-count, cancel, and clock seams.
+ */
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [34])
+class SyncWorkerDrainLoopTest {
+
+    private lateinit var context: Context
+    private lateinit var prefs: android.content.SharedPreferences
+
+    @org.junit.Before
+    fun setUp() {
+        context = androidx.test.core.app.ApplicationProvider.getApplicationContext()
+        val config = androidx.work.Configuration.Builder()
+            .setMinimumLoggingLevel(android.util.Log.DEBUG)
+            .build()
+        androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(context, config)
+        prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+    }
+
+    @org.junit.After
+    fun tearDown() {
+        SyncWorker.syncBatchFn = { timeoutSecs, batchSize ->
+            EngineHolder.syncBatchDetailed(timeoutSecs = timeoutSecs, batchSize = batchSize)
+        }
+        SyncWorker.pendingCountFn = { EngineHolder.countPendingUploads() }
+        SyncWorker.onCancelFn = EngineHolder::setCancelFlag
+        SyncWorker.clockMsFn = { System.currentTimeMillis() }
+    }
+
+    private fun buildWorker(
+        tags: Set<String> = setOf(com.branchdam.mobile.service.SyncScheduler.IMMEDIATE_WORK_TAG),
+        runAttemptCount: Int = 0,
+        foregroundSucceeds: Boolean = false,
+    ): SyncWorker = androidx.work.testing.TestListenableWorkerBuilder.from(context, SyncWorker::class.java)
+        .setTags(tags.toList())
+        .setRunAttemptCount(runAttemptCount)
+        .setForegroundUpdater { _, _, _ ->
+            androidx.concurrent.futures.CallbackToFutureAdapter.getFuture { completer ->
+                if (foregroundSucceeds) {
+                    completer.set(null)
+                } else {
+                    completer.setException(IllegalStateException("background start not allowed"))
+                }
+                "test-foreground"
+            }
+        }
+        .build()
+
+    @Test
+    fun testDrains35QueuedItemsWithBatchSize10InOneRun() = kotlinx.coroutines.runBlocking {
+        prefs.edit().putInt(BranchDamKeys.UPLOAD_BATCH_SIZE, 10).commit()
+        var remaining = 35L
+        var batches = 0
+        SyncWorker.pendingCountFn = { remaining }
+        SyncWorker.syncBatchFn = { _, batchSize ->
+            batches++
+            val uploaded = minOf(batchSize.toLong(), remaining).toInt()
+            remaining -= uploaded
+            SyncBatchOutcome.Success(uploaded = uploaded, eventsSent = 0)
+        }
+
+        val result = buildWorker().doWork()
+
+        assertEquals(androidx.work.ListenableWorker.Result.success(), result)
+        assertEquals(0L, remaining)
+        assertEquals(5, batches) // 10, 10, 10, 5, 0 -> stops on zero-progress batch
+        val continuations = androidx.work.WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWork(com.branchdam.mobile.service.SyncScheduler.IMMEDIATE_WORK_TAG)
+            .get()
+        assertTrue("no continuation when queue drained", continuations.isEmpty())
+    }
+
+    @Test
+    fun testCancellingMidLoopSetsCancelFlagAndStartsNoFurtherBatch() = kotlinx.coroutines.runBlocking {
+        val batch1Started = java.util.concurrent.CountDownLatch(1)
+        val cancelFlagSet = java.util.concurrent.atomic.AtomicBoolean(false)
+        val batchesStarted = java.util.concurrent.atomic.AtomicInteger(0)
+
+        SyncWorker.onCancelFn = { cancelFlagSet.set(true) }
+        SyncWorker.syncBatchFn = { _, _ ->
+            val n = batchesStarted.incrementAndGet()
+            if (n == 1) {
+                SyncBatchOutcome.Success(uploaded = 10, eventsSent = 0)
+            } else {
+                batch1Started.countDown()
+                Thread.sleep(30_000L)
+                SyncBatchOutcome.Success(uploaded = 10, eventsSent = 0)
+            }
+        }
+
+        val worker = buildWorker()
+        val job = launch(kotlinx.coroutines.Dispatchers.IO) {
+            worker.doWork()
+        }
+        assertTrue(batch1Started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        job.cancel()
+        job.join()
+
+        assertTrue("cancel flag must be set", cancelFlagSet.get())
+        assertEquals("no further batch may start after cancel", 2, batchesStarted.get())
+    }
+
+    @Test
+    fun testZeroProgressBatchEndsLoopAndAuthFailedEndsWithFailure() = kotlinx.coroutines.runBlocking {
+        var zeroCalls = 0
+        SyncWorker.pendingCountFn = { 5L } // e.g. backoff rows waiting
+        SyncWorker.syncBatchFn = { _, _ ->
+            zeroCalls++
+            SyncBatchOutcome.Success(uploaded = 0, eventsSent = 0)
+        }
+        assertEquals(androidx.work.ListenableWorker.Result.success(), buildWorker().doWork())
+        assertEquals(1, zeroCalls)
+
+        var authCalls = 0
+        SyncWorker.syncBatchFn = { _, _ ->
+            authCalls++
+            if (authCalls == 1) {
+                SyncBatchOutcome.Success(uploaded = 4, eventsSent = 0)
+            } else {
+                SyncBatchOutcome.Failed(CoreErrorCodes.AUTH_FAILED, "branchdam: AUTH_FAILED: 401")
+            }
+        }
+        val authResult = buildWorker().doWork()
+        assertEquals(androidx.work.ListenableWorker.Result.failure(), authResult)
+        assertEquals(2, authCalls)
+        assertTrue(prefs.getLong(BranchDamKeys.SYNC_AUTH_FAILED_AT, 0L) > 0L)
+    }
+
+    @Test
+    fun testContextCanceledContinuesOnlyWhenPendingCountDropped() = kotlinx.coroutines.runBlocking {
+        var pending = 15L
+        var calls = 0
+        SyncWorker.pendingCountFn = { pending }
+        SyncWorker.syncBatchFn = { _, _ ->
+            calls++
+            when (calls) {
+                1 -> {
+                    pending -= 5
+                    SyncBatchOutcome.Failed(CoreErrorCodes.CONTEXT_CANCELED, "branchdam: CONTEXT_CANCELED: deadline")
+                }
+                2 -> {
+                    pending -= 10
+                    SyncBatchOutcome.Success(uploaded = 10, eventsSent = 0)
+                }
+                else -> SyncBatchOutcome.Success(uploaded = 0, eventsSent = 0)
+            }
+        }
+        assertEquals(androidx.work.ListenableWorker.Result.success(), buildWorker().doWork())
+        assertEquals(3, calls)
+
+        // When pending count did NOT drop on CONTEXT_CANCELED, stop and retry.
+        calls = 0
+        SyncWorker.syncBatchFn = { _, _ ->
+            calls++
+            SyncBatchOutcome.Failed(CoreErrorCodes.CONTEXT_CANCELED, "branchdam: CONTEXT_CANCELED: deadline")
+        }
+        assertEquals(androidx.work.ListenableWorker.Result.retry(), buildWorker().doWork())
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun testBudgetExhaustionEnqueuesExactlyOneContinuationWithMatchingConstraints() = kotlinx.coroutines.runBlocking {
+        // Immediate run with mobile data enabled -> CONNECTED
+        com.branchdam.mobile.service.SyncScheduler.setSyncOnMobileData(context, true)
+        var nowMs = 1_000_000L
+        val recordedTimeouts = mutableListOf<Int>()
+        SyncWorker.clockMsFn = { nowMs }
+        SyncWorker.syncBatchFn = { timeoutSecs, _ ->
+            recordedTimeouts.add(timeoutSecs)
+            // Advance past 8-minute background budget on batch 2.
+            nowMs += if (recordedTimeouts.size == 1) 7L * 60L * 1000L else 2L * 60L * 1000L
+            SyncBatchOutcome.Success(uploaded = 10, eventsSent = 0)
+        }
+
+        val immediateResult = buildWorker(
+            tags = setOf(com.branchdam.mobile.service.SyncScheduler.IMMEDIATE_WORK_TAG),
+            foregroundSucceeds = false,
+        ).doWork()
+
+        assertEquals(androidx.work.ListenableWorker.Result.success(), immediateResult)
+        assertEquals(listOf(120, 60), recordedTimeouts)
+        val wm = androidx.work.WorkManager.getInstance(context)
+        val immediateInfos = wm.getWorkInfosForUniqueWork(com.branchdam.mobile.service.SyncScheduler.IMMEDIATE_WORK_TAG).get()
+        assertEquals(1, immediateInfos.size)
+        assertEquals(androidx.work.NetworkType.CONNECTED, immediateInfos[0].constraints.requiredNetworkType)
+        org.junit.Assert.assertFalse(immediateInfos[0].tags.contains(com.branchdam.mobile.service.SyncScheduler.PERIODIC_WORK_TAG))
+
+        // Periodic run with foreground promotion (60-minute budget) -> stays UNMETERED + batteryNotLow
+        wm.cancelUniqueWork(com.branchdam.mobile.service.SyncScheduler.IMMEDIATE_WORK_TAG).result.get()
+        wm.pruneWork().result.get()
+        nowMs = 10_000_000L
+        recordedTimeouts.clear()
+        SyncWorker.syncBatchFn = { timeoutSecs, _ ->
+            recordedTimeouts.add(timeoutSecs)
+            nowMs += 31L * 60L * 1000L // 2 batches = 62 minutes > 60m foreground budget
+            SyncBatchOutcome.Success(uploaded = 10, eventsSent = 0)
+        }
+
+        val periodicResult = buildWorker(
+            tags = setOf(com.branchdam.mobile.service.SyncScheduler.PERIODIC_WORK_TAG),
+            foregroundSucceeds = true,
+        ).doWork()
+
+        assertEquals(androidx.work.ListenableWorker.Result.success(), periodicResult)
+        assertEquals(2, recordedTimeouts.size)
+        val periodicInfos = wm.getWorkInfosForUniqueWork(com.branchdam.mobile.service.SyncScheduler.IMMEDIATE_WORK_TAG).get()
+        val continuation = periodicInfos.single { !it.state.isFinished }
+        assertEquals(androidx.work.NetworkType.UNMETERED, continuation.constraints.requiredNetworkType)
+        assertTrue(continuation.constraints.requiresBatteryNotLow())
+        assertTrue(continuation.tags.contains(com.branchdam.mobile.service.SyncScheduler.PERIODIC_WORK_TAG))
+    }
+
+    @Test
+    fun testStopsBeforeStartingBatchBelowMinBudgetFloor() = kotlinx.coroutines.runBlocking {
+        var nowMs = 1_000_000L
+        var calls = 0
+        SyncWorker.clockMsFn = { nowMs }
+        SyncWorker.syncBatchFn = { _, _ ->
+            calls++
+            // Leave only 500ms (< MIN_BATCH_BUDGET_MS) of the 8-minute background budget.
+            nowMs += SyncWorker.BACKGROUND_BUDGET_MS - 500L
+            SyncBatchOutcome.Success(uploaded = 10, eventsSent = 0)
+        }
+
+        val result = buildWorker(foregroundSucceeds = false).doWork()
+
+        assertEquals(androidx.work.ListenableWorker.Result.success(), result)
+        assertEquals("must not launch a batch with < MIN_BATCH_BUDGET_MS left", 1, calls)
+        val continuations = androidx.work.WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWork(com.branchdam.mobile.service.SyncScheduler.IMMEDIATE_WORK_TAG)
+            .get()
+        assertEquals(1, continuations.count { !it.state.isFinished })
     }
 }

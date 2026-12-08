@@ -103,7 +103,7 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
     private fun observeWorker() {
         viewModelScope.launch {
             workManager.getWorkInfosForUniqueWorkFlow(SyncScheduler.IMMEDIATE_WORK_TAG).collect { infos ->
-                val latest = infos.maxByOrNull { it.runAttemptCount }
+                val latest = selectDisplayWorkInfo(infos)
                 val engineReady = EngineHolder.isInitialized()
                 // SyncWorker records the last sync time and the re-pair
                 // flag when a sync actually happens; this collector only
@@ -192,17 +192,16 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     /**
-     * "Sync Now": retries FAILED uploads and starts an immediate sync
-     * through [SyncScheduler.triggerImmediateSync], so it honours the
-     * "sync on mobile data" setting (Wi-Fi only unless the user opted
-     * in) like every other immediate sync. It used to enqueue an
-     * unconstrained request that uploaded over cellular regardless.
+     * "Sync Now": retries FAILED uploads and explicitly restarts an immediate
+     * sync through [SyncScheduler.restartImmediateSync] (`REPLACE`), so it
+     * honours the "sync on mobile data" setting (Wi-Fi only unless the user
+     * opted in) like every other immediate sync.
      */
     fun triggerSync() {
         val app = getApplication<Application>()
         viewModelScope.launch {
             withContext(ioDispatcher) { EngineHolder.resetFailedUploads() }
-            SyncScheduler.triggerImmediateSync(app)
+            SyncScheduler.restartImmediateSync(app)
             pollActiveUploadProgress()
         }
     }
@@ -216,6 +215,22 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
     )
 
     companion object {
+        /**
+         * Picks which [WorkInfo] represents the immediate sync queue on the Sync
+         * screen. With an appended continuation in the queue, prefers an
+         * unfinished run (`RUNNING` over `ENQUEUED`/`BLOCKED`) over any
+         * finished run, breaking ties by `runAttemptCount`.
+         */
+        internal fun selectDisplayWorkInfo(infos: List<WorkInfo>): WorkInfo? =
+            infos.maxWithOrNull(
+                compareBy<WorkInfo>(
+                    { !it.state.isFinished },
+                    { it.state == WorkInfo.State.RUNNING },
+                    { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED },
+                    { it.runAttemptCount },
+                )
+            )
+
         /**
          * Maps the immediate-sync WorkInfo and the persisted sync
          * records to the status card. Pure: the last sync time is

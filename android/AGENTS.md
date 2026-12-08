@@ -43,9 +43,13 @@ Android shell (Kotlin, Jetpack Compose, WorkManager) over the gomobile-bound Go 
   persisted; stop at the first failure. Import-notification actions apply only to rows staged before
   `stagedBeforeUnix` and announced, and run as a unique WorkManager chain, not inside the broadcast receiver.
 - **Sync scheduling:** every sync goes through `service/SyncScheduler` (periodic syncs are always UNMETERED; immediate
-  ones follow the mobile-data setting; "Sync now" once bypassed this). `SyncWorker` must rethrow
-  `CancellationException` and run the engine through `runCancellingEngine`, so losing the Wi-Fi constraint stops the
-  Go upload.
+  ones follow the mobile-data setting; "Sync now" once bypassed this). `triggerImmediateSync` uses `KEEP` so automatic
+  and import triggers don't abort a running drain; explicit restarts ("Sync now", connect/re-pair, and toggling mobile
+  data while immediate work is active) use `restartImmediateSync` (`REPLACE`). `SyncWorker` loops batches until a batch
+  makes zero progress, fails, is cancelled, or spends the run's time budget (8 minutes in background, 60 minutes when
+  foreground-promoted), appending one `APPEND_OR_REPLACE` continuation on budget exhaustion after progress with the
+  originating run's constraints. `SyncWorker` must rethrow `CancellationException` and run the engine through
+  `runCancellingEngine`, so losing the Wi-Fi constraint stops the Go upload.
 - **Deletes:** only the gallery's user delete queues `EVENT_NODE_DELETED` (it trashes the server master); reclaim
   never does. After a reclaim, reset `is_offloaded` to `false` for every approved item that wasn't deleted.
 - **Strings:** all `values*/strings*.xml` merge into one table, so a name must be unique across files, and a string
