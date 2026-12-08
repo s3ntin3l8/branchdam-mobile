@@ -110,17 +110,17 @@ jobs:
   # assigned, so the iOS job is skipped when none of these paths changed.
   changes:
     name: Detect changed paths
+    # PRs only: other events always run iOS, so there is nothing to detect.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       pull-requests: read
     outputs:
       ios: ${{ steps.filter.outputs.ios }}
     steps:
-      # PRs only: it lists files through the API, with no checkout. Other
-      # events always run iOS, so there is nothing to detect.
+      # On a PR this lists files through the API, so no checkout is needed.
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
-        if: github.event_name == 'pull_request'
         with:
           filters: |
             ios:
@@ -157,7 +157,7 @@ jobs:
     uses: s3ntin3l8/.github/.github/workflows/ci-mobile.yml@main
     with:
       run-android: false
-      # Empty on pushes (no detection) and on a failed detection: both run iOS.
+      # Empty on pushes (`changes` is skipped) and on a failed detection: both run iOS.
       run-ios: ${{ needs.changes.outputs.ios != 'false' }}
       xcode-version: '/Applications/Xcode_16.4.app/Contents/Developer'
       ios-scheme: 'BranchDamApp'
