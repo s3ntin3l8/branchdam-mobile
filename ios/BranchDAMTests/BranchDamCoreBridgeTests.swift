@@ -1,3 +1,6 @@
+import ImageIO
+import UIKit
+import UniformTypeIdentifiers
 import XCTest
 #if canImport(branchdam)
 import branchdam
@@ -53,6 +56,28 @@ final class BranchDamCoreBridgeTests: XCTestCase {
             localID: "ph://asset-\(UUID().uuidString)"
         )
         XCTAssertGreaterThan(uploadId, 0, "enqueueMedia should return a positive ID")
+    }
+
+    func testReadCameraModelFromJpeg() throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { context in
+            context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+        }
+        let cgImage = try XCTUnwrap(image.cgImage)
+
+        for model in ["Canon EOS R6", ""] {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).jpg")
+            defer { try? FileManager.default.removeItem(at: url) }
+            let destination = try XCTUnwrap(
+                CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+            )
+            let properties: [String: Any] = model.isEmpty
+                ? [:]
+                : [kCGImagePropertyTIFFDictionary as String: [kCGImagePropertyTIFFModel as String: model]]
+            CGImageDestinationAddImage(destination, cgImage, properties as CFDictionary)
+            XCTAssertTrue(CGImageDestinationFinalize(destination))
+
+            XCTAssertEqual(BranchDamCoreBridge.readCameraModel(localPath: url.path), model)
+        }
     }
 
     func testLineageEventMock() {

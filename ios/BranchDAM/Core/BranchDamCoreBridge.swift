@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import ImageIO
 import Photos
 #if canImport(branchdam)
 import branchdam
@@ -340,7 +341,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
                     localPath,
                     filename,
                     localID,
-                    cameraModel,
+                    cameraModel.isEmpty ? Self.readCameraModel(localPath: localPath) : cameraModel,
                     "",
                     capturedAtUnix,
                     baseline.sizeBytes,
@@ -354,6 +355,17 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         #else
         return 1
         #endif
+    }
+
+    static func readCameraModel(localPath: String) -> String {
+        let url = URL(fileURLWithPath: localPath)
+        guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+              let tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any] else {
+            return ""
+        }
+        return tiff[kCGImagePropertyTIFFModel as String] as? String ?? ""
     }
 
     /// Enqueues a lineage edge between two local media items. Despite the

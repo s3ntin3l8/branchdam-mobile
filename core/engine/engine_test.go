@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -628,7 +629,7 @@ func TestEnqueueLocalCapture_SourcePathHash(t *testing.T) {
 	}
 	defer q.Close()
 
-	c := client.New(client.Config{AgentID: "fallback-camera-model"})
+	c := client.New(client.Config{AgentID: "dev-pairing"})
 	eng := New(q, c)
 
 	f1 := filepath.Join(tempDir, "f1.dng")
@@ -658,8 +659,8 @@ func TestEnqueueLocalCapture_SourcePathHash(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnqueueLocalCapture: %v", err)
 	}
-	if item2.CameraModel != "fallback-camera-model" {
-		t.Fatalf("CameraModel = %q, want fallback-camera-model", item2.CameraModel)
+	if item2.CameraModel != "" {
+		t.Fatalf("CameraModel = %q, want empty", item2.CameraModel)
 	}
 	expectedHash := sha256.Sum256([]byte("local-2"))
 	expectedHashHex := hex.EncodeToString(expectedHash[:])
@@ -690,6 +691,76 @@ func TestEnqueueLocalCapture_SourcePathHash(t *testing.T) {
 	ce, ok := err.(*client.ClientError)
 	if !ok || ce.Code != client.CodeInvalidInput {
 		t.Fatalf("expected CodeInvalidInput, got %v", err)
+	}
+}
+
+func TestSyncUploads_CameraModel(t *testing.T) {
+	const agentID = "dev-pairing"
+	const unsafeModel = "\x00 \tSony/A\\7....IV\x7f \x00"
+	const safeModel = "Sony-A-7.IV"
+	longModel := strings.Repeat("α", 64)
+	for _, tc := range []struct {
+		name        string
+		model       string
+		legacyModel string
+		want        string
+	}{
+		{name: "unknown"},
+		{name: "known", model: "Canon EOS R6", want: "Canon EOS R6"},
+		{name: "legacy pairing name", legacyModel: agentID},
+		{name: "sanitized at enqueue", model: unsafeModel, want: safeModel},
+		{name: "sanitized at upload", legacyModel: unsafeModel, want: safeModel},
+		{name: "limited to 64 characters", model: longModel + "β", want: longModel},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var wantHeader []string
+			if tc.want != "" {
+				wantHeader = []string{tc.want}
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/v1/agent/upload" {
+					http.NotFound(w, r)
+					return
+				}
+				if got := r.Header.Values("X-Camera-Model"); !slices.Equal(got, wantHeader) {
+					t.Errorf("X-Camera-Model values = %q, want %q", got, wantHeader)
+				}
+				_, _ = io.Copy(io.Discard, r.Body)
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(client.UploadResponse{
+					OK:         true,
+					NodeUUID:   "camera-model-node",
+					Blake3Hash: r.Header.Get("X-Blake3-Hash"),
+				})
+			}))
+			defer server.Close()
+
+			dir := t.TempDir()
+			q, err := queue.Open(filepath.Join(dir, "q.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer q.Close()
+			eng := New(q, client.New(client.Config{BaseURL: server.URL, AgentID: agentID}))
+			path := filepath.Join(dir, "photo.jpg")
+			if err := os.WriteFile(path, []byte("photo bytes"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			item, err := eng.EnqueueLocalCapture(path, "photo.jpg", 1724000000, "local-photo", tc.model, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.legacyModel != "" {
+				if _, err := q.DB().Exec("UPDATE upload_queue SET camera_model = ? WHERE id = ?", tc.legacyModel, item.ID); err != nil {
+					t.Fatal(err)
+				}
+			} else if stored := uploadRow(t, q, item.ID).CameraModel; stored != tc.want {
+				t.Errorf("stored camera_model = %q, want %q", stored, tc.want)
+			}
+			if n, err := eng.SyncUploads(context.Background(), 1); err != nil || n != 1 {
+				t.Fatalf("SyncUploads = %d, %v; want 1, nil", n, err)
+			}
+		})
 	}
 }
 
