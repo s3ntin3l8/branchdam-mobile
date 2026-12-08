@@ -56,14 +56,20 @@ final class AppleSafeSpaceManagerEligibleTests: XCTestCase {
     }
 
     func testDeletionHandlerReturningFalseDoesNotReclaim() {
+        var deleteCalled = false
         let report = AppleSafeSpaceManager.reclaimSafeSpace(
             candidates: [
                 SafeSpaceCandidate(localId: "ph://delete-fail", sizeBytes: Int64(50_000_000), isVerified: true)
             ],
-            deletionHandler: { _ in false },
+            engineReclaimHandler: { _ in (eligible: true, reason: "") },
+            deletionHandler: { _ in
+                deleteCalled = true
+                return false
+            },
             resourceTypesHandler: { _ in [.photo] }
         )
 
+        XCTAssertTrue(deleteCalled, "the asset must reach deletion for its failure to be tested")
         XCTAssertEqual(report.reclaimedCount, 0)
         XCTAssertEqual(report.estimatedBytesFreed, 0)
     }

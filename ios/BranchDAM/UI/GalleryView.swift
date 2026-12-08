@@ -116,7 +116,9 @@ public class GalleryViewModel: ObservableObject {
             var eligibleAssets = [PHAsset]()
             var approvedIds = [String]()
             var keptReasons = [String]()
-            for item in targets {
+            for (index, item) in targets.enumerated() {
+                // A large selection takes minutes; show that it is moving.
+                self.batchStatusMessage = "Checking \(index + 1) of \(targets.count)…"
                 let localId = item.id
                 let decision = await Task.detached(priority: .userInitiated) {
                     AppleSafeSpaceManager.decideReclaim(localId: localId)
