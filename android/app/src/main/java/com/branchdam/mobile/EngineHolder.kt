@@ -32,6 +32,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 object EngineHolder {
     private const val TAG = "EngineHolder"
 
+    private val exifImageExtensions = setOf(
+        "jpg", "jpeg", "heic", "heif", "png", "webp", "tif", "tiff",
+        "dng", "cr2", "nef", "nrw", "arw", "orf", "rw2", "pef", "raf", "srw",
+    )
+
     private val syncExecutor = Executors.newSingleThreadExecutor()
     private val queryExecutor = Executors.newFixedThreadPool(2)
 
@@ -156,13 +161,14 @@ object EngineHolder {
         if (!nativeAvailable.get()) return 1L
         return try {
             queryExecutor.submit(Callable {
-                val cameraModel = runCatching {
-                    if (File(localPath).isFile) {
+                val cameraModel = if (filename.substringAfterLast('.', "").lowercase() in exifImageExtensions) {
+                    runCatching {
+                        if (!File(localPath).isFile) return@runCatching ""
                         ExifInterface(localPath).getAttribute(ExifInterface.TAG_MODEL).orEmpty()
-                    } else {
-                        ""
-                    }
-                }.getOrDefault("")
+                    }.getOrDefault("")
+                } else {
+                    ""
+                }
                 enqueueMediaBinding(
                     localPath, filename, localId, cameraModel, "", capturedAtUnix,
                     baseline.sizeBytes, baseline.modifiedUnix,

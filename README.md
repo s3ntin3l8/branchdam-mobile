@@ -225,7 +225,7 @@ behind.
   Streams the file as one raw body with a fixed `Content-Length` and these headers:
   - `User-Agent`: Companion identifier (`branchdam-mobile/<agent_id>`).
   - `X-Filename`: Original camera roll file name.
-  - `X-Camera-Model`: Hardware camera model string (e.g. `Google Pixel 10 Pro Fold`, `iPhone 16 Pro Max`).
+  - `X-Camera-Model`: Sanitized camera model from the photo's metadata, if available. When omitted, the server uses `unknown_camera`.
   - `X-Blake3-Hash`: BLAKE3 checksum for integrity and archive verification.
   - `X-Source-Path-Hash`: SHA-256 of the item's local identifier (Android: the MediaStore content URI, `"$uri#$sizeBytes-$lastModifiedUnix"` for an OTG card file, and `"${contentUri}/microvideo"` for a motion photo's extracted video; iOS: the PHAsset `localIdentifier`); the upload route stores it for `GET /api/v1/agent/source-status` lookups (which take it as `?sourcePathHash=`).
   - `X-Fast-Hash`: Streaming fast hash (xxHash), sent for older servers; branchDAM's upload route ignores it (dedup runs on `X-Blake3-Hash`).

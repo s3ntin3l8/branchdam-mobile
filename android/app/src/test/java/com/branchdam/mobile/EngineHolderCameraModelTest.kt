@@ -25,7 +25,7 @@ class EngineHolderCameraModelTest {
     }
 
     @Test
-    fun enqueueMediaPassesTheJpegModelWhenPresent() {
+    fun enqueueMediaPassesTheJpegModelAndSkipsVideoNames() {
         EngineHolder.setStateForTest(nativeAvailable = true, initialized = true)
         val cameraModels = mutableListOf<String>()
         EngineHolder.enqueueMediaBinding = { _, _, _, cameraModel, _, _, _, _ ->
@@ -34,7 +34,7 @@ class EngineHolderCameraModelTest {
         }
 
         val model = "Canon EOS R6"
-        val tagged = temporaryFolder.newFile("tagged.jpg")
+        val tagged = temporaryFolder.newFile("tagged.JPG")
         val untagged = temporaryFolder.newFile("untagged.jpg")
         val image = BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB)
         assertTrue(ImageIO.write(image, "jpeg", tagged))
@@ -47,6 +47,8 @@ class EngineHolderCameraModelTest {
         for (file in listOf(tagged, untagged)) {
             assertEquals(7L, EngineHolder.enqueueMedia(file.absolutePath, file.name, 1000L, file.name))
         }
-        assertEquals(listOf(model, ""), cameraModels)
+        // Use readable EXIF bytes to prove that a video name bypasses the parser.
+        assertEquals(7L, EngineHolder.enqueueMedia(tagged.absolutePath, "motion.MP4", 1000L, "video"))
+        assertEquals(listOf(model, "", ""), cameraModels)
     }
 }
