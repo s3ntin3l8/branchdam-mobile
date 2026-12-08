@@ -1,3 +1,5 @@
+import Photos
+import UniformTypeIdentifiers
 import XCTest
 @testable import BranchDAM
 
@@ -292,6 +294,167 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         XCTAssertEqual(count.value, 1)
         XCTAssertEqual(engine.enqueued.map { $0.localID }, ["A/L0/001"])
         XCTAssertTrue(notifier.getPendingAssets().isEmpty)
+    }
+
+    func testStillPairPlanSelectionUsesUniformTypeNotOrder() {
+        let dng = UTType.rawImage.identifier
+        let jpg = UTType.jpeg.identifier
+        let heic = UTType.heic.identifier
+        let mov = UTType.quickTimeMovie.identifier
+
+        let rawFirst = AssetResourcePlan.stillPairPlan(of: [
+            .init(type: .photo, uniformTypeIdentifier: dng),
+            .init(type: .alternatePhoto, uniformTypeIdentifier: jpg),
+        ])
+        XCTAssertEqual(rawFirst, .init(primaryIndex: 0, alternateIndex: 1, alternateIsRaw: false, shouldLinkAsProRawPair: true))
+
+        let jpegFirst = AssetResourcePlan.stillPairPlan(of: [
+            .init(type: .photo, uniformTypeIdentifier: jpg),
+            .init(type: .alternatePhoto, uniformTypeIdentifier: dng),
+        ])
+        XCTAssertEqual(jpegFirst, .init(primaryIndex: 0, alternateIndex: 1, alternateIsRaw: true, shouldLinkAsProRawPair: true))
+
+        let altTypeRawFirst = AssetResourcePlan.stillPairPlan(of: [
+            .init(type: .alternatePhoto, uniformTypeIdentifier: dng),
+            .init(type: .photo, uniformTypeIdentifier: heic),
+        ])
+        XCTAssertEqual(altTypeRawFirst, .init(primaryIndex: 0, alternateIndex: 1, alternateIsRaw: false, shouldLinkAsProRawPair: true))
+
+        let altTypeHeicFirst = AssetResourcePlan.stillPairPlan(of: [
+            .init(type: .alternatePhoto, uniformTypeIdentifier: heic),
+            .init(type: .photo, uniformTypeIdentifier: dng),
+        ])
+        XCTAssertEqual(altTypeHeicFirst, .init(primaryIndex: 0, alternateIndex: 1, alternateIsRaw: true, shouldLinkAsProRawPair: true))
+
+        let proRawOnly = AssetResourcePlan.stillPairPlan(of: [
+            .init(type: .photo, uniformTypeIdentifier: dng),
+        ])
+        XCTAssertEqual(proRawOnly, .init(primaryIndex: 0, alternateIndex: nil, alternateIsRaw: false, shouldLinkAsProRawPair: false))
+
+        let livePhoto = AssetResourcePlan.stillPairPlan(of: [
+            .init(type: .photo, uniformTypeIdentifier: heic),
+            .init(type: .pairedVideo, uniformTypeIdentifier: mov),
+        ])
+        XCTAssertEqual(livePhoto, .init(primaryIndex: 0, alternateIndex: nil, alternateIsRaw: false, shouldLinkAsProRawPair: false))
+
+        XCTAssertNil(AssetResourcePlan.stillPairPlan(of: []))
+    }
+
+    func testRawJpegAssetQueuesBothAndLinksRawAsParentRegardlessOfOrder() {
+        let links = LinkRecorder()
+        let stager = FakeAssetStager(alternatePhotos: [
+            "R/L0/001": (filename: "IMG_0001.JPG", alternateIsRaw: false, shouldLinkAsProRawPair: true),
+            "J/L0/002": (filename: "IMG_0002.DNG", alternateIsRaw: true, shouldLinkAsProRawPair: true),
+        ])
+        let notifier = AppleCameraRollImportNotifier(
+            engine: engine,
+            stager: stager,
+            afterImport: { _, _ in },
+            linkAlternatePhoto: { parent, child, parentName, childName in
+                links.record("\(parent) -> \(child) (\(parentName), \(childName))")
+            }
+        )
+        _ = engine.stagePendingImport(PendingImportItem(localId: "R/L0/001", filename: "IMG_0001.DNG", capturedAtUnix: 1, createdAtUnix: 0))
+        _ = engine.stagePendingImport(PendingImportItem(localId: "J/L0/002", filename: "IMG_0002.JPG", capturedAtUnix: 2, createdAtUnix: 0))
+
+        XCTAssertTrue(run(notifier, .importNow))
+
+        let alt1 = AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: "R/L0/001")
+        let alt2 = AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: "J/L0/002")
+        XCTAssertEqual(alt1, "R/L0/001/alternatePhoto")
+        XCTAssertEqual(Set(engine.enqueued.map(\.localID)), ["R/L0/001", alt1, "J/L0/002", alt2])
+        XCTAssertEqual(Set(engine.enqueued.map(\.localPath)).count, 4, "each resource needs a distinct staged path")
+        XCTAssertEqual(Set(links.entries), [
+            "R/L0/001 -> R/L0/001/alternatePhoto (IMG_0001.DNG, IMG_0001.JPG)",
+            "J/L0/002/alternatePhoto -> J/L0/002 (IMG_0002.DNG, IMG_0002.JPG)",
+        ])
+        XCTAssertTrue(notifier.getPendingAssets().isEmpty)
+    }
+
+    func testFailedSecondStillKeepsPendingRowAndRetryQueuesOnlyMissingOne() {
+        let links = LinkRecorder()
+        _ = engine.stagePendingImport(PendingImportItem(localId: "R/L0/001", filename: "IMG_0001.DNG", capturedAtUnix: 1, createdAtUnix: 0))
+        let failing = AppleCameraRollImportNotifier(
+            engine: engine,
+            stager: FakeAssetStager(
+                alternatePhotos: ["R/L0/001": (filename: "IMG_0001.JPG", alternateIsRaw: false, shouldLinkAsProRawPair: true)],
+                failingAlternates: ["R/L0/001"]
+            ),
+            afterImport: { _, _ in },
+            linkAlternatePhoto: { parent, child, _, _ in links.record("\(parent) -> \(child)") }
+        )
+
+        XCTAssertTrue(run(failing, .importNow))
+        XCTAssertEqual(engine.enqueued.map(\.localID), ["R/L0/001"])
+        XCTAssertEqual(failing.getPendingAssets().map(\.localId), ["R/L0/001"])
+        XCTAssertTrue(links.entries.isEmpty)
+
+        let working = AppleCameraRollImportNotifier(
+            engine: engine,
+            stager: FakeAssetStager(
+                alternatePhotos: ["R/L0/001": (filename: "IMG_0001.JPG", alternateIsRaw: false, shouldLinkAsProRawPair: true)]
+            ),
+            afterImport: { _, _ in },
+            linkAlternatePhoto: { parent, child, _, _ in links.record("\(parent) -> \(child)") }
+        )
+        XCTAssertTrue(run(working, .importNow))
+        XCTAssertEqual(engine.enqueued.map(\.localID), ["R/L0/001", "R/L0/001/alternatePhoto"])
+        XCTAssertEqual(links.entries, ["R/L0/001 -> R/L0/001/alternatePhoto"])
+        XCTAssertTrue(working.getPendingAssets().isEmpty)
+    }
+
+    func testProRawOnlyAssetQueuesOneUploadAndNoPairLink() {
+        let links = LinkRecorder()
+        let notifier = AppleCameraRollImportNotifier(
+            engine: engine,
+            stager: FakeAssetStager(),
+            afterImport: { _, _ in },
+            linkAlternatePhoto: { parent, child, _, _ in links.record("\(parent) -> \(child)") }
+        )
+        _ = engine.stagePendingImport(PendingImportItem(localId: "P/L0/001", filename: "IMG_0001.DNG", capturedAtUnix: 1, createdAtUnix: 0))
+
+        XCTAssertTrue(run(notifier, .importNow))
+        XCTAssertEqual(engine.enqueued.map(\.localID), ["P/L0/001"])
+        XCTAssertTrue(links.entries.isEmpty)
+        XCTAssertTrue(notifier.getPendingAssets().isEmpty)
+    }
+
+    func testRemovingUploadedRawJpegAssetQueuesDeletesForBothIDs() {
+        let notifier = makeNotifier()
+        _ = engine.enqueueStagedMedia(localPath: "/staged/raw.dng", filename: "IMG_0001.DNG", capturedAtUnix: 1, localID: "R/L0/001")
+        _ = engine.enqueueStagedMedia(localPath: "/staged/jpg.jpg", filename: "IMG_0001.JPG", capturedAtUnix: 1, localID: "R/L0/001/alternatePhoto")
+
+        let observer = PhotoKitObserver(notifier: notifier)
+        var deletedIDs = [String]()
+        observer.processRemovals(["R/L0/001"]) { deletedIDs.append($0) }
+
+        XCTAssertEqual(deletedIDs, ["R/L0/001", "R/L0/001/alternatePhoto"])
+    }
+
+    func testSingleAssetHoldingBothIsExcludedFromCrossAssetPairCandidates() {
+        let combined = DiscoveredAsset(
+            localIdentifier: "C/L0/001",
+            filename: "IMG_0001.DNG",
+            creationDateUnix: 100,
+            isRaw: true,
+            hasAlternatePhoto: true
+        )
+        let standaloneRaw = DiscoveredAsset(
+            localIdentifier: "R/L0/002",
+            filename: "IMG_0002.DNG",
+            creationDateUnix: 101,
+            isRaw: true
+        )
+        let standaloneJpeg = DiscoveredAsset(
+            localIdentifier: "J/L0/003",
+            filename: "IMG_0001.JPG",
+            creationDateUnix: 100,
+            isRaw: false
+        )
+
+        let (raws, jpegs) = PhotoKitObserver.crossAssetProRawCandidates(from: [combined, standaloneRaw, standaloneJpeg])
+        XCTAssertEqual(raws.map(\.localIdentifier), ["R/L0/002"])
+        XCTAssertEqual(jpegs.map(\.localIdentifier), ["J/L0/003"])
     }
 }
 

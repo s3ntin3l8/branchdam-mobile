@@ -123,6 +123,10 @@ struct FakeAssetStager: AssetStager {
     var livePhotos: Set<String> = []
     /// Live Photos whose motion track fails to stage.
     var failingVideos: Set<String> = []
+    /// RAW+JPEG assets whose second still should stage.
+    var alternatePhotos: [String: (filename: String, alternateIsRaw: Bool, shouldLinkAsProRawPair: Bool)] = [:]
+    /// RAW+JPEG assets whose second still fails to stage.
+    var failingAlternates: Set<String> = []
     /// When set, staging writes a real file here instead of faking a path.
     var directory: URL? = nil
     var fileBytes = 16
@@ -145,6 +149,24 @@ struct FakeAssetStager: AssetStager {
         }
         let safe = localIdentifier.replacingOccurrences(of: "/", with: "_")
         completion(.staged(StagedResource(path: staged("\(safe)_pairedVideo.mov"), filename: "IMG_LIVE.MOV")))
+    }
+
+    func stageAlternatePhoto(localIdentifier: String, completion: @escaping @Sendable (AlternatePhotoStaging) -> Void) {
+        guard let alt = alternatePhotos[localIdentifier] else {
+            completion(.none)
+            return
+        }
+        if failingAlternates.contains(localIdentifier) {
+            completion(.failed)
+            return
+        }
+        let safe = localIdentifier.replacingOccurrences(of: "/", with: "_")
+        completion(.staged(StagedAlternatePhoto(
+            path: staged("\(safe)_alternatePhoto_\(alt.filename)"),
+            filename: alt.filename,
+            alternateIsRaw: alt.alternateIsRaw,
+            shouldLinkAsProRawPair: alt.shouldLinkAsProRawPair
+        )))
     }
 
     func stage(localIdentifier: String, filename: String, completion: @escaping @Sendable (String?) -> Void) {
