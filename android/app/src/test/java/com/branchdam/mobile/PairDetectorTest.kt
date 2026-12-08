@@ -163,4 +163,31 @@ class PairDetectorTest {
         assertEquals("PXL_20260912_185504997", PairDetector.extractStem("PXL_20260912_185504997.TS-001-02.ORIGINAL.dng"))
         assertEquals("IMG_20260912_120000", PairDetector.extractStem("IMG_20260912_120000.BURST001.dng"))
     }
+
+    @Test
+    fun testUndatedItemsDoNotPairByTimestampProximity() {
+        val raw = MediaItem(
+            id = 40L,
+            contentUri = "content://images/40",
+            filePath = "/sdcard/DCIM/Camera/RAW_A.dng",
+            displayName = "RAW_A.dng",
+            mimeType = "image/x-adobe-dng",
+            sizeBytes = 25_000_000L,
+            dateTakenUnix = 0L,
+            isRaw = true,
+        )
+        val jpeg = MediaItem(
+            id = 41L,
+            contentUri = "content://images/41",
+            filePath = "/sdcard/DCIM/Camera/IMG_B.jpg",
+            displayName = "IMG_B.jpg",
+            mimeType = "image/jpeg",
+            sizeBytes = 4_000_000L,
+            dateTakenUnix = 0L,
+            isRaw = false,
+        )
+
+        val pairs = PairDetector.findPairs(listOf(raw, jpeg))
+        assertEquals("undated RAW and JPEG with different stems must not pair", 0, pairs.size)
+    }
 }

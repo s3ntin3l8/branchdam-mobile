@@ -66,7 +66,6 @@ class MediaStoreObserverTest {
         val context: Context = mock()
         val prefs: SharedPreferences = mock()
         val editor: SharedPreferences.Editor = mock()
-        whenever(prefs.getLong(BranchDamKeys.OBSERVER_LAST_SCANNED_TIMESTAMP, 0L)).thenReturn(0L)
         whenever(prefs.edit()).thenReturn(editor)
         whenever(editor.putLong(org.mockito.kotlin.any(), org.mockito.kotlin.any())).thenReturn(editor)
         whenever(context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)).thenReturn(prefs)
@@ -129,7 +128,7 @@ class MediaStoreObserverBackupFoldersTest {
             override fun getContentResolver(): ContentResolver = resolver
         }
         prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_SCANNED_TIMESTAMP, 0).apply()
+        prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 0).apply()
         observer = MediaStoreObserver(context, Handler(Looper.getMainLooper()))
 
         for (uri in listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)) {
@@ -137,10 +136,10 @@ class MediaStoreObserverBackupFoldersTest {
                 val minimum = invocation.getArgument<Bundle>(2)
                     .getStringArray("android:query-arg-sql-selection-args")!!.single().toLong()
                 MatrixCursor(invocation.getArgument<Array<String>>(1)).apply {
-                    for (row in rows.filter { it.uri == uri && it.takenMillis > minimum }) {
+                    for (row in rows.filter { it.uri == uri && it.addedUnix >= minimum }) {
                         val values = listOf(
                             row.id, "IMG_${row.id}", "/storage/${row.folder}/IMG_${row.id}",
-                            row.mimeType, 100L, row.takenMillis, row.folder,
+                            row.mimeType, 100L, row.takenMillis, row.addedUnix, row.folder,
                         )
                         addRow(if (row.isVideo) values else values + 0)
                     }
@@ -165,7 +164,7 @@ class MediaStoreObserverBackupFoldersTest {
         assertTrue(enqueued.isEmpty())
         assertTrue(ImportConfirmationNotifier.getPendingItems().isEmpty())
         assertFalse(ImportConfirmationNotifier.isItemSuppressed(excluded.localId))
-        assertEquals(1L, prefs.getLong(BranchDamKeys.OBSERVER_LAST_SCANNED_TIMESTAMP, 0))
+        assertEquals(1L, prefs.getLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 0))
 
         val camera = Row(2, "Camera", 2000)
         rows += camera
@@ -188,17 +187,20 @@ class MediaStoreObserverBackupFoldersTest {
     }
 
     @Test
-    fun enablingFolderQueuesItsNextCaptureWithoutBackfillingUnscannedItems() {
+    fun enablingFolderQueuesOverlapAndNewItemsWithoutBackfillingOlderMedia() {
         ImportConfirmationNotifier.setAutoImportEnabled(context, true)
         BackupFolderPrefs.setEnabled(prefs, "Download", true)
         val enabledAt = BackupFolderPrefs.read(prefs).getValue("Download")
-        val older = Row(1, "Download", enabledAt - 1, isVideo = true)
-        val newer = Row(2, "Download", enabledAt + 1, isVideo = true)
-        rows += listOf(older, newer)
+        val cursorSec = enabledAt / 1000L
+        prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, cursorSec).commit()
+        val tooOld = Row(1, "Download", enabledAt - 200_000_000L, isVideo = true, addedUnix = cursorSec - 200_000L)
+        val withinOverlap = Row(2, "Download", enabledAt - 1, isVideo = true, addedUnix = cursorSec - 60L)
+        val newer = Row(3, "Download", enabledAt + 1, isVideo = true, addedUnix = cursorSec + 1L)
+        rows += listOf(tooOld, withinOverlap, newer)
         scan()
 
-        assertEquals(listOf(newer.localId), enqueued)
-        assertFalse(ImportConfirmationNotifier.isItemSuppressed(older.localId))
+        assertEquals(listOf(withinOverlap.localId, newer.localId), enqueued)
+        assertFalse(ImportConfirmationNotifier.isItemSuppressed(tooOld.localId))
     }
 
     @Test
@@ -209,7 +211,7 @@ class MediaStoreObserverBackupFoldersTest {
 
         assertTrue(enqueued.isEmpty())
         assertTrue(ImportConfirmationNotifier.getPendingItems().isEmpty())
-        assertEquals(1L, prefs.getLong(BranchDamKeys.OBSERVER_LAST_SCANNED_TIMESTAMP, 0))
+        assertEquals(1L, prefs.getLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 0))
     }
 
     private fun scan() = runBlocking {
@@ -219,7 +221,13 @@ class MediaStoreObserverBackupFoldersTest {
         }
     }
 
-    private data class Row(val id: Long, val folder: String, val takenMillis: Long, val isVideo: Boolean = false) {
+    private data class Row(
+        val id: Long,
+        val folder: String,
+        val takenMillis: Long,
+        val isVideo: Boolean = false,
+        val addedUnix: Long = takenMillis / 1000L,
+    ) {
         val mimeType get() = if (isVideo) "video/mp4" else "image/jpeg"
         val uri get() = if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         val localId get() = "$uri/$id"

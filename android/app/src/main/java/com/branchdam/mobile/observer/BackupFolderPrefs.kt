@@ -34,8 +34,4 @@ internal object BackupFolderPrefs {
 
     /** Folder membership for both new intake and backfill. */
     fun includes(folders: Set<String>, item: MediaItem): Boolean = item.folderName in folders
-
-    /** A capture is eligible for new intake only if its folder was enabled at the time. */
-    fun admitsNewCapture(folders: Map<String, Long>, item: MediaItem): Boolean =
-        includes(folders.keys, item) && item.dateTakenMillis >= folders.getValue(item.folderName)
 }

@@ -136,6 +136,108 @@ object UploadStaging {
     /** An interrupted copy is abandoned after this long. */
     internal const val PART_GRACE_MS = 60L * 60L * 1000L
 
+    /** Stop staging new auto-import copies once awaiting copies reach 2 GiB. */
+    internal const val MAX_STAGING_BYTES = 2L * 1024L * 1024L * 1024L
+
+    /** Stop staging new auto-import copies if free space would drop below 1 GiB. */
+    internal const val MIN_FREE_SPACE_BYTES = 1L * 1024L * 1024L * 1024L
+
+    /** Total bytes currently occupied by staged files awaiting upload. */
+    internal fun stagedBytes(context: Context): Long =
+        stagingDir(context).listFiles().orEmpty().sumOf { if (it.isFile) it.length() else 0L }
+
+    /** Usable bytes on the filesystem hosting the staging directory. */
+    internal fun usableStagingSpaceBytes(context: Context): Long {
+        val dir = stagingDir(context)
+        if (!dir.exists()) dir.mkdirs()
+        return if (dir.exists()) dir.usableSpace else context.noBackupFilesDir.usableSpace
+    }
+
+    /**
+     * Pure decision: whether another copy of [itemSizeBytes] can be staged
+     * without exceeding [maxStagingBytes] (one larger item is allowed when
+     * none wait) or dropping usable space below [minFreeSpaceBytes].
+     */
+    internal fun hasStagingBudget(
+        itemSizeBytes: Long,
+        currentStagedBytes: Long,
+        usableSpaceBytes: Long,
+        maxStagingBytes: Long = MAX_STAGING_BYTES,
+        minFreeSpaceBytes: Long = MIN_FREE_SPACE_BYTES,
+    ): Boolean {
+        if (usableSpaceBytes - itemSizeBytes < minFreeSpaceBytes) return false
+        if (currentStagedBytes == 0L) return true
+        return currentStagedBytes < maxStagingBytes && currentStagedBytes + itemSizeBytes <= maxStagingBytes
+    }
+
+    internal fun hasStagingBudget(context: Context, itemSizeBytes: Long): Boolean {
+        if (chooseUploadSource(Build.VERSION.SDK_INT, hasMediaLocationPermission(context)) == UploadSource.DATA_PATH) {
+            return true
+        }
+        return hasStagingBudget(
+            itemSizeBytes = itemSizeBytes,
+            currentStagedBytes = stagedBytes(context),
+            usableSpaceBytes = usableStagingSpaceBytes(context),
+        )
+    }
+
+    /**
+     * Per-pass staging budget tracker: reads [stagedBytes] and [usableStagingSpaceBytes]
+     * once at the start of a scan pass and updates the totals locally as copies are staged.
+     */
+    internal class PassBudget(
+        private val context: Context,
+        private val usesDataPath: Boolean,
+        private var currentStagedBytes: Long,
+        private var usableSpaceBytes: Long,
+    ) {
+        fun hasRoom(itemSizeBytes: Long): Boolean =
+            usesDataPath || hasStagingBudget(itemSizeBytes, currentStagedBytes, usableSpaceBytes)
+
+        fun recordStaged(itemSizeBytes: Long) {
+            if (usesDataPath) return
+            currentStagedBytes += itemSizeBytes
+            usableSpaceBytes = (usableSpaceBytes - itemSizeBytes).coerceAtLeast(0L)
+        }
+
+        fun refreshAndCheckRoom(itemSizeBytes: Long): Boolean {
+            if (usesDataPath) return true
+            currentStagedBytes = stagedBytes(context)
+            usableSpaceBytes = usableStagingSpaceBytes(context)
+            return hasStagingBudget(itemSizeBytes, currentStagedBytes, usableSpaceBytes)
+        }
+    }
+
+    internal fun newPassBudget(context: Context): PassBudget {
+        val usesDataPath =
+            chooseUploadSource(Build.VERSION.SDK_INT, hasMediaLocationPermission(context)) == UploadSource.DATA_PATH
+        return if (usesDataPath) {
+            PassBudget(context, usesDataPath = true, currentStagedBytes = 0L, usableSpaceBytes = 0L)
+        } else {
+            PassBudget(
+                context,
+                usesDataPath = false,
+                currentStagedBytes = stagedBytes(context),
+                usableSpaceBytes = usableStagingSpaceBytes(context),
+            )
+        }
+    }
+
+    internal fun isOutOfSpaceError(error: Throwable): Boolean {
+        var current: Throwable? = error
+        while (current != null) {
+            if ((current as? android.system.ErrnoException)?.errno == android.system.OsConstants.ENOSPC) {
+                return true
+            }
+            val msg = current.message
+            if (msg != null && (msg.contains("ENOSPC", ignoreCase = true) || msg.contains("No space left", ignoreCase = true))) {
+                return true
+            }
+            current = current.cause
+        }
+        return false
+    }
+
     /**
      * A staged copy no upload row references (the engine deduplicated it
      * against an earlier upload, or enqueue failed) is removed after this
@@ -202,14 +304,24 @@ object UploadStaging {
         if (source == UploadSource.DATA_PATH) return legacyDataPath(item.filePath)
 
         val requireOriginal = source == UploadSource.STAGE_ORIGINAL
+        var stageFailure: Throwable? = null
         val staged = try {
             stage(context, item, requireOriginal = requireOriginal)
         } catch (e: Exception) {
+            stageFailure = e
             Log.w(TAG, "staging ${item.contentUri} failed", e)
             null
         }
         if (staged != null) {
             return UploadPath(staged.file.absolutePath, isOriginal = staged.isOriginal)
+        }
+        if (stageFailure != null && (
+                isOutOfSpaceError(stageFailure) ||
+                    (item.sizeBytes > 0L && usableStagingSpaceBytes(context) < item.sizeBytes)
+                )
+        ) {
+            Log.w(TAG, "skipping redacted DATA fallback for ${item.contentUri}: insufficient space")
+            return null
         }
 
         val fallback = redactedDataPathFallback(Build.VERSION.SDK_INT, item.filePath)

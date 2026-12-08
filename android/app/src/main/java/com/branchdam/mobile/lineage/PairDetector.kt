@@ -48,9 +48,15 @@ object PairDetector {
                 continue
             }
 
-            // Timestamp proximity match (within 2 seconds)
-            val timeMatch = jpegs.firstOrNull { jpeg ->
-                !matchedJpegs.contains(jpeg.id) && abs(jpeg.dateTakenUnix - raw.dateTakenUnix) <= 2
+            // Timestamp proximity match (within 2 seconds); skip undated items (dateTakenUnix <= 0)
+            val timeMatch = if (raw.dateTakenUnix > 0L) {
+                jpegs.firstOrNull { jpeg ->
+                    !matchedJpegs.contains(jpeg.id) &&
+                        jpeg.dateTakenUnix > 0L &&
+                        abs(jpeg.dateTakenUnix - raw.dateTakenUnix) <= 2
+                }
+            } else {
+                null
             }
 
             if (timeMatch != null) {

@@ -292,9 +292,16 @@ object EngineHolder {
         }
     }
 
-    fun getAllMediaStatuses(): Map<String, String> {
+    fun getAllMediaStatuses(): Map<String, String> = getAllMediaStatusesOrNull() ?: emptyMap()
+
+    /**
+     * Returns all media statuses keyed by local ID, or `null` when the engine
+     * is not initialized or the query fails (distinct from an empty queue,
+     * which returns `emptyMap()`).
+     */
+    fun getAllMediaStatusesOrNull(): Map<String, String>? {
         if (!nativeAvailable.get()) return mockMediaStatusMap
-        if (!isInitialized) return emptyMap()
+        if (!isInitialized) return null
         return try {
             val jsonStr = queryExecutor.submit(Callable { Branchdam.bindingGetAllMediaStatuses() }).get()
             if (jsonStr.isNullOrEmpty() || jsonStr == "{}") return emptyMap()
@@ -308,7 +315,7 @@ object EngineHolder {
             result
         } catch (t: Throwable) {
             Log.w(TAG, "getAllMediaStatuses failed: $t")
-            emptyMap()
+            null
         }
     }
 

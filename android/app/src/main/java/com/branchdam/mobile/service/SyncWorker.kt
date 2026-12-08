@@ -10,6 +10,7 @@ import com.branchdam.mobile.BranchDamKeys
 import com.branchdam.mobile.CoreErrorCodes
 import com.branchdam.mobile.EngineHolder
 import com.branchdam.mobile.SyncBatchOutcome
+import com.branchdam.mobile.observer.MediaIntakeScanner
 import com.branchdam.mobile.observer.UploadStaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,16 @@ class SyncWorker(
                 throw e
             } catch (e: Throwable) {
                 Log.w(TAG, "foreground promotion denied, falling back to background: $e")
+            }
+
+            if (tags.contains(SyncScheduler.PERIODIC_WORK_TAG)) {
+                try {
+                    periodicCatchUpScanFn(applicationContext)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Log.w(TAG, "periodic catch-up scan failed; continuing with upload", e)
+                }
             }
 
             val prefs = applicationContext.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
@@ -199,6 +210,9 @@ class SyncWorker(
         internal var pendingCountFn: () -> Long = { EngineHolder.countPendingUploads() }
         internal var onCancelFn: () -> Unit = EngineHolder::setCancelFlag
         internal var clockMsFn: () -> Long = { System.currentTimeMillis() }
+        internal var periodicCatchUpScanFn: suspend (Context) -> Unit = { ctx ->
+            MediaIntakeScanner.scanOnePass(ctx, triggerSync = false)
+        }
 
         /**
          * Maps a batch outcome to the worker's result. AUTH_FAILED is
