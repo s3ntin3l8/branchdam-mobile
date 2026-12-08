@@ -53,13 +53,13 @@ class SyncWorker(
                     throw CancellationException()
                 }
                 val remainingMs = deadlineMs - clockMsFn()
-                if (remainingMs <= 0L) {
+                if (remainingMs < MIN_BATCH_BUDGET_MS) {
                     if (madeProgressInLastBatch) {
                         budgetExhaustedAfterProgress = true
                     }
                     break
                 }
-                val remainingSecs = (remainingMs / 1000L).toInt().coerceAtLeast(1)
+                val remainingSecs = (remainingMs / 1000L).toInt()
                 val batchTimeoutSecs = minOf(configuredTimeoutSecs, remainingSecs)
 
                 SyncLogger.log(applicationContext, "Starting syncBatch (batch=$batchSize, timeout=${batchTimeoutSecs}s)")
@@ -191,6 +191,7 @@ class SyncWorker(
         const val MAX_ATTEMPTS = 3
         const val BACKGROUND_BUDGET_MS = 8L * 60L * 1000L
         const val FOREGROUND_BUDGET_MS = 60L * 60L * 1000L
+        const val MIN_BATCH_BUDGET_MS = 30_000L
 
         internal var syncBatchFn: (Int, Int) -> SyncBatchOutcome = { timeoutSecs, batchSize ->
             EngineHolder.syncBatchDetailed(timeoutSecs = timeoutSecs, batchSize = batchSize)

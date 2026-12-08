@@ -7,6 +7,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.branchdam.mobile.BranchDamKeys
 import java.util.concurrent.TimeUnit
@@ -78,12 +79,26 @@ object SyncScheduler {
     }
 
     /**
-     * Enqueues an immediate sync if none is already running or queued (`KEEP`),
-     * so automatic MediaStore scans and import confirmations don't abort an
-     * active drain loop.
+     * Enqueues an immediate sync, keeping any already-running drain or any
+     * queued work whose network constraint already matches the current
+     * mobile-data setting. Replaces a blocked/queued run with an incompatible
+     * constraint (for example a periodic `UNMETERED` continuation when the user
+     * has enabled mobile data and taps upload).
      */
     fun triggerImmediateSync(context: Context) {
-        enqueueImmediateSync(context, ExistingWorkPolicy.KEEP)
+        val desiredNetworkType = resolveImmediateNetworkType(getSyncOnMobileData(context))
+        val existing = try {
+            WorkManager.getInstance(context).getWorkInfosForUniqueWork(IMMEDIATE_WORK_TAG).get()
+        } catch (e: Exception) {
+            null
+        }
+        val shouldKeep = existing?.any { info ->
+            !info.state.isFinished &&
+                (info.state == WorkInfo.State.RUNNING ||
+                    info.constraints.requiredNetworkType == desiredNetworkType)
+        } ?: true
+        val policy = if (shouldKeep) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE
+        enqueueImmediateSync(context, policy, desiredNetworkType)
     }
 
     /**
@@ -158,10 +173,11 @@ object SyncScheduler {
         )
     }
 
-    private fun enqueueImmediateSync(context: Context, policy: ExistingWorkPolicy) {
-        val syncOnMobile = getSyncOnMobileData(context)
-        val networkType = resolveImmediateNetworkType(syncOnMobile)
-
+    private fun enqueueImmediateSync(
+        context: Context,
+        policy: ExistingWorkPolicy,
+        networkType: NetworkType = resolveImmediateNetworkType(getSyncOnMobileData(context))
+    ) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(networkType)
             .build()

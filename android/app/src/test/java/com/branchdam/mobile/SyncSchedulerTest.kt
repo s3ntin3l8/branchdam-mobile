@@ -96,4 +96,26 @@ class SyncSchedulerTest {
         assertNotEquals(before.id, after.id)
         assertEquals(NetworkType.CONNECTED, after.constraints.requiredNetworkType)
     }
+
+    @Test
+    fun testTriggerImmediateSyncReplacesIncompatibleQueuedWork() {
+        // Periodic continuation is UNMETERED.
+        SyncScheduler.enqueueContinuation(context, isPeriodic = true)
+        val blocked = workManager.getWorkInfosForUniqueWork(SyncScheduler.IMMEDIATE_WORK_TAG).get().single()
+        assertEquals(NetworkType.UNMETERED, blocked.constraints.requiredNetworkType)
+
+        // User enables mobile data and triggers an immediate upload: must REPLACE the blocked UNMETERED work.
+        SyncScheduler.setSyncOnMobileData(context, true)
+        SyncScheduler.triggerImmediateSync(context)
+        val replaced = workManager.getWorkInfosForUniqueWork(SyncScheduler.IMMEDIATE_WORK_TAG).get()
+            .single { !it.state.isFinished }
+        assertNotEquals(blocked.id, replaced.id)
+        assertEquals(NetworkType.CONNECTED, replaced.constraints.requiredNetworkType)
+
+        // Another trigger with matching constraint keeps the existing work.
+        SyncScheduler.triggerImmediateSync(context)
+        val kept = workManager.getWorkInfosForUniqueWork(SyncScheduler.IMMEDIATE_WORK_TAG).get()
+            .single { !it.state.isFinished }
+        assertEquals(replaced.id, kept.id)
+    }
 }

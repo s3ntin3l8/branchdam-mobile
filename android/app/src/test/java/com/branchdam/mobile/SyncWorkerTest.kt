@@ -378,4 +378,26 @@ class SyncWorkerDrainLoopTest {
         assertTrue(continuation.constraints.requiresBatteryNotLow())
         assertTrue(continuation.tags.contains(com.branchdam.mobile.service.SyncScheduler.PERIODIC_WORK_TAG))
     }
+
+    @Test
+    fun testStopsBeforeStartingBatchBelowMinBudgetFloor() = kotlinx.coroutines.runBlocking {
+        var nowMs = 1_000_000L
+        var calls = 0
+        SyncWorker.clockMsFn = { nowMs }
+        SyncWorker.syncBatchFn = { _, _ ->
+            calls++
+            // Leave only 500ms (< MIN_BATCH_BUDGET_MS) of the 8-minute background budget.
+            nowMs += SyncWorker.BACKGROUND_BUDGET_MS - 500L
+            SyncBatchOutcome.Success(uploaded = 10, eventsSent = 0)
+        }
+
+        val result = buildWorker(foregroundSucceeds = false).doWork()
+
+        assertEquals(androidx.work.ListenableWorker.Result.success(), result)
+        assertEquals("must not launch a batch with < MIN_BATCH_BUDGET_MS left", 1, calls)
+        val continuations = androidx.work.WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWork(com.branchdam.mobile.service.SyncScheduler.IMMEDIATE_WORK_TAG)
+            .get()
+        assertEquals(1, continuations.count { !it.state.isFinished })
+    }
 }
