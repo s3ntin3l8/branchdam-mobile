@@ -134,10 +134,15 @@ public class GalleryViewModel: ObservableObject {
             let result = await Task.detached(priority: .userInitiated) {
                 AppleSafeSpaceManager.deleteApproved(approved)
             }.value
-            let keptCount = result.kept + keptReasons.count
-            let reason = result.kept > 0 ? AppleSafeSpaceManager.assetChangedReason : keptReasons.first
-            let keptMessage = reason.map { String(localized: "Kept \(keptCount): \($0)") }
-            let kept = keptMessage.map { ". " + $0 } ?? ""
+            var keptMessages = [String]()
+            if result.kept > 0 {
+                keptMessages.append(String(localized: "Kept \(result.kept): \(AppleSafeSpaceManager.assetChangedReason)"))
+            }
+            if let reason = keptReasons.first {
+                keptMessages.append(String(localized: "Kept \(keptReasons.count): \(reason)"))
+            }
+            let keptMessage = keptMessages.joined(separator: ". ")
+            let kept = keptMessages.isEmpty ? "" : ". " + keptMessage
             if result.failure != nil {
                 self.batchStatusMessage = "Reclaim cancelled or failed" + kept
             } else if result.deleted > 0 {
