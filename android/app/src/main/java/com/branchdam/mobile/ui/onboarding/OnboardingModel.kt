@@ -9,9 +9,6 @@ enum class OnboardingPage {
     PAIR,
     ;
 
-    val isLast: Boolean
-        get() = ordinal == entries.lastIndex
-
     fun nextOrNull(): OnboardingPage? = entries.getOrNull(ordinal + 1)
 
     companion object {

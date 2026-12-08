@@ -5,8 +5,8 @@ import com.branchdam.mobile.ui.onboarding.OnboardingPage
 import com.branchdam.mobile.ui.onboarding.dispatchAutoImportChoice
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Page ordering and auto-import choice mapping for onboarding. */
@@ -31,10 +31,10 @@ class OnboardingModelTest {
 
     @Test
     fun pairingIsLastAndHasNoNextPage() {
-        assertTrue(OnboardingPage.PAIR.isLast)
+        assertEquals(OnboardingPage.PAIR, OnboardingPage.entries.last())
         assertNull(OnboardingPage.PAIR.nextOrNull())
         for (page in OnboardingPage.entries.filter { it != OnboardingPage.PAIR }) {
-            assertFalse("$page should not be last", page.isLast)
+            assertNotNull("$page should have a next page", page.nextOrNull())
         }
     }
 
