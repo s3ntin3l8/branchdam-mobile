@@ -24,6 +24,7 @@ public func coreErrorCode(_ message: String) -> String? {
 /// Well-known error codes returned by the Go core (root `branchdam.go`).
 public enum CoreErrorCodes {
     public static let authFailed = "AUTH_FAILED"
+    public static let contextCanceled = "CONTEXT_CANCELED"
 }
 
 /// Outcome of a single `syncBatchOutcome` call.

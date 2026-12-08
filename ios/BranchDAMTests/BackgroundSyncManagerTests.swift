@@ -103,9 +103,10 @@ final class BackgroundSyncManagerTests: XCTestCase {
             manager.afterBatchSweep = savedSweep
         }
         let calls = SyncCallRecorder()
+        let batchCount = LockedCounter()
         manager.runSyncBatch = { _, _ in
             calls.record("batch")
-            return .success(uploaded: 1, eventsSent: 0)
+            return batchCount.next() == 1 ? .success(uploaded: 1, eventsSent: 0) : .success(uploaded: 0, eventsSent: 0)
         }
         manager.afterBatchSweep = { calls.record("sweep") }
 
@@ -116,7 +117,7 @@ final class BackgroundSyncManagerTests: XCTestCase {
         }
         waitForRunningTime(for: [finished], timeout: 15.0)
 
-        XCTAssertEqual(calls.calls, ["batch", "sweep"], "the sweep runs once, after the batch")
+        XCTAssertEqual(calls.calls, ["batch", "sweep", "batch", "sweep"], "the sweep runs after every batch")
     }
 
     func testSkippedSyncDoesNotSweep() {
@@ -350,7 +351,10 @@ final class BackgroundSyncManagerTests: XCTestCase {
 
         let scheduled = expectation(description: "background sync scheduled")
         let calls = SyncCallRecorder()
-        manager.runSyncBatch = { _, _ in .success(uploaded: 1, eventsSent: 0) }
+        let batchCount = LockedCounter()
+        manager.runSyncBatch = { _, _ in
+            batchCount.next() == 1 ? .success(uploaded: 1, eventsSent: 0) : .success(uploaded: 0, eventsSent: 0)
+        }
         manager.afterBatchSweep = {}
         manager.schedule = {
             calls.record("schedule")
@@ -366,6 +370,451 @@ final class BackgroundSyncManagerTests: XCTestCase {
 
         waitForRunningTime(for: [scheduled], timeout: 15.0)
         XCTAssertEqual(calls.calls, ["complete(true)", "schedule"])
+    }
+
+    // MARK: - Full queue drain (#371)
+
+    func testTriggerImmediateSyncDrains35ItemsOverMultipleBatches() {
+        let manager = BackgroundSyncManager.shared
+        let savedBatch = manager.runSyncBatch
+        let savedSweep = manager.afterBatchSweep
+        defer {
+            manager.runSyncBatch = savedBatch
+            manager.afterBatchSweep = savedSweep
+        }
+
+        let remaining = LockedInt(35)
+        let calls = SyncCallRecorder()
+        manager.runSyncBatch = { _, batchSize in
+            let sent = remaining.take(upTo: Int(batchSize))
+            calls.record("batch(\(sent))")
+            return .success(uploaded: Int32(sent), eventsSent: 0)
+        }
+        manager.afterBatchSweep = { calls.record("sweep") }
+
+        let finished = expectation(description: "35 items drained")
+        manager.triggerImmediateSync(isOnCellular: false) { uploaded in
+            XCTAssertTrue(uploaded)
+            finished.fulfill()
+        }
+        waitForRunningTime(for: [finished], timeout: 15.0)
+
+        XCTAssertEqual(
+            calls.calls,
+            [
+                "batch(10)", "sweep",
+                "batch(10)", "sweep",
+                "batch(10)", "sweep",
+                "batch(5)", "sweep",
+                "batch(0)", "sweep",
+            ]
+        )
+    }
+
+    func testRunBackgroundSyncDrains35ItemsOverMultipleBatches() {
+        let manager = BackgroundSyncManager.shared
+        let savedBatch = manager.runSyncBatch
+        let savedSweep = manager.afterBatchSweep
+        let savedSchedule = manager.schedule
+        defer {
+            manager.runSyncBatch = savedBatch
+            manager.afterBatchSweep = savedSweep
+            manager.schedule = savedSchedule
+        }
+
+        let remaining = LockedInt(35)
+        let calls = SyncCallRecorder()
+        let scheduled = expectation(description: "background drain scheduled")
+        manager.runSyncBatch = { _, batchSize in
+            let sent = remaining.take(upTo: Int(batchSize))
+            calls.record("batch(\(sent))")
+            return .success(uploaded: Int32(sent), eventsSent: 0)
+        }
+        manager.afterBatchSweep = { calls.record("sweep") }
+        manager.schedule = {
+            calls.record("schedule")
+            scheduled.fulfill()
+        }
+
+        manager.runBackgroundSync(
+            isOnCellular: false,
+            queue: .global(qos: .userInitiated),
+            complete: { success in calls.record("complete(\(success))") },
+            cancel: { calls.record("cancel") }
+        )
+
+        waitForRunningTime(for: [scheduled], timeout: 15.0)
+        XCTAssertEqual(
+            calls.calls,
+            [
+                "batch(10)", "sweep",
+                "batch(10)", "sweep",
+                "batch(10)", "sweep",
+                "batch(5)", "sweep",
+                "batch(0)", "sweep",
+                "complete(true)", "schedule",
+            ]
+        )
+    }
+
+    func testBackgroundSyncExpiryMidDrainStopsNoFurtherBatchAndSchedulesImmediate() {
+        let manager = BackgroundSyncManager.shared
+        let savedBatch = manager.runSyncBatch
+        let savedSweep = manager.afterBatchSweep
+        let savedScheduleWithWork = manager.scheduleWithWorkRemaining
+        defer {
+            manager.runSyncBatch = savedBatch
+            manager.afterBatchSweep = savedSweep
+            manager.scheduleWithWorkRemaining = savedScheduleWithWork
+        }
+
+        let secondBatchStarted = expectation(description: "second batch started")
+        let secondBatchSwept = expectation(description: "second batch swept")
+        let releaseSecondBatch = DispatchSemaphore(value: 0)
+        let batchCount = LockedCounter()
+        let calls = SyncCallRecorder()
+
+        manager.runSyncBatch = { _, _ in
+            let n = batchCount.next()
+            calls.record("batch(\(n))")
+            if n == 2 {
+                secondBatchStarted.fulfill()
+                releaseSecondBatch.wait()
+            }
+            return .success(uploaded: 10, eventsSent: 0)
+        }
+        manager.afterBatchSweep = {
+            calls.record("sweep")
+            if batchCount.current == 2 {
+                secondBatchSwept.fulfill()
+            }
+        }
+        manager.scheduleWithWorkRemaining = { workRemains in
+            calls.record("schedule(\(workRemains))")
+        }
+
+        let queue = DispatchQueue(label: "test.backgroundSync.expiryMidDrain", qos: .userInitiated)
+        let expire = manager.runBackgroundSync(
+            isOnCellular: false,
+            queue: queue,
+            complete: { success in calls.record("complete(\(success))") },
+            cancel: { calls.record("cancel") }
+        )
+
+        waitForRunningTime(for: [secondBatchStarted], timeout: 15.0)
+        expire()
+        releaseSecondBatch.signal()
+        waitForRunningTime(for: [secondBatchSwept], timeout: 15.0)
+        queue.sync {}
+
+        XCTAssertEqual(
+            calls.calls,
+            ["batch(1)", "sweep", "batch(2)", "cancel", "complete(false)", "schedule(true)", "sweep"]
+        )
+        XCTAssertNil(manager.makeBackgroundSyncRequest(immediate: true).earliestBeginDate)
+        XCTAssertNotNil(manager.makeBackgroundSyncRequest(immediate: false).earliestBeginDate)
+    }
+
+    func testCancelBetweenBatchesStopsDrainWithoutEngineFlagAndAllowsNextDrain() {
+        let manager = BackgroundSyncManager.shared
+        let savedBatch = manager.runSyncBatch
+        let savedSweep = manager.afterBatchSweep
+        let savedCancel = manager.setEngineCancelFlag
+        defer {
+            manager.runSyncBatch = savedBatch
+            manager.afterBatchSweep = savedSweep
+            manager.setEngineCancelFlag = savedCancel
+        }
+
+        let calls = SyncCallRecorder()
+        let firstBatchCount = LockedCounter()
+        manager.setEngineCancelFlag = { calls.record("engineCancel") }
+        manager.runSyncBatch = { _, _ in
+            let n = firstBatchCount.next()
+            calls.record("drain1.batch(\(n))")
+            return .success(uploaded: 1, eventsSent: 0)
+        }
+        manager.afterBatchSweep = {
+            calls.record("drain1.sweep")
+            manager.cancelSync()
+        }
+
+        let firstFinished = expectation(description: "first drain cancelled between batches")
+        manager.triggerImmediateSync(isOnCellular: false) { uploaded in
+            XCTAssertTrue(uploaded)
+            firstFinished.fulfill()
+        }
+        waitForRunningTime(for: [firstFinished], timeout: 15.0)
+
+        XCTAssertEqual(calls.calls, ["drain1.batch(1)", "drain1.sweep"])
+
+        // A drain started afterwards must still upload normally.
+        let secondBatchCount = LockedCounter()
+        manager.runSyncBatch = { _, _ in
+            let n = secondBatchCount.next()
+            calls.record("drain2.batch(\(n))")
+            return n == 1 ? .success(uploaded: 1, eventsSent: 0) : .success(uploaded: 0, eventsSent: 0)
+        }
+        manager.afterBatchSweep = { calls.record("drain2.sweep") }
+
+        let secondFinished = expectation(description: "second drain uploads")
+        manager.triggerImmediateSync(isOnCellular: false) { uploaded in
+            XCTAssertTrue(uploaded)
+            secondFinished.fulfill()
+        }
+        waitForRunningTime(for: [secondFinished], timeout: 15.0)
+
+        XCTAssertEqual(
+            calls.calls,
+            [
+                "drain1.batch(1)", "drain1.sweep",
+                "drain2.batch(1)", "drain2.sweep",
+                "drain2.batch(2)", "drain2.sweep",
+            ]
+        )
+    }
+
+    func testSwitchToDisallowedMobileDataStopsDrainLoop() {
+        let manager = BackgroundSyncManager.shared
+        manager.syncOnMobileData = false
+        manager.updatePath(isExpensive: false, usesCellular: false)
+        let savedBatch = manager.runSyncBatch
+        let savedSweep = manager.afterBatchSweep
+        let savedCancel = manager.setEngineCancelFlag
+        defer {
+            manager.runSyncBatch = savedBatch
+            manager.afterBatchSweep = savedSweep
+            manager.setEngineCancelFlag = savedCancel
+            manager.updatePath(isExpensive: false, usesCellular: false)
+        }
+
+        let calls = SyncCallRecorder()
+        let batchCount = LockedCounter()
+        manager.setEngineCancelFlag = { calls.record("engineCancel") }
+        manager.runSyncBatch = { _, _ in
+            let n = batchCount.next()
+            calls.record("batch(\(n))")
+            return .success(uploaded: 10, eventsSent: 0)
+        }
+        manager.afterBatchSweep = {
+            calls.record("sweep")
+            manager.updatePath(isExpensive: true, usesCellular: true)
+        }
+
+        let finished = expectation(description: "drain stopped on mobile data")
+        manager.triggerImmediateSync(isOnCellular: nil) { uploaded in
+            XCTAssertTrue(uploaded)
+            finished.fulfill()
+        }
+        waitForRunningTime(for: [finished], timeout: 15.0)
+
+        XCTAssertEqual(calls.calls, ["batch(1)", "sweep"])
+    }
+
+    func testTwoTriggersRunOneDrainLoopAndCallBothCompletionsOnce() {
+        let manager = BackgroundSyncManager.shared
+        let savedBatch = manager.runSyncBatch
+        let savedSweep = manager.afterBatchSweep
+        defer {
+            manager.runSyncBatch = savedBatch
+            manager.afterBatchSweep = savedSweep
+        }
+
+        let firstStarted = expectation(description: "first batch started")
+        let releaseFirst = DispatchSemaphore(value: 0)
+        let batchCount = LockedCounter()
+        let calls = SyncCallRecorder()
+
+        manager.runSyncBatch = { _, _ in
+            let n = batchCount.next()
+            calls.record("batch(\(n))")
+            if n == 1 {
+                firstStarted.fulfill()
+                releaseFirst.wait()
+                return .success(uploaded: 1, eventsSent: 0)
+            }
+            return .success(uploaded: 0, eventsSent: 0)
+        }
+        manager.afterBatchSweep = { calls.record("sweep") }
+
+        let done1 = expectation(description: "trigger 1 completed")
+        let done2 = expectation(description: "trigger 2 completed")
+
+        manager.triggerImmediateSync(isOnCellular: false) { uploaded in
+            XCTAssertTrue(uploaded)
+            calls.record("completion1")
+            done1.fulfill()
+        }
+        waitForRunningTime(for: [firstStarted], timeout: 15.0)
+
+        manager.triggerImmediateSync(isOnCellular: false) { uploaded in
+            XCTAssertTrue(uploaded)
+            calls.record("completion2")
+            done2.fulfill()
+        }
+
+        releaseFirst.signal()
+        waitForRunningTime(for: [done1, done2], timeout: 15.0)
+
+        XCTAssertEqual(
+            calls.calls,
+            ["batch(1)", "sweep", "batch(2)", "sweep", "completion1", "completion2"]
+        )
+    }
+
+    func testContextCanceledContinuesOnlyWhenPendingCountDrops() {
+        let manager = BackgroundSyncManager.shared
+        let savedBatch = manager.runSyncBatch
+        let savedPending = manager.countPendingUploads
+        let savedSweep = manager.afterBatchSweep
+        defer {
+            manager.runSyncBatch = savedBatch
+            manager.countPendingUploads = savedPending
+            manager.afterBatchSweep = savedSweep
+        }
+
+        let pendingSequence = LockedSequence([5, 3, 3, 3])
+        let batchCount = LockedCounter()
+        let calls = SyncCallRecorder()
+        manager.countPendingUploads = { pendingSequence.next() }
+        manager.runSyncBatch = { _, _ in
+            let n = batchCount.next()
+            calls.record("batch(\(n))")
+            return .failed(code: CoreErrorCodes.contextCanceled)
+        }
+        manager.afterBatchSweep = {}
+
+        let finished = expectation(description: "context canceled loop finished")
+        manager.triggerImmediateSync(isOnCellular: false) { uploaded in
+            XCTAssertTrue(uploaded)
+            finished.fulfill()
+        }
+        waitForRunningTime(for: [finished], timeout: 15.0)
+
+        XCTAssertEqual(calls.calls, ["batch(1)", "batch(2)"])
+    }
+
+    func testForegroundDrainEndsBackgroundTaskOnExpirationAndNormalExit() {
+        let manager = BackgroundSyncManager.shared
+        let savedBatch = manager.runSyncBatch
+        let savedSweep = manager.afterBatchSweep
+        let savedBegin = manager.beginBackgroundTask
+        let savedEnd = manager.endBackgroundTask
+        defer {
+            manager.runSyncBatch = savedBatch
+            manager.afterBatchSweep = savedSweep
+            manager.beginBackgroundTask = savedBegin
+            manager.endBackgroundTask = savedEnd
+        }
+
+        let calls = SyncCallRecorder()
+        let batchStarted = expectation(description: "batch started")
+        let releaseBatch = DispatchSemaphore(value: 0)
+        let capturedExpiration = LockedBox<(@Sendable () -> Void)?>(nil)
+
+        manager.beginBackgroundTask = { handler in
+            calls.record("begin")
+            capturedExpiration.value = handler
+            return UIBackgroundTaskIdentifier(rawValue: 42)
+        }
+        manager.endBackgroundTask = { id in
+            calls.record("end(\(id.rawValue))")
+        }
+        manager.runSyncBatch = { _, _ in
+            batchStarted.fulfill()
+            releaseBatch.wait()
+            return .success(uploaded: 1, eventsSent: 0)
+        }
+        manager.afterBatchSweep = {}
+
+        let finished = expectation(description: "expired foreground drain finished")
+        manager.triggerImmediateSync(isOnCellular: false) { uploaded in
+            XCTAssertTrue(uploaded)
+            finished.fulfill()
+        }
+
+        waitForRunningTime(for: [batchStarted], timeout: 15.0)
+        capturedExpiration.value?()
+        releaseBatch.signal()
+        waitForRunningTime(for: [finished], timeout: 15.0)
+
+        XCTAssertEqual(calls.calls, ["begin", "end(42)"])
+    }
+}
+
+private final class LockedCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    func next() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        value += 1
+        return value
+    }
+
+    var current: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+}
+
+private final class LockedInt: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Int
+
+    init(_ initial: Int) {
+        self.value = initial
+    }
+
+    func take(upTo maxAmount: Int) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        let taken = min(value, maxAmount)
+        value -= taken
+        return taken
+    }
+}
+
+private final class LockedSequence: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [Int64]
+    private var index = 0
+
+    init(_ items: [Int64]) {
+        self.items = items
+    }
+
+    func next() -> Int64? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard index < items.count else { return items.last }
+        let item = items[index]
+        index += 1
+        return item
+    }
+}
+
+private final class LockedBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _value: T
+
+    init(_ value: T) {
+        self._value = value
+    }
+
+    var value: T {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _value
+        }
+        set {
+            lock.lock()
+            _value = newValue
+            lock.unlock()
+        }
     }
 }
 
