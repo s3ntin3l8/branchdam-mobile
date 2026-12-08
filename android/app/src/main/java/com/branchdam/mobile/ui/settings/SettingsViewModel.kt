@@ -18,9 +18,14 @@ import com.branchdam.mobile.UrlValidator
 import com.branchdam.mobile.confirmPairing
 import com.branchdam.mobile.defaultEngineDbPath
 import com.branchdam.mobile.observer.BackupFolderPrefs
+import com.branchdam.mobile.service.BackfillState
+import com.branchdam.mobile.service.BackfillWaitReason
+import com.branchdam.mobile.service.CameraRollBackfillScheduler
 import com.branchdam.mobile.service.ImportConfirmationNotifier
 import com.branchdam.mobile.service.SyncLogger
 import com.branchdam.mobile.service.SyncScheduler
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.branchdam.mobile.ui.PairingConfig
 import com.branchdam.mobile.ui.theme.ThemeMode
 import com.branchdam.mobile.ui.theme.ThemePreferences
@@ -58,6 +63,16 @@ typealias TestConnectionDetailedFn = suspend () -> String?
 /** Test seam for [SettingsViewModel.repairDeadlineUnix]; see [EngineHolder.repairDeadlineUnix]. */
 typealias RepairDeadlineFn = suspend () -> Long
 
+data class BackfillUiState(
+    val state: BackfillState = BackfillState.IDLE,
+    val waitReason: BackfillWaitReason = BackfillWaitReason.NONE,
+    val fromDateUnixSeconds: Long = 0L,
+    val processedCount: Int = 0,
+    val totalCount: Int = 0,
+    val failedCount: Int = 0,
+    val waitingForConstraints: Boolean = false,
+)
+
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
@@ -87,6 +102,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     private val _backupFolders = MutableStateFlow(BackupFolderPrefs.read(nonSecretPrefs).keys)
     val backupFolders: StateFlow<Set<String>> = _backupFolders.asStateFlow()
+
+    private val _backfillUiState = MutableStateFlow(readBackfillUiState())
+    val backfillUiState: StateFlow<BackfillUiState> = _backfillUiState.asStateFlow()
+
+    private val backfillPrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key.startsWith("branchdam_backfill_")) {
+            _backfillUiState.value = readBackfillUiState(
+                waitingForConstraints = _backfillUiState.value.waitingForConstraints,
+            )
+        }
+    }
 
     private val initialFolderSelection = GalleryFolderPrefs.read(nonSecretPrefs)
 
@@ -183,11 +209,53 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }.stateIn(viewModelScope, SharingStarted.Eagerly, PairingResult.Idle)
 
     init {
+        nonSecretPrefs.registerOnSharedPreferenceChangeListener(backfillPrefsListener)
+        observeBackfillWork()
         // Cold-start refresh. The SettingsScreen also re-fires this
         // from its `LaunchedEffect(Unit)` on every re-entry, so a
         // user navigating back from the Sync Status screen sees a
         // fresh handshake result without having to tap Refresh.
         checkConnection()
+    }
+
+    override fun onCleared() {
+        nonSecretPrefs.unregisterOnSharedPreferenceChangeListener(backfillPrefsListener)
+        super.onCleared()
+    }
+
+    private fun observeBackfillWork() {
+        val workManager = runCatching { WorkManager.getInstance(getApplication()) }.getOrNull() ?: return
+        viewModelScope.launch {
+            runCatching {
+                workManager.getWorkInfosForUniqueWorkFlow(CameraRollBackfillScheduler.UNIQUE_WORK_NAME)
+                    .collect { infos ->
+                        val active = infos.firstOrNull { !it.state.isFinished }
+                        val current = readBackfillUiState()
+                        val waitingConstraints =
+                            current.state == BackfillState.RUNNING && active?.state == WorkInfo.State.ENQUEUED
+                        _backfillUiState.value = current.copy(waitingForConstraints = waitingConstraints)
+                    }
+            }
+        }
+    }
+
+    private fun readBackfillUiState(waitingForConstraints: Boolean = false): BackfillUiState {
+        val state = nonSecretPrefs.getString(BranchDamKeys.BACKFILL_STATE, null)
+            ?.let { runCatching { BackfillState.valueOf(it) }.getOrNull() }
+            ?: BackfillState.IDLE
+        val waitReason = nonSecretPrefs.getString(BranchDamKeys.BACKFILL_WAIT_REASON, null)
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { runCatching { BackfillWaitReason.valueOf(it) }.getOrNull() }
+            ?: BackfillWaitReason.NONE
+        return BackfillUiState(
+            state = state,
+            waitReason = waitReason,
+            fromDateUnixSeconds = nonSecretPrefs.getLong(BranchDamKeys.BACKFILL_FROM_DATE_UNIX, 0L),
+            processedCount = nonSecretPrefs.getInt(BranchDamKeys.BACKFILL_PROCESSED_COUNT, 0),
+            totalCount = nonSecretPrefs.getInt(BranchDamKeys.BACKFILL_TOTAL_COUNT, 0),
+            failedCount = nonSecretPrefs.getInt(BranchDamKeys.BACKFILL_FAILED_COUNT, 0),
+            waitingForConstraints = waitingForConstraints && state == BackfillState.RUNNING,
+        )
     }
 
     /**
@@ -264,6 +332,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setBackupFolderEnabled(folder: String, enabled: Boolean) {
         _backupFolders.value = BackupFolderPrefs.setEnabled(nonSecretPrefs, folder, enabled)
+    }
+
+    fun startBackfill(fromDateUnixSeconds: Long): Boolean {
+        val started = CameraRollBackfillScheduler.start(getApplication(), fromDateUnixSeconds)
+        _backfillUiState.value = readBackfillUiState()
+        return started
+    }
+
+    fun cancelBackfill() {
+        CameraRollBackfillScheduler.cancel(getApplication())
+        _backfillUiState.value = readBackfillUiState()
     }
 
     fun toggleFolderIncluded(folder: String, availableFolders: List<String> = emptyList()) {
