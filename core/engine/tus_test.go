@@ -1022,6 +1022,27 @@ func TestSyncUploads_TusForeignHostURLRecreated(t *testing.T) {
 	assertCompletedWithNode(t, env.q, item, "local:repaired.mov", "tus-node-u1")
 }
 
+func TestSyncUploads_TusOmitsUnknownCameraModel(t *testing.T) {
+	srv := newTusServer()
+	env := newTusEnv(t, srv)
+	enqueueFile(t, env.eng, env.dir, "photo.jpg", tusPayload(tusTestThreshold))
+
+	n, err := env.eng.SyncUploads(context.Background(), 1)
+	if err != nil || n != 1 {
+		t.Fatalf("SyncUploads = %d, %v; want 1, nil", n, err)
+	}
+
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	upload := srv.uploads["u1"]
+	if upload == nil {
+		t.Fatal("expected a tus upload")
+	}
+	if model, ok := upload.meta["cameraModel"]; ok {
+		t.Errorf("tus metadata contains cameraModel = %q, want omitted", model)
+	}
+}
+
 // TestSyncUploads_BelowTusThresholdUsesStream: a file under the threshold
 // goes to /api/v1/agent/upload and no tus request is made.
 func TestSyncUploads_BelowTusThresholdUsesStream(t *testing.T) {

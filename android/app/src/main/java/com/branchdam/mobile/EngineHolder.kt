@@ -1,6 +1,7 @@
 package com.branchdam.mobile
 
 import android.util.Log
+import androidx.exifinterface.media.ExifInterface
 import io.branchdam.core.branchdam.Branchdam
 import java.io.File
 import java.util.concurrent.Callable
@@ -30,6 +31,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object EngineHolder {
     private const val TAG = "EngineHolder"
+
+    private val exifImageExtensions = setOf(
+        "jpg", "jpeg", "heic", "heif", "png", "webp", "tif", "tiff",
+        "dng", "cr2", "nef", "nrw", "arw", "orf", "rw2", "pef", "raf", "srw",
+    )
 
     private val syncExecutor = Executors.newSingleThreadExecutor()
     private val queryExecutor = Executors.newFixedThreadPool(2)
@@ -84,6 +90,7 @@ object EngineHolder {
     internal fun resetStateForTest() {
         nativeAvailable.set(nativeLibraryAvailable)
         isInitialized = initializedAtStartup
+        enqueueMediaBinding = Branchdam::bindingEnqueueMediaWithBaseline
     }
 
     fun initialize(
@@ -133,6 +140,10 @@ object EngineHolder {
 
     fun isInitialized(): Boolean = isInitialized
 
+    @androidx.annotation.VisibleForTesting
+    internal var enqueueMediaBinding: (String, String, String, String, String, Long, Long, Long) -> Long =
+        Branchdam::bindingEnqueueMediaWithBaseline
+
     /**
      * Enqueues [localPath] for upload under [localId]. [baseline] is the
      * original item's MediaStore size and modification time, read before
@@ -150,8 +161,16 @@ object EngineHolder {
         if (!nativeAvailable.get()) return 1L
         return try {
             queryExecutor.submit(Callable {
-                Branchdam.bindingEnqueueMediaWithBaseline(
-                    localPath, filename, localId, "", "", capturedAtUnix,
+                val cameraModel = if (filename.substringAfterLast('.', "").lowercase() in exifImageExtensions) {
+                    runCatching {
+                        if (!File(localPath).isFile) return@runCatching ""
+                        ExifInterface(localPath).getAttribute(ExifInterface.TAG_MODEL).orEmpty()
+                    }.getOrDefault("")
+                } else {
+                    ""
+                }
+                enqueueMediaBinding(
+                    localPath, filename, localId, cameraModel, "", capturedAtUnix,
                     baseline.sizeBytes, baseline.modifiedUnix,
                 )
             }).get()

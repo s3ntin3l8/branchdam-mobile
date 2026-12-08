@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/s3ntin3l8/branchdam-mobile/core/client"
 	"github.com/s3ntin3l8/branchdam-mobile/core/hasher"
@@ -415,11 +416,6 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 		return existing, nil
 	}
 
-	cam := cameraModel
-	if cam == "" && e.c != nil {
-		cam = e.c.AgentID()
-	}
-
 	if srcPathHash == "" {
 		if localID != "" {
 			// Stable across iOS app launches where sandbox container UUID changes
@@ -436,7 +432,7 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 		TargetFilename: filename,
 		FastHash:       fastHash,
 		Blake3Hash:     fullHash,
-		CameraModel:    cam,
+		CameraModel:    sanitizeCameraModel(cameraModel),
 		SourcePathHash: srcPathHash,
 		SizeBytes:      sizeBytes,
 		CapturedAtUnix: capturedAtUnix,
@@ -456,6 +452,32 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 	}
 
 	return item, nil
+}
+
+// sanitizeCameraModel makes file metadata safe for the server's camera path.
+func sanitizeCameraModel(model string) string {
+	model = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsControl(r):
+			return -1
+		case r == '/' || r == '\\':
+			return '-'
+		default:
+			return r
+		}
+	}, model)
+	for strings.Contains(model, "..") {
+		model = strings.ReplaceAll(model, "..", ".")
+	}
+	model = strings.TrimSpace(model)
+	count := 0
+	for i := range model {
+		if count == 64 {
+			return strings.TrimSpace(model[:i])
+		}
+		count++
+	}
+	return model
 }
 
 // Retry and recovery defaults. SyncPolicy's zero value means these.
@@ -938,12 +960,13 @@ func (e *Engine) uploadPendingItem(ctx context.Context, item *queue.UploadItem, 
 	}
 
 	cam := item.CameraModel
-	if cam == "" && e.c != nil {
-		cam = e.c.AgentID()
+	// Older app versions stored the pairing identity when the model was missing.
+	if e.c != nil && cam == e.c.AgentID() {
+		cam = ""
 	}
 
 	uploadOpts := client.UploadOptions{
-		CameraModel:    cam,
+		CameraModel:    sanitizeCameraModel(cam),
 		FastHash:       item.FastHash,
 		Blake3Hash:     item.Blake3Hash,
 		SourcePathHash: item.SourcePathHash,
