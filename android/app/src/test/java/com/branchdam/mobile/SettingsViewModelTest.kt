@@ -3,6 +3,10 @@ package com.branchdam.mobile
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.branchdam.mobile.service.ImportConfirmationNotifier
+import com.branchdam.mobile.service.SyncScheduler
+import com.branchdam.mobile.ui.onboarding.AutoImportChoice
+import com.branchdam.mobile.ui.onboarding.dispatchAutoImportChoice
 import com.branchdam.mobile.ui.settings.EngineInit
 import com.branchdam.mobile.ui.settings.GalleryFolderPrefs
 import com.branchdam.mobile.ui.settings.GalleryFolderSelection
@@ -163,5 +167,54 @@ class SettingsViewModelBackupFoldersTest {
         assertEquals(gallerySelection, GalleryFolderPrefs.read(prefs))
         assertEquals(gallerySelection.folders, reloaded.includedFolders.value)
         assertFalse(reloaded.noFoldersSelected.value)
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class SettingsViewModelAutoImportTest {
+    private val originalSecurePrefsProvider = SettingsViewModel.securePrefsProvider
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(StandardTestDispatcher())
+        SettingsViewModel.securePrefsProvider = { null }
+    }
+
+    @After
+    fun tearDown() {
+        SettingsViewModel.securePrefsProvider = originalSecurePrefsProvider
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun constructingViewModelChangesNoStoredAutoImportValue() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = app.getSharedPreferences(SyncScheduler.PREFS_NAME, Context.MODE_PRIVATE)
+        assertFalse(prefs.contains(ImportConfirmationNotifier.KEY_AUTO_IMPORT))
+        assertFalse(ImportConfirmationNotifier.getAutoImportEnabled(app))
+
+        val defaultVm = SettingsViewModel(app)
+        assertFalse(prefs.contains(ImportConfirmationNotifier.KEY_AUTO_IMPORT))
+        assertFalse(ImportConfirmationNotifier.getAutoImportEnabled(app))
+        assertFalse(defaultVm.autoImportEnabled.value)
+
+        ImportConfirmationNotifier.setAutoImportEnabled(app, true)
+        val enabledVm = SettingsViewModel(app)
+        assertTrue(ImportConfirmationNotifier.getAutoImportEnabled(app))
+        assertTrue(enabledVm.autoImportEnabled.value)
+    }
+
+    @Test
+    fun setAutoImportEnabledPersistsEveryMappedOnboardingChoice() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val viewModel = SettingsViewModel(app)
+
+        for (choice in AutoImportChoice.entries) {
+            dispatchAutoImportChoice(choice, viewModel::setAutoImportEnabled)
+            assertEquals(choice.autoImportEnabled, ImportConfirmationNotifier.getAutoImportEnabled(app))
+            assertEquals(choice.autoImportEnabled, viewModel.autoImportEnabled.value)
+        }
     }
 }

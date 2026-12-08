@@ -11,11 +11,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -23,12 +26,14 @@ import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -50,18 +55,22 @@ fun OnboardingScreen(
     onRequestPermissions: () -> Unit,
     access: OnboardingAccess = OnboardingAccess.PENDING,
     onSelectMorePhotos: () -> Unit = {},
+    onAutoImportChoice: (Boolean) -> Unit = {},
     pairingResult: PairingResult = PairingResult.Idle,
     onScanQr: () -> Unit = {},
     onEnterManually: () -> Unit = {},
     onRetryPairing: () -> Unit = {},
 ) {
-    val pagerState = rememberPagerState(pageCount = { 4 })
+    val pagerState = rememberPagerState(pageCount = { OnboardingPage.count })
     val scope = rememberCoroutineScope()
+    var selectedAutoImportChoice by rememberSaveable { mutableStateOf<AutoImportChoice?>(null) }
 
     // Full access granted from the Access page: move on to the next page.
     LaunchedEffect(access) {
-        if (access == OnboardingAccess.GRANTED && pagerState.currentPage == 2) {
-            pagerState.animateScrollToPage(3)
+        if (access == OnboardingAccess.GRANTED &&
+            OnboardingPage.fromIndex(pagerState.currentPage) == OnboardingPage.ACCESS
+        ) {
+            pagerState.animateScrollToPage(OnboardingPage.autoAdvanceTargetAfterAccess().ordinal)
         }
     }
 
@@ -70,8 +79,9 @@ fun OnboardingScreen(
             OnboardingBottomBar(
                 pagerState = pagerState,
                 onNext = {
-                    if (pagerState.currentPage < 3) {
-                        scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                    val nextPage = OnboardingPage.fromIndex(pagerState.currentPage).nextOrNull()
+                    if (nextPage != null) {
+                        scope.launch { pagerState.animateScrollToPage(nextPage.ordinal) }
                     } else {
                         onOnboardingComplete()
                     }
@@ -83,12 +93,19 @@ fun OnboardingScreen(
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.padding(padding).fillMaxSize()
-        ) { page ->
-            when (page) {
-                0 -> WelcomePage()
-                1 -> SecurityPage()
-                2 -> PermissionsRationalePage(access, onRequestPermissions, onSelectMorePhotos)
-                3 -> PairPage(pairingResult, onScanQr, onEnterManually, onRetryPairing, onOnboardingComplete)
+        ) { pageIndex ->
+            when (OnboardingPage.fromIndex(pageIndex)) {
+                OnboardingPage.WELCOME -> WelcomePage()
+                OnboardingPage.SECURITY -> SecurityPage()
+                OnboardingPage.ACCESS -> PermissionsRationalePage(access, onRequestPermissions, onSelectMorePhotos)
+                OnboardingPage.AUTO_IMPORT -> AutoImportPage(
+                    selectedChoice = selectedAutoImportChoice,
+                    onChoiceSelected = { choice ->
+                        selectedAutoImportChoice = choice
+                        dispatchAutoImportChoice(choice, onAutoImportChoice)
+                    },
+                )
+                OnboardingPage.PAIR -> PairPage(pairingResult, onScanQr, onEnterManually, onRetryPairing, onOnboardingComplete)
             }
         }
     }
@@ -188,6 +205,75 @@ private fun PermissionsRationalePage(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AutoImportPage(
+    selectedChoice: AutoImportChoice?,
+    onChoiceSelected: (AutoImportChoice) -> Unit,
+) {
+    OnboardingPageContent(
+        title = stringResource(R.string.onboarding_auto_import_title),
+        description = stringResource(R.string.onboarding_auto_import_body),
+        icon = Icons.Default.CloudSync,
+        cta = {
+            Card(
+                modifier = Modifier
+                    .widthIn(max = 480.dp)
+                    .fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ),
+                shape = MaterialTheme.shapes.large,
+            ) {
+                Column(modifier = Modifier.selectableGroup()) {
+                    AutoImportChoiceOption(
+                        title = stringResource(R.string.onboarding_auto_import_automatic),
+                        summary = stringResource(R.string.onboarding_auto_import_automatic_summary),
+                        selected = selectedChoice == AutoImportChoice.AUTOMATIC,
+                        onClick = { onChoiceSelected(AutoImportChoice.AUTOMATIC) },
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    )
+                    AutoImportChoiceOption(
+                        title = stringResource(R.string.onboarding_auto_import_ask),
+                        summary = stringResource(R.string.onboarding_auto_import_ask_summary),
+                        selected = selectedChoice == AutoImportChoice.ASK_EACH_TIME,
+                        onClick = { onChoiceSelected(AutoImportChoice.ASK_EACH_TIME) },
+                    )
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun AutoImportChoiceOption(
+    title: String,
+    summary: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    ListItem(
+        supportingContent = { Text(summary) },
+        leadingContent = {
+            RadioButton(
+                selected = selected,
+                onClick = null,
+            )
+        },
+        modifier = Modifier.selectable(
+            selected = selected,
+            role = Role.RadioButton,
+            onClick = onClick,
+        ),
+        colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+    ) {
+        Text(title)
     }
 }
 
@@ -372,13 +458,17 @@ private fun OnboardingBottomBar(
             Text(stringResource(R.string.onboarding_skip))
         }
 
-        val pagePosition = stringResource(R.string.onboarding_page_position, pagerState.currentPage + 1, 4)
+        val pagePosition = stringResource(
+            R.string.onboarding_page_position,
+            pagerState.currentPage + 1,
+            OnboardingPage.count,
+        )
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.clearAndSetSemantics { contentDescription = pagePosition },
         ) {
-            repeat(4) { index ->
-                val color = if (pagerState.currentPage == index)
+            OnboardingPage.entries.forEach { page ->
+                val color = if (pagerState.currentPage == page.ordinal)
                     MaterialTheme.colorScheme.primary
                 else
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
