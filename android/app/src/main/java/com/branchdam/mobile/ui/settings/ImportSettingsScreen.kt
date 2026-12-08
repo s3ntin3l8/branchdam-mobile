@@ -170,6 +170,14 @@ fun ImportSettingsScreen(
                         }
                     }
                 }
+                if (backupFolders.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.import_backup_folders_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp),
+                    )
+                }
             }
 
             // Gallery display settings

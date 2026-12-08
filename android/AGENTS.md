@@ -39,9 +39,11 @@ Android shell (Kotlin, Jetpack Compose, WorkManager) over the gomobile-bound Go 
   COMPLETED/OFFLOADED.
 - **Upload source:** when the original can't be staged, `UploadStaging.pathForUpload` falls back to a location-redacted
   copy. Such an upload must not carry a reclaim baseline (skill §1; not yet enforced, #303).
-- **Camera-roll cursor** (`NewMediaIntake`): advance only past items whose upload row or `pending_import` row is
-  persisted; stop at the first failure. Import-notification actions apply only to rows staged before
-  `stagedBeforeUnix` and announced, and run as a unique WorkManager chain, not inside the broadcast receiver.
+- **Camera-roll cursor** (`NewMediaIntake`): advance past eligible items after persisting their upload or
+  `pending_import` row, or if their intent was already decided. Advance past ineligible items without recording
+  intent or marking them skipped. Stop at the first persistence failure. Import-notification actions apply only
+  to rows staged before `stagedBeforeUnix` and announced, and run as a unique WorkManager chain, not inside the
+  broadcast receiver.
 - **Sync scheduling:** every sync goes through `service/SyncScheduler` (periodic syncs are always UNMETERED; immediate
   ones follow the mobile-data setting; "Sync now" once bypassed this). `triggerImmediateSync` uses `KEEP` so automatic
   and import triggers don't abort a running drain; explicit restarts ("Sync now", connect/re-pair, and toggling mobile

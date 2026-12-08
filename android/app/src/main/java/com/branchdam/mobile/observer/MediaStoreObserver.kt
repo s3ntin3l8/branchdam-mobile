@@ -206,7 +206,7 @@ class MediaStoreObserver(
                 if (item.contentUri in pendingIds) NewMediaIntake.Outcome.ALREADY_DECIDED
                 else persistIntent(item, autoImport, enqueue)
             },
-            isEligible = { BackupFolderPrefs.includes(backupFolders, it) },
+            isEligible = { BackupFolderPrefs.admitsNewCapture(backupFolders, it) },
             saveCursor = { cursor ->
                 lastScannedTimestamp.set(cursor)
                 prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_SCANNED_TIMESTAMP, cursor).apply()
@@ -270,7 +270,7 @@ class MediaStoreObserver(
         // Look for eligible companions across scan batches. This query only creates lineage edges.
         val recentImages = try {
             MediaScanner.queryRecentImages(context, minDateTakenUnix = 0, limit = 100)
-                .filter { BackupFolderPrefs.includes(backupFolders, it) }
+                .filter { BackupFolderPrefs.admitsNewCapture(backupFolders, it) }
         } catch (_: Throwable) {
             emptyList()
         }

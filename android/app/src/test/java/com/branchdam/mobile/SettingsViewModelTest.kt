@@ -136,6 +136,15 @@ class SettingsViewModelBackupFoldersTest {
     }
 
     @Test
+    fun corruptBackupSelectionFallsBackToCamera() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = app.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(BranchDamKeys.BACKUP_FOLDERS, "{").apply()
+
+        assertEquals(setOf("Camera"), SettingsViewModel(app).backupFolders.value)
+    }
+
+    @Test
     fun backupSelectionPersistsIncludingEmptyWithoutChangingGallerySelection() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val prefs = app.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
