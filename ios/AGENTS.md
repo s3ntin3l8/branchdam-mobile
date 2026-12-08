@@ -8,8 +8,7 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
 
 - **macOS only.** `make ios-test` (XCTests on a simulator) and `make mobile-build-ios` (`Frameworks/branchdam.xcframework`,
   gitignored) need Xcode 16+. On Linux, Swift changes cannot be compiled or tested locally: say so in the PR and rely on
-  CI's "Mobile CI (iOS)" check and `mobile-bind.yml`'s macOS xcframework job. On a PR, that check
-  is skipped unless the paths in `ci.yml`'s `changes` job were touched; add a new iOS build input to that list.
+  CI's "Mobile CI (Android & iOS)" check and `mobile-bind.yml`'s macOS xcframework job.
 - `make ios-test` picks an available iPhone simulator via `scripts/ios-sim-dest.sh`; `IOS_DEST=id=<udid>` overrides it.
 - `make check` on Linux still runs the root Go tests that read `ios/`: `Info.plist` version
   (`TestIOSBundleVersionMatchesReleaseManifest`), `Localizable.strings` and `.stringsdict` well-formedness.
