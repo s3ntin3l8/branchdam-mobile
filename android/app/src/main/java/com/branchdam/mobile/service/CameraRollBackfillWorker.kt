@@ -108,10 +108,15 @@ object CameraRollBackfillScheduler {
 
     /**
      * Resumes a paused/waiting backfill run without resetting its snapshot or cursor state.
-     * Returns false without enqueuing if `ACCESS_MEDIA_LOCATION` is missing on API 29+.
+     * Returns false without enqueuing if `ACCESS_MEDIA_LOCATION` is missing on API 29+ or if
+     * WorkManager fails to enqueue the continuation.
      */
     fun resume(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !UploadStaging.hasMediaLocationPermission(context)) {
+            return false
+        }
+        val enqueued = runCatching { enqueueContinuation(context, 0L) }.isSuccess
+        if (!enqueued) {
             return false
         }
         val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
@@ -119,7 +124,6 @@ object CameraRollBackfillScheduler {
             .putString(BranchDamKeys.BACKFILL_STATE, BackfillState.RUNNING.name)
             .putString(BranchDamKeys.BACKFILL_WAIT_REASON, "")
             .commit()
-        enqueueContinuation(context, 0L)
         return true
     }
 

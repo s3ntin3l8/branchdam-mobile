@@ -318,7 +318,17 @@ fun ImportSettingsScreen(
                             } else if (backfillUiState.state == BackfillState.WAITING &&
                                 backfillUiState.waitReason == BackfillWaitReason.ENGINE_NOT_READY
                             ) {
-                                Button(onClick = { viewModel.resumeBackfill() }) {
+                                Button(
+                                    onClick = {
+                                        if (!viewModel.resumeBackfill() &&
+                                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                                            !UploadStaging.hasMediaLocationPermission(context)
+                                        ) {
+                                            hasMediaLocation = false
+                                            locationPermissionDenied = true
+                                        }
+                                    },
+                                ) {
                                     Text(stringResource(R.string.import_backfill_resume))
                                 }
                             }
