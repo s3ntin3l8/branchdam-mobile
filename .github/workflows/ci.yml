@@ -139,7 +139,7 @@ jobs:
   # required check is the nested job, and it must exist (as "skipped") to pass.
   test-android:
     name: Mobile CI (Android)
-    uses: s3ntin3l8/.github/.github/workflows/ci-mobile.yml@ci/mobile-run-toggles
+    uses: s3ntin3l8/.github/.github/workflows/ci-mobile.yml@main
     with:
       run-ios: false
       java-version: '21'
@@ -152,10 +152,13 @@ jobs:
   test-ios:
     name: Mobile CI (iOS)
     needs: [changes]
-    uses: s3ntin3l8/.github/.github/workflows/ci-mobile.yml@ci/mobile-run-toggles
+    # Run even if `changes` failed: an unknown answer must mean "test iOS".
+    if: ${{ !cancelled() }}
+    uses: s3ntin3l8/.github/.github/workflows/ci-mobile.yml@main
     with:
       run-android: false
-      run-ios: ${{ github.event_name != 'pull_request' || needs.changes.outputs.ios == 'true' }}
+      # Empty on pushes (no detection) and on a failed detection: both run iOS.
+      run-ios: ${{ needs.changes.outputs.ios != 'false' }}
       xcode-version: '/Applications/Xcode_16.4.app/Contents/Developer'
       ios-scheme: 'BranchDamApp'
       ios-project: 'ios/BranchDamApp.xcodeproj'
