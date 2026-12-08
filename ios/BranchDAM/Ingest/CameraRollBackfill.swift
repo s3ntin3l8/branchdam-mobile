@@ -238,6 +238,7 @@ public final class CameraRollBackfill: @unchecked Sendable {
     private let sync: @Sendable (Bool, @escaping @Sendable () -> Void) -> Void
     private let cancelSync: @Sendable () -> Void
     private let detectLineage: @Sendable ([DiscoveredAsset]) -> Void
+    private let passPriority: TaskPriority
 
     /// Guards the run state below.
     private let lock = NSLock()
@@ -264,8 +265,10 @@ public final class CameraRollBackfill: @unchecked Sendable {
         prepareEngine: (@Sendable () -> Void)? = nil,
         sync: (@Sendable (Bool, @escaping @Sendable () -> Void) -> Void)? = nil,
         cancelSync: (@Sendable () -> Void)? = nil,
-        detectLineage: (@Sendable ([DiscoveredAsset]) -> Void)? = nil
+        detectLineage: (@Sendable ([DiscoveredAsset]) -> Void)? = nil,
+        passPriority: TaskPriority = .utility
     ) {
+        self.passPriority = passPriority
         self.store = store
         self.engine = engine
         self.notifier = notifier
@@ -362,7 +365,7 @@ public final class CameraRollBackfill: @unchecked Sendable {
         running = true
         lock.unlock()
 
-        Task.detached(priority: .utility) {
+        Task.detached(priority: passPriority) {
             repeat {
                 await self.runPass()
             } while self.takeRerun()

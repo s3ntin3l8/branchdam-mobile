@@ -39,6 +39,20 @@ final class RunningTimeWaitTests: XCTestCase {
         XCTAssertFalse(waitForRunningTime(for: [never], timeout: 0.2))
     }
 
+    func testACompletionArrivingAfterTheBudgetIsHarmless() {
+        XCTExpectFailure("the wait must fail before the late completion")
+        let late = expectation(description: "fulfilled too late")
+        XCTAssertFalse(waitForRunningTime(for: [late], timeout: 0.2))
+        // Off the test thread, as a real completion arrives: there an
+        // over-fulfil raises instead of recording an (expected) failure.
+        waitForRunningTime("late fulfilment") { done in
+            DispatchQueue.global().async {
+                late.fulfill()
+                done()
+            }
+        }
+    }
+
     @MainActor func testAStallLongerThanTheBudgetCostsOneSlice() {
         // The main thread is held for 0.5 s, more than the whole 0.2 s budget
         // in wall-clock time, before the fulfilment is queued behind it. The

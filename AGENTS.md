@@ -66,7 +66,7 @@ breaks the shells silently, because the Go tests pass on their own. Do it as one
 2. Rebuild the bindings: `make mobile-build-android` (and `-ios` on macOS).
 3. Update **both** callers, Kotlin under `android/` and Swift under `ios/`, and their tests.
 4. Run `make check` and `make android-test`. On Linux, Swift is unverified locally: say so in the PR and rely on CI's
-   "Mobile CI (Android & iOS)" check.
+   "Mobile CI (iOS)" check (skipped on PRs that touch none of the paths in `ci.yml`'s `changes` job).
 
 ## Architecture & Responsibilities
 

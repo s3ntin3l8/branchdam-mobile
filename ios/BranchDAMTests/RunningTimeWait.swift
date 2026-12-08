@@ -122,6 +122,11 @@ private final class RunningTimeBudget: @unchecked Sendable {
         spent = true
         let fulfilled = waiter.fulfilledExpectations
         for expectation in expectations where !fulfilled.contains(expectation) {
+            // The real completion may still arrive; a second fulfil must not
+            // raise, which would take the whole test process down (#394). The
+            // flag stays off, so later double fulfils go unreported too; the
+            // test has already failed by then.
+            expectation.assertForOverFulfill = false
             expectation.fulfill()
         }
         return true
