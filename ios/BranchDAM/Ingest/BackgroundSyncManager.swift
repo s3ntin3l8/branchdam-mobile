@@ -1,6 +1,7 @@
 import Foundation
 import Network
 @preconcurrency import BackgroundTasks
+@preconcurrency import UIKit
 
 public class BackgroundSyncManager: @unchecked Sendable {
     public static let shared = BackgroundSyncManager()
@@ -47,6 +48,12 @@ public class BackgroundSyncManager: @unchecked Sendable {
         }
     }
 
+    /// Reads the pending upload count from the engine. Injectable so tests
+    /// can drive `CONTEXT_CANCELED` progress checks without the native engine.
+    var countPendingUploads: @Sendable () -> Int64? = {
+        BranchDamCoreBridge.shared.countPendingUploads()
+    }
+
     /// Runs after every sync batch, immediate or background: reaps the
     /// staged card copies whose uploads have completed, as Android does
     /// after each batch. Injectable so a test can assert the call site,
@@ -57,8 +64,57 @@ public class BackgroundSyncManager: @unchecked Sendable {
 
     /// Schedules the next background sync run. Injectable (internal, so
     /// `@testable` tests can swap it) without invoking `BGTaskScheduler`.
-    /// Read once per sync, on the calling thread.
-    var schedule: @Sendable () -> Void = {}
+    /// When `nil`, calls `scheduleBackgroundSync(immediate:)`.
+    var schedule: (@Sendable () -> Void)? = nil
+
+    /// Variant of `schedule` that receives whether work remains (so tests
+    /// can verify `earliestBeginDate` delay suppression). Takes precedence
+    /// over `schedule` when non-nil.
+    var scheduleWithWorkRemaining: (@Sendable (_ workRemains: Bool) -> Void)? = nil
+
+    /// Sets the Go engine's cancel flag. Injectable so tests can verify
+    /// that an idle or between-batch cancel does not touch the engine flag.
+    var setEngineCancelFlag: @Sendable () -> Void = {
+        BranchDamCoreBridge.shared.setCancelFlag()
+    }
+
+    private static func onMainActorSync<T: Sendable>(_ work: @MainActor @Sendable () -> T) -> T {
+        if Thread.isMainThread {
+            return MainActor.assumeIsolated(work)
+        }
+        return DispatchQueue.main.sync {
+            MainActor.assumeIsolated(work)
+        }
+    }
+
+    /// Begins a `UIApplication` background task for a foreground-started
+    /// drain. Injectable for tests.
+    var beginBackgroundTask: @Sendable (_ expirationHandler: @escaping @Sendable () -> Void) -> UIBackgroundTaskIdentifier = { expirationHandler in
+        BackgroundSyncManager.onMainActorSync {
+            UIApplication.shared.beginBackgroundTask(
+                withName: BackgroundSyncManager.syncTaskId,
+                expirationHandler: expirationHandler
+            )
+        }
+    }
+
+    /// Ends a `UIApplication` background task. Injectable for tests.
+    var endBackgroundTask: @Sendable (UIBackgroundTaskIdentifier) -> Void = { taskID in
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                UIApplication.shared.endBackgroundTask(taskID)
+            }
+        } else {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    UIApplication.shared.endBackgroundTask(taskID)
+                }
+            }
+        }
+    }
+
+    private let sessionLock = NSLock()
+    private var activeSession: DrainSession?
 
     private static let defaultBatchSize = 10
     private static let defaultTimeoutSecs = 120
@@ -69,6 +125,7 @@ public class BackgroundSyncManager: @unchecked Sendable {
     private let pathMonitor = NWPathMonitor()
     private let pathMonitorQueue = DispatchQueue(label: "com.branchdam.mobile.path-monitor", qos: .utility)
     private let pathLock = NSLock()
+    private var pathReported = false
     private var pathIsExpensive = false
     private var pathUsesCellular = false
 
@@ -76,22 +133,34 @@ public class BackgroundSyncManager: @unchecked Sendable {
     // by syncBatchOutcome); there is no background URLSession. The one this
     // class used to create was never used for any transfer.
     private init() {
-        schedule = { [weak self] in
-            self?.scheduleBackgroundSync()
-        }
         pathMonitor.pathUpdateHandler = { [weak self] path in
             let expensive = path.isExpensive
             let cellular = path.usesInterfaceType(.cellular)
             self?.updatePath(isExpensive: expensive, usesCellular: cellular)
         }
         pathMonitor.start(queue: pathMonitorQueue)
+        let current = pathMonitor.currentPath
+        if current.status != .unsatisfied {
+            pathLock.lock()
+            if !pathReported {
+                pathIsExpensive = current.isExpensive
+                pathUsesCellular = current.usesInterfaceType(.cellular)
+                pathReported = true
+            }
+            pathLock.unlock()
+        }
     }
 
-    private func updatePath(isExpensive: Bool, usesCellular: Bool) {
+    func updatePath(isExpensive: Bool, usesCellular: Bool) {
         pathLock.lock()
         pathIsExpensive = isExpensive
         pathUsesCellular = usesCellular
+        pathReported = true
         pathLock.unlock()
+
+        if !shouldAllowImmediateSync(isOnCellular: Self.isMobileData(isExpensive: isExpensive, usesCellular: usesCellular)) {
+            cancelSync()
+        }
     }
 
     /// Pure decision: whether a network path counts as mobile data. An
@@ -102,11 +171,21 @@ public class BackgroundSyncManager: @unchecked Sendable {
     }
 
     /// Whether the device is on mobile data right now, as last reported by
-    /// NWPathMonitor. Before the first report this is false.
+    /// NWPathMonitor. Before the first report this fails closed (returns true)
+    /// so a cold-launch sync cannot upload on cellular before the path is known.
     public var isOnCellular: Bool {
         pathLock.lock()
         defer { pathLock.unlock() }
+        guard pathReported else { return true }
         return Self.isMobileData(isExpensive: pathIsExpensive, usesCellular: pathUsesCellular)
+    }
+
+    func resetReportedPathForTesting() {
+        pathLock.lock()
+        pathReported = false
+        pathIsExpensive = false
+        pathUsesCellular = false
+        pathLock.unlock()
     }
 
     private func readBatchSize() -> Int {
@@ -135,33 +214,62 @@ public class BackgroundSyncManager: @unchecked Sendable {
         return syncOnMobileData // Cellular only if user opted in
     }
 
-    /// Runs one sync batch now. [isOnCellular] defaults to the measured
-    /// network path; tests pass it explicitly.
+    /// Cancels the active drain, if any. Sets the engine cancel flag only
+    /// while a batch call is in flight so an idle or between-batch cancel
+    /// does not poison the next drain's first batch.
+    public func cancelSync() {
+        sessionLock.lock()
+        let session = activeSession
+        sessionLock.unlock()
+        session?.cancel()
+    }
+
+    /// Drains the upload queue in batches. Only one drain runs at a time;
+    /// triggers while a drain is active attach their completion to it.
+    /// [isOnCellular] defaults to the measured network path; tests pass it
+    /// explicitly.
     public func triggerImmediateSync(isOnCellular: Bool? = nil, completion: (@Sendable (Bool) -> Void)? = nil) {
-        guard shouldAllowImmediateSync(isOnCellular: isOnCellular ?? self.isOnCellular) else {
+        let initialCellular = isOnCellular ?? self.isOnCellular
+        guard shouldAllowImmediateSync(isOnCellular: initialCellular) else {
             AppleSyncLogger.shared.log("Sync skipped: on mobile data and Sync on Mobile Data is off")
             completion?(false)
             return
         }
 
-        let timeout = Int32(readTimeoutSecs())
-        let batch = Int32(readBatchSize())
-        let runBatch = runSyncBatch
-        let sweep = afterBatchSweep
-        DispatchQueue.global(qos: .userInitiated).async {
-            let outcome = runBatch(timeout, batch)
-            Self.recordOutcome(outcome)
-            switch outcome {
-            case .success(let uploaded, let eventsSent):
-                AppleSyncLogger.shared.logSync(uploaded: uploaded, events: eventsSent)
-                sweep()
-                completion?(uploaded > 0 || eventsSent > 0)
-            case .failed(let code):
-                AppleSyncLogger.shared.log("Sync batch failed: \(code ?? "unknown")")
-                sweep()
-                completion?(false)
+        let cancelEngine = setEngineCancelFlag
+        sessionLock.lock()
+        if let existing = activeSession {
+            if let completion {
+                existing.addImmediateCompletion(completion)
             }
+            sessionLock.unlock()
+            return
         }
+
+        let session = DrainSession(
+            isOnCellularOverride: isOnCellular,
+            cancelHandler: cancelEngine
+        )
+        if let completion {
+            session.addImmediateCompletion(completion)
+        }
+        activeSession = session
+        sessionLock.unlock()
+
+        let beginBg = beginBackgroundTask
+        let endBg = endBackgroundTask
+        let bgTracker = ForegroundBackgroundTaskTracker(endTask: endBg)
+        let taskID = beginBg { [weak session] in
+            session?.cancel()
+            bgTracker.endOnce()
+        }
+        bgTracker.setTaskID(taskID)
+
+        startDrainLoop(
+            session: session,
+            queue: .global(qos: .userInitiated),
+            onExit: { bgTracker.endOnce() }
+        )
     }
 
     public func registerBackgroundTasks() {
@@ -171,13 +279,26 @@ public class BackgroundSyncManager: @unchecked Sendable {
         }
     }
 
-    public func scheduleBackgroundSync(requiresExternalPower: Bool = false) {
+    func makeBackgroundSyncRequest(
+        requiresExternalPower: Bool = false,
+        immediate: Bool = false
+    ) -> BGProcessingTaskRequest {
         let request = BGProcessingTaskRequest(identifier: Self.syncTaskId)
         request.requiresNetworkConnectivity = true
         let batteryOnly = readSyncOnBatteryOnly()
         request.requiresExternalPower = requiresExternalPower || !batteryOnly
-        let intervalMinutes = readIntervalMinutes()
-        request.earliestBeginDate = Date(timeIntervalSinceNow: TimeInterval(intervalMinutes * 60))
+        if !immediate {
+            let intervalMinutes = readIntervalMinutes()
+            request.earliestBeginDate = Date(timeIntervalSinceNow: TimeInterval(intervalMinutes * 60))
+        }
+        return request
+    }
+
+    public func scheduleBackgroundSync(requiresExternalPower: Bool = false, immediate: Bool = false) {
+        let request = makeBackgroundSyncRequest(
+            requiresExternalPower: requiresExternalPower,
+            immediate: immediate
+        )
 
         do {
             try BGTaskScheduler.shared.submit(request)
@@ -189,14 +310,26 @@ public class BackgroundSyncManager: @unchecked Sendable {
     private func handleBackgroundSync(task: BGProcessingTask) {
         runBackgroundSync(
             complete: { task.setTaskCompleted(success: $0) },
-            cancel: { BranchDamCoreBridge.shared.setCancelFlag() },
+            cancel: { [weak self] in self?.setEngineCancelFlag() },
             install: { task.expirationHandler = $0 }
         )
     }
 
+    private func makeScheduleAction() -> @Sendable (_ workRemains: Bool) -> Void {
+        if let customWithFlag = scheduleWithWorkRemaining {
+            return customWithFlag
+        }
+        if let custom = schedule {
+            return { _ in custom() }
+        }
+        return { [weak self] workRemains in
+            self?.scheduleBackgroundSync(immediate: workRemains)
+        }
+    }
+
     /// Runs the background sync state machine without a `BGProcessingTask` so
-    /// tests can drive all three exit paths (expiry, mobile-data skip, and
-    /// normal completion). Calls `install` with the expiration handler before
+    /// tests can drive all exit paths (expiry, mobile-data skip, and normal
+    /// completion). Calls `install` with the expiration handler before
     /// starting any work, and returns the handler so tests can invoke it directly.
     @discardableResult
     func runBackgroundSync(
@@ -206,52 +339,268 @@ public class BackgroundSyncManager: @unchecked Sendable {
         cancel: @escaping @Sendable () -> Void,
         install: (@escaping @Sendable () -> Void) -> Void = { _ in }
     ) -> @Sendable () -> Void {
-        // E.4: Set the Go engine's cancel flag so in-flight HTTP transfers
-        // stop promptly when iOS reclaims the background time.
         let tracker = SyncTaskTracker()
-        let scheduleNext = schedule
-
-        let expirationHandler: @Sendable () -> Void = {
-            cancel()
-            tracker.completeOnce {
-                complete(false)
-                scheduleNext()
-            }
-        }
-        install(expirationHandler)
+        let scheduleNext = makeScheduleAction()
 
         // BGProcessingTaskRequest can only ask for "any network"; enforce
         // the mobile-data setting here and try again at the next window.
-        guard shouldAllowImmediateSync(isOnCellular: isOnCellular ?? self.isOnCellular) else {
+        let initialCellular = isOnCellular ?? self.isOnCellular
+        guard shouldAllowImmediateSync(isOnCellular: initialCellular) else {
+            let skipExpirationHandler: @Sendable () -> Void = {
+                tracker.completeOnce {
+                    complete(false)
+                    scheduleNext(true)
+                }
+            }
+            install(skipExpirationHandler)
             AppleSyncLogger.shared.log("Background sync skipped: on mobile data and Sync on Mobile Data is off")
             tracker.completeOnce {
                 complete(true)
-                scheduleNext()
+                scheduleNext(false)
             }
-            return expirationHandler
+            return skipExpirationHandler
         }
 
-        let timeout = Int32(readTimeoutSecs())
-        let batch = Int32(readBatchSize())
-        let runBatch = runSyncBatch
-        let sweep = afterBatchSweep
-        queue.async {
-            let outcome = runBatch(timeout, batch)
-            Self.recordOutcome(outcome)
-            switch outcome {
-            case .success(let uploaded, let eventsSent):
-                AppleSyncLogger.shared.logSync(uploaded: uploaded, events: eventsSent)
-            case .failed(let code):
-                AppleSyncLogger.shared.log("Background sync batch failed: \(code ?? "unknown")")
+        sessionLock.lock()
+        let session: DrainSession
+        let shouldStartLoop: Bool
+        if let existing = activeSession {
+            session = existing
+            session.addCancelHandler(cancel)
+            shouldStartLoop = false
+        } else {
+            session = DrainSession(
+                isOnCellularOverride: isOnCellular,
+                cancelHandler: cancel
+            )
+            activeSession = session
+            shouldStartLoop = true
+        }
+
+        let expirationHandler: @Sendable () -> Void = { [weak session] in
+            session?.cancel()
+            tracker.completeOnce {
+                complete(false)
+                scheduleNext(true)
             }
-            sweep()
+        }
+        session.addBackgroundFinish { workRemains in
             tracker.completeOnce {
                 complete(true)
-                scheduleNext()
+                scheduleNext(workRemains)
             }
+        }
+        sessionLock.unlock()
+
+        install(expirationHandler)
+
+        if shouldStartLoop {
+            startDrainLoop(session: session, queue: queue)
         }
 
         return expirationHandler
+    }
+
+    private func startDrainLoop(
+        session: DrainSession,
+        queue: DispatchQueue,
+        onExit: (@Sendable () -> Void)? = nil
+    ) {
+        let timeout = Int32(readTimeoutSecs())
+        let batch = Int32(readBatchSize())
+        let runBatch = runSyncBatch
+        let pendingCount = countPendingUploads
+        let sweep = afterBatchSweep
+
+        queue.async { [weak self] in
+            var anySent = false
+
+            drainLoop: while true {
+                guard let self else { break drainLoop }
+
+                let onCellular = session.isOnCellularOverride ?? self.isOnCellular
+                guard self.shouldAllowImmediateSync(isOnCellular: onCellular) else {
+                    AppleSyncLogger.shared.log("Sync stopped: on mobile data and Sync on Mobile Data is off")
+                    break drainLoop
+                }
+
+                guard session.beginBatchIfNotCancelled() else {
+                    break drainLoop
+                }
+
+                let pendingBefore = pendingCount()
+                let outcome = runBatch(timeout, batch)
+                session.endBatch()
+
+                Self.recordOutcome(outcome)
+                switch outcome {
+                case .success(let uploaded, let eventsSent):
+                    AppleSyncLogger.shared.logSync(uploaded: uploaded, events: eventsSent)
+                case .failed(let code):
+                    AppleSyncLogger.shared.log("Sync batch failed: \(code ?? "unknown")")
+                }
+                sweep()
+
+                switch outcome {
+                case .success(let uploaded, let eventsSent):
+                    if uploaded + eventsSent > 0 {
+                        anySent = true
+                    } else {
+                        break drainLoop
+                    }
+                case .failed(let code):
+                    if code == CoreErrorCodes.contextCanceled && !session.isCancelled {
+                        if let before = pendingBefore, let after = pendingCount(), after < before {
+                            anySent = true
+                            continue drainLoop
+                        }
+                    }
+                    break drainLoop
+                }
+            }
+
+            if let self {
+                self.sessionLock.lock()
+                if self.activeSession === session {
+                    self.activeSession = nil
+                }
+                self.sessionLock.unlock()
+            }
+
+            onExit?()
+
+            let (immediateCompletions, backgroundFinishes) = session.takeCallbacks()
+            for completion in immediateCompletions {
+                completion(anySent)
+            }
+            for finish in backgroundFinishes {
+                finish(false)
+            }
+        }
+    }
+}
+
+private final class DrainSession: @unchecked Sendable {
+    let isOnCellularOverride: Bool?
+    private let lock = NSLock()
+    private var cancelled = false
+    private var batchInFlight = false
+    private var cancelHandlers: [@Sendable () -> Void]
+    private var immediateCompletions: [@Sendable (Bool) -> Void] = []
+    private var backgroundFinishes: [@Sendable (_ workRemains: Bool) -> Void] = []
+
+    init(isOnCellularOverride: Bool?, cancelHandler: @escaping @Sendable () -> Void) {
+        self.isOnCellularOverride = isOnCellularOverride
+        self.cancelHandlers = [cancelHandler]
+    }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    func addImmediateCompletion(_ completion: @escaping @Sendable (Bool) -> Void) {
+        lock.lock()
+        immediateCompletions.append(completion)
+        lock.unlock()
+    }
+
+    func addCancelHandler(_ handler: @escaping @Sendable () -> Void) {
+        lock.lock()
+        cancelHandlers.append(handler)
+        lock.unlock()
+    }
+
+    func addBackgroundFinish(_ finish: @escaping @Sendable (_ workRemains: Bool) -> Void) {
+        lock.lock()
+        backgroundFinishes.append(finish)
+        lock.unlock()
+    }
+
+    func beginBatchIfNotCancelled() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !cancelled else { return false }
+        batchInFlight = true
+        return true
+    }
+
+    func endBatch() {
+        lock.lock()
+        batchInFlight = false
+        lock.unlock()
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        let inFlight = batchInFlight
+        let handlers = cancelHandlers
+        lock.unlock()
+
+        if inFlight {
+            for handler in handlers {
+                handler()
+            }
+        }
+    }
+
+    func takeCallbacks() -> (
+        immediate: [@Sendable (Bool) -> Void],
+        background: [@Sendable (_ workRemains: Bool) -> Void]
+    ) {
+        lock.lock()
+        let imm = immediateCompletions
+        let bg = backgroundFinishes
+        immediateCompletions.removeAll()
+        backgroundFinishes.removeAll()
+        lock.unlock()
+        return (imm, bg)
+    }
+}
+
+private final class ForegroundBackgroundTaskTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taskID: UIBackgroundTaskIdentifier = .invalid
+    private var ended = false
+    private var expiredBeforeSet = false
+    private let endTask: @Sendable (UIBackgroundTaskIdentifier) -> Void
+
+    init(endTask: @escaping @Sendable (UIBackgroundTaskIdentifier) -> Void) {
+        self.endTask = endTask
+    }
+
+    func setTaskID(_ id: UIBackgroundTaskIdentifier) {
+        lock.lock()
+        taskID = id
+        let shouldEndNow = expiredBeforeSet && !ended && id != .invalid
+        if shouldEndNow {
+            ended = true
+        }
+        lock.unlock()
+
+        if shouldEndNow {
+            endTask(id)
+        }
+    }
+
+    func endOnce() {
+        lock.lock()
+        if ended {
+            lock.unlock()
+            return
+        }
+        let id = taskID
+        if id == .invalid {
+            expiredBeforeSet = true
+            lock.unlock()
+            return
+        }
+        ended = true
+        lock.unlock()
+
+        endTask(id)
     }
 }
 

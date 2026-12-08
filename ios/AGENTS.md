@@ -44,8 +44,18 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
   the Lineage tab a not-paired prompt, both observing the keys with `@AppStorage` and linking to Settings.
 - **Local IDs** are the bare `PHAsset.localIdentifier` (no `ph://`); a paired video child is `<id>/pairedVideo`.
 - **Background sync** is a `BGProcessingTask` (`com.branchdam.mobile.sync`) scheduled on entering the background and
-  after pairing, and rescheduled when a run completes or expires (#305); any new exit path must call `scheduleBackgroundSync()`. Uploads run in the Go core's HTTP client; don't add a `URLSession`
-  background uploader.
+  after pairing, and rescheduled on every exit of `runBackgroundSync` (without the interval delay on `earliestBeginDate`
+  when work remains after expiry, #371); any new exit path must call `scheduleBackgroundSync()`. Both
+  `triggerImmediateSync` and `runBackgroundSync` share one serialized drain loop that runs batches until zero progress,
+  non-progress failure, cancellation, or disallowed mobile data (`pathMonitor` cancels an active drain on switch to
+  disallowed mobile data, and turning Sync on Mobile Data off in `SyncSettingsView` in `UI/QrPairingView.swift` calls
+  `cancelSync()` when `isOnCellular` is true). `isOnCellular` fails closed (`true`) before the first `NWPathMonitor`
+  report so a cold-launch `BGProcessingTask` or notification-action import cannot upload on cellular before the path is
+  known; if triggered in that window while Sync on Mobile Data is off, it skips and reschedules with the interval delay
+  even on Wi-Fi until the monitor reports. `triggerImmediateSync` holds a `UIApplication` background task whose
+  expiration handler cancels the drain. `BackgroundSyncManager.cancelSync()` sets the loop's cancel state and only sets
+  the Go engine's cancel flag while a batch is in flight. Uploads run in the Go core's HTTP client; don't add a
+  `URLSession` background uploader.
 - **Staged media** lives in `Application Support/staged_media` (`PhotoKitObserver.stagedMediaDirectory`) with
   `isExcludedFromBackup = true` (#309); `PhotoKitObserver.pruneStagedMediaDirectories` also sweeps the legacy
   `Caches/staged_media` directory and removes it once empty.

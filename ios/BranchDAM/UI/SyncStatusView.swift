@@ -96,7 +96,7 @@ final class SyncStatusViewModel: ObservableObject {
 
     func cancelSync() {
         isCancelled = true
-        BranchDamCoreBridge.shared.setCancelFlag()
+        BackgroundSyncManager.shared.cancelSync()
         stopProgressPolling()
         isSyncing = false
         activeProgress = nil
