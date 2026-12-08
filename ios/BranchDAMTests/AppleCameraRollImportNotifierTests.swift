@@ -456,6 +456,40 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         XCTAssertEqual(raws.map(\.localIdentifier), ["R/L0/002"])
         XCTAssertEqual(jpegs.map(\.localIdentifier), ["J/L0/003"])
     }
+
+    func testProcessRemovalsUsesBulkStatusMapWithoutEngineQueries() {
+        let notifier = makeNotifier()
+        // Intentionally do not enqueue into engine; the bulk map alone should
+        // decide which companion deletes are emitted.
+        let observer = PhotoKitObserver(notifier: notifier)
+        let bulk: [String: String] = [
+            "R/L0/001": "COMPLETED",
+            "R/L0/001/alternatePhoto": "PENDING",
+            "L/L0/002": "COMPLETED",
+            "L/L0/002/pairedVideo": "COMPLETED"
+        ]
+        var deletedIDs = [String]()
+        observer.processRemovals(["R/L0/001", "L/L0/002", "U/L0/003"], statuses: bulk) {
+            deletedIDs.append($0)
+        }
+
+        XCTAssertEqual(deletedIDs, [
+            "R/L0/001", "R/L0/001/alternatePhoto",
+            "L/L0/002", "L/L0/002/pairedVideo",
+            "U/L0/003"
+        ])
+    }
+
+    func testCombinedBackupStatusRequiresBothHalvesForRawJpeg() {
+        XCTAssertEqual(GalleryViewModel.combinedBackupStatus(primary: "COMPLETED", alternate: "COMPLETED"), "COMPLETED")
+        XCTAssertEqual(GalleryViewModel.combinedBackupStatus(primary: "OFFLOADED", alternate: "OFFLOADED"), "OFFLOADED")
+        XCTAssertEqual(GalleryViewModel.combinedBackupStatus(primary: "COMPLETED", alternate: "OFFLOADED"), "COMPLETED")
+        XCTAssertEqual(GalleryViewModel.combinedBackupStatus(primary: "COMPLETED", alternate: "PENDING"), "PENDING")
+        XCTAssertEqual(GalleryViewModel.combinedBackupStatus(primary: "COMPLETED", alternate: "IN_PROGRESS"), "IN_PROGRESS")
+        XCTAssertEqual(GalleryViewModel.combinedBackupStatus(primary: "COMPLETED", alternate: "FAILED"), "FAILED")
+        XCTAssertEqual(GalleryViewModel.combinedBackupStatus(primary: "COMPLETED", alternate: "NOT_ENQUEUED"), "NOT_ENQUEUED")
+        XCTAssertEqual(GalleryViewModel.combinedBackupStatus(primary: "PENDING", alternate: "NOT_ENQUEUED"), "PENDING")
+    }
 }
 
 /// Collects afterImport callbacks. A separate Sendable box, because the

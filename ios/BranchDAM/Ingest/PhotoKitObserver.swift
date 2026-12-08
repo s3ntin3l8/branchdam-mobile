@@ -151,7 +151,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         // Captured before the fetch, so changes made during this scan
         // are seen again by the next token-based scan.
         let tokenBefore = PHPhotoLibrary.shared().currentChangeToken
-        processRemovals(sessionRemovals)
+        processRemovals(sessionRemovals, statuses: queuedStatuses)
 
         let since = cursor.lastScannedDate
         let options = PHFetchOptions()
@@ -185,7 +185,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             let result = CameraRollIntake.commit(assets: assets, startCursor: .distantPast, persist: persistIntent)
             persisted += result.persisted
             guard result.complete else { break }
-            processRemovals(Array(details.deletedLocalIdentifiers))
+            processRemovals(Array(details.deletedLocalIdentifiers), statuses: queuedStatuses)
             if let newest = assets.map({ $0.effectiveCreationDate }).max() {
                 cursor.advanceDate(to: newest)
             }
@@ -240,6 +240,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     /// was never uploaded or was reclaimed.
     func processRemovals(
         _ localIdentifiers: [String],
+        statuses: [String: String]? = nil,
         enqueueDelete: (String) -> Void = { _ = AppleTrashSyncObserver.processRemovedAsset(localId: $0) }
     ) {
         for id in localIdentifiers {
@@ -253,7 +254,11 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             for companionId in [
                 AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id),
                 AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: id)
-            ] where notifier.uploadStatus(localID: companionId) != "NOT_ENQUEUED" {
+            ] where CameraRollIntake.uploadStatus(
+                localID: companionId,
+                bulk: statuses,
+                single: notifier.uploadStatus(localID:)
+            ) != "NOT_ENQUEUED" {
                 enqueueDelete(companionId)
             }
         }

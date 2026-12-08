@@ -612,7 +612,7 @@ extension AppleCameraRollImportNotifier {
     ) {
         let finish: @Sendable () -> Void = { [engine] in
             if pairedVideoFailed {
-                done(.motionTrackFailed)
+                done(.companionFailed)
             } else {
                 engine.deletePendingImport(localID: item.localId)
                 done(.queued)
@@ -629,7 +629,7 @@ extension AppleCameraRollImportNotifier {
                 finish()
             case .failed:
                 NSLog("AppleCameraRollImportNotifier: staging the second still of %@ failed; left pending", item.localId)
-                done(pairedVideoFailed ? .motionTrackFailed : .alternatePhotoFailed)
+                done(.companionFailed)
             case .staged(let staged):
                 let queueId = engine.enqueueStagedMedia(
                     localPath: staged.path,
@@ -639,7 +639,7 @@ extension AppleCameraRollImportNotifier {
                 )
                 guard queueId > 0 else {
                     NSLog("AppleCameraRollImportNotifier: enqueue of the second still of %@ failed; left pending", item.localId)
-                    done(pairedVideoFailed ? .motionTrackFailed : .alternatePhotoFailed)
+                    done(.companionFailed)
                     return
                 }
                 self.discardIfDeduplicated(stagedPath: staged.path)
@@ -660,10 +660,8 @@ extension AppleCameraRollImportNotifier {
 enum AssetImportResult: Equatable, Sendable {
     /// The still and, for a Live Photo or RAW+JPEG, its companion resource.
     case queued
-    /// The still only (motion track failed).
-    case motionTrackFailed
-    /// The still only (second still failed).
-    case alternatePhotoFailed
+    /// The still only (a companion resource—motion track or second still—failed).
+    case companionFailed
     /// Nothing.
     case failed
 }

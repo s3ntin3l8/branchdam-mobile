@@ -238,10 +238,20 @@ public class GalleryViewModel: ObservableObject {
                 )
             } else {
                 let status: String = meta.hasAlternatePhoto ? "RAW+JPEG" : (meta.isRaw ? "RAW" : "Unpaired")
-                let backupStatus = allStatuses[meta.id]
+                let primaryStatus = allStatuses[meta.id]
                     ?? allStatuses[metaLocalId]
                     ?? allStatuses[meta.filename]
                     ?? "NOT_ENQUEUED"
+                let backupStatus: String
+                if meta.hasAlternatePhoto {
+                    let altId = AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: meta.id)
+                    let altStatus = allStatuses[altId]
+                        ?? allStatuses["ph://\(altId)"]
+                        ?? "NOT_ENQUEUED"
+                    backupStatus = Self.combinedBackupStatus(primary: primaryStatus, alternate: altStatus)
+                } else {
+                    backupStatus = primaryStatus
+                }
                 let isOffloaded = backupStatus == "OFFLOADED"
                 galleryItems.append(
                     GalleryItem(
@@ -256,6 +266,26 @@ public class GalleryViewModel: ObservableObject {
             }
         }
         return galleryItems
+    }
+
+    nonisolated static func combinedBackupStatus(primary: String, alternate: String) -> String {
+        let isDone: (String) -> Bool = { $0 == "COMPLETED" || $0 == "OFFLOADED" }
+        if primary == "OFFLOADED" && alternate == "OFFLOADED" {
+            return "OFFLOADED"
+        }
+        if isDone(primary) && isDone(alternate) {
+            return "COMPLETED"
+        }
+        if primary == "FAILED" || alternate == "FAILED" {
+            return "FAILED"
+        }
+        if primary == "IN_PROGRESS" || alternate == "IN_PROGRESS" {
+            return "IN_PROGRESS"
+        }
+        if primary == "PENDING" || alternate == "PENDING" {
+            return "PENDING"
+        }
+        return "NOT_ENQUEUED"
     }
 }
 
