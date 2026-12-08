@@ -1,3 +1,4 @@
+import Photos
 import XCTest
 @testable import BranchDAM
 
@@ -40,10 +41,12 @@ final class AppleSafeSpaceManagerEligibleTests: XCTestCase {
                 SafeSpaceCandidate(localId: "ph://verified-1", sizeBytes: Int64(20_000_000), isVerified: true),
                 SafeSpaceCandidate(localId: "ph://verified-2", sizeBytes: Int64(30_000_000), isVerified: true),
             ],
+            engineReclaimHandler: { _ in (eligible: true, reason: "") },
             deletionHandler: { localId in
                 deleted.add(localId)
                 return true
-            }
+            },
+            resourceTypesHandler: { _ in [.photo] }
         )
 
         XCTAssertEqual(report.totalCandidates, 3)
@@ -57,11 +60,55 @@ final class AppleSafeSpaceManagerEligibleTests: XCTestCase {
             candidates: [
                 SafeSpaceCandidate(localId: "ph://delete-fail", sizeBytes: Int64(50_000_000), isVerified: true)
             ],
-            deletionHandler: { _ in false }
+            deletionHandler: { _ in false },
+            resourceTypesHandler: { _ in [.photo] }
         )
 
         XCTAssertEqual(report.reclaimedCount, 0)
         XCTAssertEqual(report.estimatedBytesFreed, 0)
+    }
+
+    func testResourceMapping() {
+        func ids(_ types: [PHAssetResourceType]) -> [String]? {
+            AssetResourcePlan.localIDs(assetID: "A/L0/001", types: types)
+        }
+        XCTAssertEqual(ids([.photo]), ["A/L0/001"])
+        XCTAssertEqual(ids([.video]), ["A/L0/001"])
+        XCTAssertEqual(ids([.pairedVideo, .photo]), ["A/L0/001", "A/L0/001/pairedVideo"])
+        XCTAssertEqual(ids([.photo, .alternatePhoto]), ["A/L0/001", "A/L0/001/alternatePhoto"])
+        XCTAssertEqual(ids([.alternatePhoto, .photo]), ["A/L0/001", "A/L0/001/alternatePhoto"])
+        XCTAssertNil(ids([]))
+        XCTAssertNil(ids([.pairedVideo]))
+        XCTAssertNil(ids([.audio]))
+        XCTAssertNil(ids([.photo, .adjustmentData]))
+        XCTAssertNil(ids([.photo, .fullSizePhoto]))
+        XCTAssertNil(ids([.video, .fullSizeVideo]))
+        XCTAssertNil(ids([.photo, .alternatePhoto, .alternatePhoto]))
+        XCTAssertNil(ids([.photo, .pairedVideo, .pairedVideo]))
+    }
+
+    func testStagerPrimaryResourceChoice() {
+        XCTAssertEqual(AssetResourcePlan.primaryIndex(of: [.adjustmentData, .alternatePhoto, .photo]), 1)
+        XCTAssertEqual(AssetResourcePlan.primaryIndex(of: [.adjustmentData]), 0)
+        XCTAssertNil(AssetResourcePlan.primaryIndex(of: []))
+    }
+
+    func testCompanionIDsResolveToParentAsset() {
+        XCTAssertEqual(AssetResourcePlan.parentAssetID(of: "A/L0/001/pairedVideo"), "A/L0/001")
+        XCTAssertEqual(AssetResourcePlan.parentAssetID(of: "A/L0/001/alternatePhoto"), "A/L0/001")
+        XCTAssertEqual(AssetResourcePlan.parentAssetID(of: "A/L0/001"), "A/L0/001")
+    }
+
+    func testUnreadableOrEmptyResourceListKeepsAsset() {
+        for listed: [PHAssetResourceType]? in [nil, []] {
+            let decision = AppleSafeSpaceManager.decideReclaim(
+                localId: "ph://unreadable",
+                engineReclaimHandler: { _ in (eligible: true, reason: "") },
+                resourceTypesHandler: { _ in listed }
+            )
+            guard case .keep(let reason) = decision else { return XCTFail("expected keep, got \(decision)") }
+            XCTAssertFalse(reason.isEmpty)
+        }
     }
 
     func testEmptyCandidateList() {

@@ -334,34 +334,33 @@ public struct GalleryDetailView: View {
     }
 
     private func performDelete() {
+        let localId = item.id
         Task {
             // The reclaim re-checks the node with the server; keep the
             // round trip off the main actor.
-            let verdict = await BranchDamCoreBridge.shared.reclaimSafeSpaceAsync(localID: item.id)
-            finishDelete(eligible: verdict.eligible, reason: verdict.reason)
+            let decision = await Task.detached(priority: .userInitiated) {
+                AppleSafeSpaceManager.decideReclaim(localId: localId)
+            }.value
+            finishDelete(decision)
         }
     }
 
-    private func finishDelete(eligible: Bool, reason: String) {
-        if eligible {
+    private func finishDelete(_ decision: AssetReclaimDecision) {
+        switch decision {
+        case .delete(let ids):
             PHPhotoLibrary.shared().performChanges({
                 PHAssetChangeRequest.deleteAssets([item.asset] as NSArray)
             }) { success, error in
                 DispatchQueue.main.async {
+                    AppleSafeSpaceManager.finishReclaim(ids: ids, deleted: success)
                     if success {
-                        // No delete event here: this is a Safe-Space reclaim,
-                        // and EVENT_NODE_DELETED would trash the Tier-3 master
-                        // the reclaim relies on. The offloaded flag set by
-                        // reclaimSafeSpace keeps trash sync from reporting it.
                         self.dismiss()
                     } else {
-                        // Rollback offloaded state in Go core so local file does not leak
-                        _ = BranchDamCoreBridge.shared.setMediaOffloaded(localID: item.id, isOffloaded: false)
                         withAnimation { self.actionMessage = "Deletion failed: \(error?.localizedDescription ?? "Cancelled")" }
                     }
                 }
             }
-        } else {
+        case .keep(let reason):
             withAnimation { actionMessage = "Cannot reclaim: \(reason)" }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
                 withAnimation { actionMessage = nil }

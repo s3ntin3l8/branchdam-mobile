@@ -8,6 +8,7 @@ public struct SafeSpaceView: View {
     @State private var isReclaimed = false
     @State private var isProcessing = false
     @State private var candidateList: [SafeSpaceCandidate] = []
+    @State private var keptMessage: String? = nil
 
     public init() {}
 
@@ -27,6 +28,14 @@ public struct SafeSpaceView: View {
                 .padding(.top, 40)
 
                 Spacer()
+
+                if let keptMessage {
+                    Text(keptMessage)
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
+                }
 
                 Button(action: {
                     reclaim()
@@ -58,12 +67,16 @@ public struct SafeSpaceView: View {
     private func reclaim() {
         guard !candidateList.isEmpty else { return }
         isProcessing = true
+        keptMessage = nil
         let candidates = candidateList
         Task {
             let report = await Task.detached(priority: .userInitiated) {
                 AppleSafeSpaceManager.reclaimSafeSpace(candidates: candidates)
             }.value
             self.isProcessing = false
+            self.keptMessage = report.keptReasons.first.map {
+                String(localized: "Kept \(report.keptReasons.count): \($0)")
+            }
             if report.reclaimedCount > 0 {
                 self.isReclaimed = true
             }
