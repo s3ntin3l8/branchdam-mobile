@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,6 +34,7 @@ fun ImportSettingsScreen(
     viewModel: SettingsViewModel,
 ) {
     val autoImportEnabled by viewModel.autoImportEnabled.collectAsStateWithLifecycle()
+    val backupFolders by viewModel.backupFolders.collectAsStateWithLifecycle()
     val includedFolders by viewModel.includedFolders.collectAsStateWithLifecycle()
     val noFoldersSelected by viewModel.noFoldersSelected.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -120,7 +122,57 @@ fun ImportSettingsScreen(
                 }
             }
 
-            // Included Gallery Folders Section
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(R.string.import_backup_folders),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                )
+                Text(
+                    text = stringResource(R.string.import_backup_folders_summary),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
+                )
+
+                Spacer(Modifier.height(8.dp))
+
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    shape = MaterialTheme.shapes.large,
+                ) {
+                    val folders = (discoveredFolders + backupFolders).distinct().sorted()
+                    folders.forEachIndexed { index, folder ->
+                        val checked = folder in backupFolders
+                        ListItem(
+                            leadingContent = {
+                                Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            },
+                            trailingContent = { Switch(checked = checked, onCheckedChange = null) },
+                            modifier = Modifier.toggleable(
+                                value = checked,
+                                role = Role.Switch,
+                                onValueChange = { viewModel.setBackupFolderEnabled(folder, it) },
+                            ),
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        ) {
+                            Text(folder, fontWeight = FontWeight.Medium)
+                        }
+                        if (index < folders.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 52.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Gallery display settings
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = stringResource(R.string.import_included_folders),

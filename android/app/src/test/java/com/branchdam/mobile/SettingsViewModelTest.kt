@@ -1,7 +1,17 @@
 package com.branchdam.mobile
 
+import android.app.Application
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import com.branchdam.mobile.ui.settings.EngineInit
+import com.branchdam.mobile.ui.settings.GalleryFolderPrefs
+import com.branchdam.mobile.ui.settings.GalleryFolderSelection
 import com.branchdam.mobile.ui.settings.SettingsViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,6 +20,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 class SettingsViewModelTest {
 
@@ -101,5 +114,45 @@ class SettingsViewModelTest {
         val code = com.branchdam.mobile.BuildConfig.VERSION_CODE
         assertTrue("VERSION_NAME must be non-empty", name.isNotEmpty())
         assertTrue("VERSION_CODE must be >= 1", code >= 1)
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class SettingsViewModelBackupFoldersTest {
+    private val originalSecurePrefsProvider = SettingsViewModel.securePrefsProvider
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(StandardTestDispatcher())
+        SettingsViewModel.securePrefsProvider = { null }
+    }
+
+    @After
+    fun tearDown() {
+        SettingsViewModel.securePrefsProvider = originalSecurePrefsProvider
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun backupSelectionPersistsIncludingEmptyWithoutChangingGallerySelection() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = app.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val gallerySelection = GalleryFolderSelection(setOf("Pictures"), noneSelected = false)
+        GalleryFolderPrefs.write(prefs, gallerySelection)
+
+        val viewModel = SettingsViewModel(app)
+        assertEquals(setOf("Camera"), viewModel.backupFolders.value)
+        viewModel.setBackupFolderEnabled("Download", true)
+        assertEquals(setOf("Camera", "Download"), SettingsViewModel(app).backupFolders.value)
+
+        viewModel.setBackupFolderEnabled("Download", false)
+        viewModel.setBackupFolderEnabled("Camera", false)
+        val reloaded = SettingsViewModel(app)
+        assertTrue(reloaded.backupFolders.value.isEmpty())
+        assertEquals(gallerySelection, GalleryFolderPrefs.read(prefs))
+        assertEquals(gallerySelection.folders, reloaded.includedFolders.value)
+        assertFalse(reloaded.noFoldersSelected.value)
     }
 }

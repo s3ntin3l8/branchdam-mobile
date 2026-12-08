@@ -14,7 +14,8 @@ data class MediaItem(
     val isRaw: Boolean,
     val burstId: String? = null,
     val folderName: String = "Camera",
-    val orientationDegrees: Int = 0
+    val orientationDegrees: Int = 0,
+    val dateTakenMillis: Long = dateTakenUnix * 1000L,
 ) {
     val isVideo: Boolean
         get() = mimeType.startsWith("video/")

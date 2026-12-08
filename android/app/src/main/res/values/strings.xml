@@ -112,7 +112,7 @@
     <string name="settings_sync">Sync</string>
     <string name="settings_sync_summary">Network, schedule, and battery</string>
     <string name="settings_import">Import &amp; Folders</string>
-    <string name="settings_import_summary">Auto-import &amp; Gallery folders</string>
+    <string name="settings_import_summary">Backup and Gallery folders</string>
     <string name="settings_appearance">Appearance</string>
     <string name="settings_appearance_summary">Theme and dynamic color</string>
     <string name="settings_advanced">Advanced</string>
@@ -241,8 +241,10 @@
 
     <!-- Settings: import -->
     <string name="import_auto_import">Auto-import Camera Roll</string>
-    <string name="import_auto_import_summary">Automatically enqueue new photos for upload</string>
-    <string name="import_included_folders">Included Gallery Folders</string>
+    <string name="import_auto_import_summary">Queue new photos and videos from your backup folders without asking.</string>
+    <string name="import_backup_folders">Folders to back up</string>
+    <string name="import_backup_folders_summary">Choose which folders to watch for new photos and videos.</string>
+    <string name="import_included_folders">Folders shown in Gallery</string>
     <string name="import_included_folders_summary">Select which MediaStore folders appear in your main Gallery view by default.</string>
     <string name="import_camera_folder">Camera</string>
     <string name="import_camera_folder_summary">Default system camera roll</string>

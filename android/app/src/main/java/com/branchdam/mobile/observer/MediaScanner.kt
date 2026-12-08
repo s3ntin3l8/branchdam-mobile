@@ -163,7 +163,7 @@ object MediaScanner {
                 val filePath = if (dataColumn != -1) it.getString(dataColumn) ?: "" else ""
                 val mimeType = it.getString(mimeColumn) ?: if (isVideo) "video/mp4" else "image/jpeg"
                 val sizeBytes = it.getLong(sizeColumn)
-                val dateTaken = it.getLong(dateColumn) / 1000L
+                val dateTakenMillis = it.getLong(dateColumn)
                 val rawBucket = if (bucketColumn != -1) it.getString(bucketColumn) else null
                 val folderName = extractFolderName(rawBucket, filePath)
                 val orientation = if (orientationColumn != -1) it.getInt(orientationColumn) else 0
@@ -179,10 +179,11 @@ object MediaScanner {
                         displayName = displayName,
                         mimeType = mimeType,
                         sizeBytes = sizeBytes,
-                        dateTakenUnix = dateTaken,
+                        dateTakenUnix = dateTakenMillis / 1000L,
                         isRaw = isRaw,
                         folderName = folderName,
-                        orientationDegrees = orientation
+                        orientationDegrees = orientation,
+                        dateTakenMillis = dateTakenMillis,
                     )
                 )
             }

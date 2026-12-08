@@ -2,9 +2,9 @@ package com.branchdam.mobile.observer
 
 /**
  * Records what one MediaStore scan pass found, in the only safe order:
- * the intent for each item (an upload-queue row, or a pending_import row
- * awaiting the user's answer) is persisted first, and the scan cursor is
- * advanced only past items whose intent is on disk.
+ * the intent for each eligible item (an upload-queue row, or a pending_import
+ * row awaiting the user's answer) is persisted before advancing the cursor.
+ * Ineligible items need no persisted intent.
  *
  * The cursor used to be saved before anything was recorded, with the
  * pending items held in memory, so a process death between the scan and
@@ -41,8 +41,8 @@ internal object NewMediaIntake {
     /**
      * Persists each of [scanned] via [persist], oldest first, then hands
      * the new cursor (seconds, compared against DATE_TAKEN) to
-     * [saveCursor] when it moved. Items without a file path are ignored,
-     * as before.
+     * [saveCursor] when it moved. Items rejected by [isEligible] advance the
+     * cursor without writing an intent. Eligible items without a path are ignored.
      *
      * On the first FAILED item the pass stops, and the cursor stays
      * below that item's timestamp so the next scan offers it (and any
@@ -54,15 +54,19 @@ internal object NewMediaIntake {
         scanned: List<MediaItem>,
         persist: (MediaItem) -> Outcome,
         saveCursor: (Long) -> Unit,
+        isEligible: (MediaItem) -> Boolean = { true },
     ): Result {
-        val ordered = scanned
-            .filter { it.filePath.isNotEmpty() }
-            .sortedWith(compareBy<MediaItem>({ it.dateTakenUnix }, { it.id }))
+        val ordered = scanned.sortedWith(compareBy<MediaItem>({ it.dateTakenUnix }, { it.id }))
 
         val enqueued = mutableListOf<MediaItem>()
         val staged = mutableListOf<MediaItem>()
         var cursor = startCursor
         for (item in ordered) {
+            if (!isEligible(item)) {
+                cursor = maxOf(cursor, item.dateTakenUnix)
+                continue
+            }
+            if (item.filePath.isEmpty()) continue
             when (persist(item)) {
                 Outcome.ENQUEUED -> {
                     enqueued += item

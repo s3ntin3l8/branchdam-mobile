@@ -17,6 +17,7 @@ import com.branchdam.mobile.R
 import com.branchdam.mobile.UrlValidator
 import com.branchdam.mobile.confirmPairing
 import com.branchdam.mobile.defaultEngineDbPath
+import com.branchdam.mobile.observer.BackupFolderPrefs
 import com.branchdam.mobile.service.ImportConfirmationNotifier
 import com.branchdam.mobile.service.SyncLogger
 import com.branchdam.mobile.service.SyncScheduler
@@ -83,6 +84,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     private val _autoImportEnabled = MutableStateFlow(ImportConfirmationNotifier.getAutoImportEnabled(application))
     val autoImportEnabled: StateFlow<Boolean> = _autoImportEnabled.asStateFlow()
+
+    private val _backupFolders = MutableStateFlow(BackupFolderPrefs.read(nonSecretPrefs).keys)
+    val backupFolders: StateFlow<Set<String>> = _backupFolders.asStateFlow()
 
     private val initialFolderSelection = GalleryFolderPrefs.read(nonSecretPrefs)
 
@@ -256,6 +260,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setAutoImportEnabled(enabled: Boolean) {
         _autoImportEnabled.value = enabled
         ImportConfirmationNotifier.setAutoImportEnabled(getApplication(), enabled)
+    }
+
+    fun setBackupFolderEnabled(folder: String, enabled: Boolean) {
+        _backupFolders.value = BackupFolderPrefs.setEnabled(nonSecretPrefs, folder, enabled)
     }
 
     fun toggleFolderIncluded(folder: String, availableFolders: List<String> = emptyList()) {
