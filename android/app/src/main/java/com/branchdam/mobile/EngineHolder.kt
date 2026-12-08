@@ -225,8 +225,7 @@ object EngineHolder {
             Branchdam.bindingSyncBatch(timeoutSecs.toLong(), batchSize.toLong())
         })
         return try {
-            future.get()
-            SyncBatchOutcome.Success
+            parseSyncBatchCounts(future.get())
         } catch (e: InterruptedException) {
             throw e
         } catch (t: Throwable) {
@@ -697,7 +696,11 @@ fun defaultEngineDbPath(filesDir: File): String = File(filesDir, "branchdam_queu
 
 /** How an [EngineHolder.syncBatchDetailed] call ended. */
 sealed class SyncBatchOutcome {
-    object Success : SyncBatchOutcome()
+    /**
+     * The batch finished without error, uploading [uploaded] files and sending
+     * [eventsSent] events.
+     */
+    data class Success(val uploaded: Int = 0, val eventsSent: Int = 0) : SyncBatchOutcome()
 
     /**
      * The batch failed. [code] is the core's error code (see
@@ -705,6 +708,19 @@ sealed class SyncBatchOutcome {
      * none.
      */
     data class Failed(val code: String?, val message: String) : SyncBatchOutcome()
+}
+
+/**
+ * Parses the `"uploaded,eventsSent"` string returned by `BindingSyncBatch`.
+ * Malformed values fall back to `0,0` so a garbled string stops the drain loop
+ * rather than spinning.
+ */
+internal fun parseSyncBatchCounts(raw: String?): SyncBatchOutcome.Success {
+    val parts = raw?.trim()?.split(',') ?: return SyncBatchOutcome.Success()
+    if (parts.size != 2) return SyncBatchOutcome.Success()
+    val uploaded = parts[0].trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
+    val eventsSent = parts[1].trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
+    return SyncBatchOutcome.Success(uploaded = uploaded, eventsSent = eventsSent)
 }
 
 /** Error codes the core reports that the Android shell acts on. */

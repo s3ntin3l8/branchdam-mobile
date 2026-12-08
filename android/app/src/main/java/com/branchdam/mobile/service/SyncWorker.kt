@@ -13,6 +13,7 @@ import com.branchdam.mobile.SyncBatchOutcome
 import com.branchdam.mobile.observer.UploadStaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
@@ -23,8 +24,10 @@ class SyncWorker(
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
+            var foregroundPromoted = false
             try {
                 setForeground(getForegroundInfo())
+                foregroundPromoted = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -33,25 +36,93 @@ class SyncWorker(
 
             val prefs = applicationContext.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
             val batchSize = prefs.getInt(BranchDamKeys.UPLOAD_BATCH_SIZE, BranchDamKeys.DEFAULT_UPLOAD_BATCH_SIZE)
-            val timeoutSecs = prefs.getInt(BranchDamKeys.SYNC_TIMEOUT_SECS, BranchDamKeys.DEFAULT_SYNC_TIMEOUT_SECS)
+            val configuredTimeoutSecs = prefs.getInt(BranchDamKeys.SYNC_TIMEOUT_SECS, BranchDamKeys.DEFAULT_SYNC_TIMEOUT_SECS)
+                .coerceAtLeast(1)
+            val budgetMs = if (foregroundPromoted) FOREGROUND_BUDGET_MS else BACKGROUND_BUDGET_MS
+            val deadlineMs = clockMsFn() + budgetMs
 
-            SyncLogger.log(applicationContext, "Starting syncBatch (batch=$batchSize, timeout=${timeoutSecs}s)")
-            // When WorkManager stops this worker (constraints lost, the
-            // work replaced, quota), the coroutine is cancelled:
-            // runCancellingEngine then sets the core's cancel flag, which
-            // aborts the upload streaming in Go instead of letting it run
-            // on unwanted (e.g. metered) network.
-            val outcome = runCancellingEngine(onCancel = EngineHolder::setCancelFlag) {
-                EngineHolder.syncBatchDetailed(timeoutSecs = timeoutSecs, batchSize = batchSize)
+            var batchesRun = 0
+            var totalUploaded = 0
+            var totalEventsSent = 0
+            var lastOutcome: SyncBatchOutcome = SyncBatchOutcome.Success()
+            var madeProgressInLastBatch = false
+            var budgetExhaustedAfterProgress = false
+
+            while (true) {
+                if (!coroutineContext.isActive) {
+                    throw CancellationException()
+                }
+                val remainingMs = deadlineMs - clockMsFn()
+                if (remainingMs <= 0L) {
+                    if (madeProgressInLastBatch) {
+                        budgetExhaustedAfterProgress = true
+                    }
+                    break
+                }
+                val remainingSecs = (remainingMs / 1000L).toInt().coerceAtLeast(1)
+                val batchTimeoutSecs = minOf(configuredTimeoutSecs, remainingSecs)
+
+                SyncLogger.log(applicationContext, "Starting syncBatch (batch=$batchSize, timeout=${batchTimeoutSecs}s)")
+                val pendingBefore = pendingCountFn()
+                // When WorkManager stops this worker (constraints lost, the
+                // work replaced, quota), the coroutine is cancelled:
+                // runCancellingEngine then sets the core's cancel flag, which
+                // aborts the upload streaming in Go instead of letting it run
+                // on unwanted (e.g. metered) network.
+                val outcome = runCancellingEngine(onCancel = onCancelFn) {
+                    syncBatchFn(batchTimeoutSecs, batchSize)
+                }
+                cleanupStagedUploads()
+                batchesRun++
+                lastOutcome = outcome
+
+                when (outcome) {
+                    is SyncBatchOutcome.Success -> {
+                        totalUploaded += outcome.uploaded
+                        totalEventsSent += outcome.eventsSent
+                        val progress = outcome.uploaded + outcome.eventsSent
+                        madeProgressInLastBatch = progress > 0
+                        if (progress == 0) {
+                            break
+                        }
+                    }
+                    is SyncBatchOutcome.Failed -> {
+                        if (outcome.code == CoreErrorCodes.CONTEXT_CANCELED && coroutineContext.isActive) {
+                            val pendingAfter = pendingCountFn()
+                            if (pendingAfter < pendingBefore) {
+                                madeProgressInLastBatch = true
+                                continue
+                            }
+                        }
+                        madeProgressInLastBatch = false
+                        break
+                    }
+                }
             }
-            cleanupStagedUploads()
-            val decision = decide(outcome, runAttemptCount, MAX_ATTEMPTS)
-            recordOutcome(prefs, decision, System.currentTimeMillis())
+
+            val decision = if (budgetExhaustedAfterProgress) {
+                Decision.SUCCESS
+            } else {
+                decide(lastOutcome, runAttemptCount, MAX_ATTEMPTS)
+            }
+            recordOutcome(prefs, decision, clockMsFn())
 
             when (decision) {
                 Decision.SUCCESS -> {
-                    SyncLogger.log(applicationContext, "syncBatch succeeded")
-                    Log.i(TAG, "syncBatch complete (batch=$batchSize, timeout=${timeoutSecs}s)")
+                    if (budgetExhaustedAfterProgress) {
+                        val isPeriodic = tags.contains(SyncScheduler.PERIODIC_WORK_TAG)
+                        SyncScheduler.enqueueContinuation(applicationContext, isPeriodic = isPeriodic)
+                        SyncLogger.log(
+                            applicationContext,
+                            "syncBatch budget spent after $batchesRun batches ($totalUploaded uploaded, $totalEventsSent events); continuation enqueued"
+                        )
+                    } else {
+                        SyncLogger.log(
+                            applicationContext,
+                            "syncBatch succeeded ($batchesRun batches, $totalUploaded uploaded, $totalEventsSent events)"
+                        )
+                    }
+                    Log.i(TAG, "syncBatch complete (batches=$batchesRun, uploaded=$totalUploaded, events=$totalEventsSent)")
                     SyncNotificationHelper.cancelRepairRequired(applicationContext)
                     Result.success()
                 }
@@ -65,13 +136,13 @@ class SyncWorker(
                     Result.failure()
                 }
                 Decision.RETRY -> {
-                    SyncLogger.log(applicationContext, "syncBatch failed: ${failureText(outcome)}")
-                    Log.w(TAG, "syncBatch failed (batch=$batchSize, timeout=${timeoutSecs}s)")
+                    SyncLogger.log(applicationContext, "syncBatch failed: ${failureText(lastOutcome)}")
+                    Log.w(TAG, "syncBatch failed (batches=$batchesRun, timeout=${configuredTimeoutSecs}s)")
                     Result.retry()
                 }
                 Decision.FAILURE -> {
-                    SyncLogger.log(applicationContext, "syncBatch failed: ${failureText(outcome)}")
-                    Log.w(TAG, "syncBatch failed (batch=$batchSize, timeout=${timeoutSecs}s)")
+                    SyncLogger.log(applicationContext, "syncBatch failed: ${failureText(lastOutcome)}")
+                    Log.w(TAG, "syncBatch failed (batches=$batchesRun, timeout=${configuredTimeoutSecs}s)")
                     Result.failure()
                 }
             }
@@ -118,6 +189,15 @@ class SyncWorker(
     companion object {
         private const val TAG = "SyncWorker"
         const val MAX_ATTEMPTS = 3
+        const val BACKGROUND_BUDGET_MS = 8L * 60L * 1000L
+        const val FOREGROUND_BUDGET_MS = 60L * 60L * 1000L
+
+        internal var syncBatchFn: (Int, Int) -> SyncBatchOutcome = { timeoutSecs, batchSize ->
+            EngineHolder.syncBatchDetailed(timeoutSecs = timeoutSecs, batchSize = batchSize)
+        }
+        internal var pendingCountFn: () -> Long = { EngineHolder.countPendingUploads() }
+        internal var onCancelFn: () -> Unit = EngineHolder::setCancelFlag
+        internal var clockMsFn: () -> Long = { System.currentTimeMillis() }
 
         /**
          * Maps a batch outcome to the worker's result. AUTH_FAILED is

@@ -246,7 +246,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setSyncOnMobileData(enabled: Boolean) {
         _syncOnMobileData.value = enabled
-        SyncScheduler.setSyncOnMobileData(getApplication(), enabled)
+        val app = getApplication<Application>()
+        SyncScheduler.setSyncOnMobileData(app, enabled)
+        viewModelScope.launch(testIoDispatcher) {
+            SyncScheduler.restartImmediateSyncIfActive(app)
+        }
     }
 
     fun setAutoImportEnabled(enabled: Boolean) {
@@ -370,7 +374,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     _connectionError.value = null
                     _isConnecting.value = false
                     EngineHolder.resetFailedUploads()
-                    SyncScheduler.triggerImmediateSync(context)
+                    SyncScheduler.restartImmediateSync(context)
                     val template = EngineHolder.fetchNamingTemplate()
                     if (template.isNotBlank()) {
                         _namingTemplate.value = template
