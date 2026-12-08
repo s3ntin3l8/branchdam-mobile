@@ -128,6 +128,30 @@ public enum BranchDamKeys: String {
     /// predates `pairedServerUrl` is confirmed only on its first launch of
     /// the version that added it.
     case pairedConfirmedMigrated = "branchdam_paired_confirmed_migrated"
+
+    // "Back up everything" (iOS). Written by `ImportSettingsView` (start,
+    // cancel) and `CameraRollBackfill` through `BackfillJobStore`, read by
+    // both.
+
+    /// "running", "completed" or "cancelled"; absent before the first job.
+    case backfillState = "branchdam_backfill_state"
+    /// Identifies the current job, so a run left over from an earlier one
+    /// cannot write into it.
+    case backfillJobId = "branchdam_backfill_job_id"
+    /// Only assets created from this moment on (seconds since epoch, a
+    /// Double); 0 for the whole library.
+    case backfillFromDate = "branchdam_backfill_from_date_unix"
+    /// Assets gone through, of `backfillTotal`.
+    case backfillProcessed = "branchdam_backfill_processed_count"
+    case backfillTotal = "branchdam_backfill_total_count"
+    /// Assets that failed in this job and are not retried by it.
+    case backfillFailedCount = "branchdam_backfill_failed_count"
+    case backfillFailedIds = "branchdam_backfill_failed_ids"
+    /// A `BackfillWaitReason` raw value; empty while working.
+    case backfillWaitReason = "branchdam_backfill_wait_reason"
+    /// Creation date (seconds since epoch, a Double) of the newest asset
+    /// this job has dealt with.
+    case backfillAttemptedThrough = "branchdam_backfill_attempted_through_unix"
 }
 
 extension BranchDamKeys {

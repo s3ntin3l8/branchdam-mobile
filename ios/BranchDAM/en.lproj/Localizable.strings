@@ -255,3 +255,27 @@
 "This device isn't paired" = "This device isn't paired";
 "Pair it with a branchDAM server to detect and review RAW+JPEG pairs and edits." = "Pair it with a branchDAM server to detect and review RAW+JPEG pairs and edits.";
 "Could not open the engine with these settings." = "Could not open the engine with these settings.";
+
+/* Camera roll backfill (QrPairingView, Import settings) */
+"Existing Photos" = "Existing Photos";
+"Back up everything" = "Back up everything";
+"Only from a date" = "Only from a date";
+"From date" = "From date";
+"Back up your camera roll?" = "Back up your camera roll?";
+"Start Backup" = "Start Backup";
+"Photos and videos that are not backed up yet are queued for upload. Originals stored only in iCloud are downloaded first. Nothing in your photo library is changed." = "Photos and videos that are not backed up yet are queued for upload. Originals stored only in iCloud are downloaded first. Nothing in your photo library is changed.";
+"Cancel Backup" = "Cancel Backup";
+"%lld of %lld processed" = "%1$lld of %2$lld processed";
+"Backup queued: %lld of %lld processed" = "Backup queued: %1$lld of %2$lld processed";
+"Backup cancelled: %lld of %lld processed" = "Backup cancelled: %1$lld of %2$lld processed";
+"%lld failed" = "%lld failed";
+"Photo access is limited: only the photos you selected will be backed up." = "Photo access is limited: only the photos you selected will be backed up.";
+"Allow photo access in the Settings app to back up your camera roll." = "Allow photo access in the Settings app to back up your camera roll.";
+"Waiting for uploads to finish before copying more." = "Waiting for uploads to finish before copying more.";
+"Waiting: failed uploads fill the staging space. Retry them on the Sync tab." = "Waiting: failed uploads fill the staging space. Retry them on the Sync tab.";
+"Waiting for free storage space." = "Waiting for free storage space.";
+"Waiting for Wi-Fi. Turn on Sync on Mobile Data to continue now." = "Waiting for Wi-Fi. Turn on Sync on Mobile Data to continue now.";
+"Waiting for a network connection." = "Waiting for a network connection.";
+"Waiting for the sync engine. Pair this device if you haven't." = "Waiting for the sync engine. Pair this device if you haven't.";
+"Waiting for photo access." = "Waiting for photo access.";
+"Paused. Continues while the app is open." = "Paused. Continues while the app is open.";

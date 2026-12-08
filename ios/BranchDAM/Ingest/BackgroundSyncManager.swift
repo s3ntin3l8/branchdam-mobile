@@ -55,11 +55,25 @@ public class BackgroundSyncManager: @unchecked Sendable {
     }
 
     /// Runs after every sync batch, immediate or background: reaps the
-    /// staged card copies whose uploads have completed, as Android does
-    /// after each batch. Injectable so a test can assert the call site,
+    /// staged card and camera-roll copies whose uploads have completed, as
+    /// Android does after each batch. Injectable so a test can assert the call site,
     /// not just the helper. Read once per sync, on the calling thread.
     var afterBatchSweep: @Sendable () -> Void = {
         _ = AppleOtgStaging.sweepAfterSync()
+        PhotoKitObserver.sweepUploadedCopies(statuses: BranchDamCoreBridge.shared.loadAllMediaStatuses())
+    }
+
+    /// Continues an unfinished camera-roll backfill after the background
+    /// drain. Calls `completion` when there is nothing more to do (at once
+    /// when no backfill is running) and returns what stops it on expiry.
+    var continueBackfill: @Sendable (_ completion: @escaping @Sendable () -> Void) -> @Sendable () -> Void = { completion in
+        CameraRollBackfill.shared.continueInBackground(completion: completion)
+    }
+
+    /// Wakes a backfill that may be waiting: for uploads to make room, or
+    /// for a network it may use.
+    var wakeBackfill: @Sendable () -> Void = {
+        CameraRollBackfill.shared.resumeIfAppActive()
     }
 
     /// Schedules the next background sync run. Injectable (internal, so
@@ -128,12 +142,14 @@ public class BackgroundSyncManager: @unchecked Sendable {
     private var pathReported = false
     private var pathIsExpensive = false
     private var pathUsesCellular = false
+    private var pathUnsatisfied = false
 
     // Uploads run inside the Go engine (its own net/http client, driven
     // by syncBatchOutcome); there is no background URLSession. The one this
     // class used to create was never used for any transfer.
     private init() {
         pathMonitor.pathUpdateHandler = { [weak self] path in
+            self?.setOffline(path.status == .unsatisfied)
             let expensive = path.isExpensive
             let cellular = path.usesInterfaceType(.cellular)
             self?.updatePath(isExpensive: expensive, usesCellular: cellular)
@@ -151,6 +167,19 @@ public class BackgroundSyncManager: @unchecked Sendable {
         }
     }
 
+    func setOffline(_ offline: Bool) {
+        pathLock.lock()
+        pathUnsatisfied = offline
+        pathLock.unlock()
+    }
+
+    /// Whether the last reported path has no connection at all.
+    var isOffline: Bool {
+        pathLock.lock()
+        defer { pathLock.unlock() }
+        return pathUnsatisfied
+    }
+
     func updatePath(isExpensive: Bool, usesCellular: Bool) {
         pathLock.lock()
         pathIsExpensive = isExpensive
@@ -160,6 +189,8 @@ public class BackgroundSyncManager: @unchecked Sendable {
 
         if !shouldAllowImmediateSync(isOnCellular: Self.isMobileData(isExpensive: isExpensive, usesCellular: usesCellular)) {
             cancelSync()
+        } else {
+            wakeBackfill()
         }
     }
 
@@ -227,8 +258,14 @@ public class BackgroundSyncManager: @unchecked Sendable {
     /// Drains the upload queue in batches. Only one drain runs at a time;
     /// triggers while a drain is active attach their completion to it.
     /// [isOnCellular] defaults to the measured network path; tests pass it
-    /// explicitly.
-    public func triggerImmediateSync(isOnCellular: Bool? = nil, completion: (@Sendable (Bool) -> Void)? = nil) {
+    /// explicitly. [holdsBackgroundTask] is false for a caller that is
+    /// already inside a `BGProcessingTask`, whose expiry cancels the drain:
+    /// the short `UIApplication` background task must not cut it off.
+    public func triggerImmediateSync(
+        isOnCellular: Bool? = nil,
+        holdsBackgroundTask: Bool = true,
+        completion: (@Sendable (Bool) -> Void)? = nil
+    ) {
         let initialCellular = isOnCellular ?? self.isOnCellular
         guard shouldAllowImmediateSync(isOnCellular: initialCellular) else {
             AppleSyncLogger.shared.log("Sync skipped: on mobile data and Sync on Mobile Data is off")
@@ -255,6 +292,11 @@ public class BackgroundSyncManager: @unchecked Sendable {
         }
         activeSession = session
         sessionLock.unlock()
+
+        guard holdsBackgroundTask else {
+            startDrainLoop(session: session, queue: .global(qos: .utility))
+            return
+        }
 
         let beginBg = beginBackgroundTask
         let endBg = endBackgroundTask
@@ -377,17 +419,24 @@ public class BackgroundSyncManager: @unchecked Sendable {
             shouldStartLoop = true
         }
 
+        let backfill = ExpiringWork()
+        let continueBackfill = continueBackfill
         let expirationHandler: @Sendable () -> Void = { [weak session] in
             session?.cancel()
+            backfill.expire()
             tracker.completeOnce {
                 complete(false)
                 scheduleNext(true)
             }
         }
         session.addBackgroundFinish { workRemains in
-            tracker.completeOnce {
-                complete(true)
-                scheduleNext(workRemains)
+            backfill.start {
+                continueBackfill {
+                    tracker.completeOnce {
+                        complete(true)
+                        scheduleNext(workRemains)
+                    }
+                }
             }
         }
         sessionLock.unlock()
@@ -411,6 +460,7 @@ public class BackgroundSyncManager: @unchecked Sendable {
         let runBatch = runSyncBatch
         let pendingCount = countPendingUploads
         let sweep = afterBatchSweep
+        let wake = wakeBackfill
 
         queue.async { [weak self] in
             var anySent = false
@@ -468,6 +518,9 @@ public class BackgroundSyncManager: @unchecked Sendable {
             }
 
             onExit?()
+            if anySent {
+                wake()
+            }
 
             let (immediateCompletions, backgroundFinishes) = session.takeCallbacks()
             for completion in immediateCompletions {
@@ -601,6 +654,37 @@ private final class ForegroundBackgroundTaskTracker: @unchecked Sendable {
         lock.unlock()
 
         endTask(id)
+    }
+}
+
+/// Work started partway through a background task: not started once the
+/// task has expired, and stopped when it expires.
+private final class ExpiringWork: @unchecked Sendable {
+    private let lock = NSLock()
+    private var expired = false
+    private var stop: (@Sendable () -> Void)?
+
+    func start(_ work: () -> @Sendable () -> Void) {
+        lock.lock()
+        let skip = expired
+        lock.unlock()
+        guard !skip else { return }
+
+        let stopper = work()
+
+        lock.lock()
+        stop = stopper
+        let expiredMeanwhile = expired
+        lock.unlock()
+        if expiredMeanwhile { stopper() }
+    }
+
+    func expire() {
+        lock.lock()
+        expired = true
+        let stopper = stop
+        lock.unlock()
+        stopper?()
     }
 }
 

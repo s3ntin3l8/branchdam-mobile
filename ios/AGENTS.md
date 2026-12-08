@@ -59,6 +59,13 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
 - **Staged media** lives in `Application Support/staged_media` (`PhotoKitObserver.stagedMediaDirectory`) with
   `isExcludedFromBackup = true` (#309); `PhotoKitObserver.pruneStagedMediaDirectories` also sweeps the legacy
   `Caches/staged_media` directory and removes it once empty.
+- **Camera-roll backfill** ("Back up everything", `Ingest/CameraRollBackfill.swift`, job state in
+  `BranchDamKeys.backfill*`) imports the library oldest first through `AppleCameraRollImportNotifier` and only reads
+  PhotoKit. Before copying it checks the mobile-data setting and `BackfillLimits` (staged copies awaiting upload, free
+  space); an unreadable status map pauses it. It runs in the foreground and, after the drain, inside the same
+  `BGProcessingTask`. `PhotoKitObserver.sweepUploadedCopies` runs after every sync batch and deletes only staged copies
+  whose upload row is `COMPLETED`/`OFFLOADED`; an import deletes the copy it just staged when the core deduplicated it.
+  Never delete other unreferenced staged files outside the 7-day prune: another import may not have enqueued yet.
 - **Camera-roll observation** advances its persisted position (PhotoKit change token, else a creation-date cursor)
   only after new assets are staged in the core's `pending_import` table.
 

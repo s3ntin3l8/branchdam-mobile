@@ -95,6 +95,10 @@ public protocol PendingImportEngine: AnyObject, Sendable {
     /// The upload status of [localID]; "NOT_ENQUEUED" when the engine
     /// doesn't know it, nil when it could not be read.
     func mediaStatus(localID: String) -> String?
+    /// Every upload status, keyed by local ID and by staged path (among
+    /// others); nil when it could not be read (which is not "nothing
+    /// queued").
+    func allMediaStatuses() -> [String: String]?
 }
 
 /// Upload statuses as the core reports them (`queue.GetMediaStatus`).
@@ -225,6 +229,10 @@ extension BranchDamCoreBridge: PendingImportEngine {
 
     public func mediaStatus(localID: String) -> String? {
         loadMediaStatus(localID: localID)
+    }
+
+    public func allMediaStatuses() -> [String: String]? {
+        loadAllMediaStatuses()
     }
 }
 

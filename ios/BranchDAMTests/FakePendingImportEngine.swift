@@ -20,6 +20,9 @@ final class FakePendingImportEngine: PendingImportEngine, @unchecked Sendable {
     var statusOverrides = [String: String]()
     /// Status reads fail (nil), as when the engine isn't open.
     var failStatusReads = false
+    /// Local IDs whose bytes the core already has: enqueueing succeeds but
+    /// no upload row references the staged path.
+    var deduplicated = Set<String>()
     var clock: Int64 = 1_000
 
     func stagePendingImport(_ item: PendingImportItem) -> PendingImportStageResult {
@@ -73,15 +76,42 @@ final class FakePendingImportEngine: PendingImportEngine, @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         log.append("enqueue:\(localID)")
         enqueued.append((localPath, localID))
-        if enqueueResult > 0 { statusOverrides.removeValue(forKey: localID) }
+        if enqueueResult > 0 {
+            statusOverrides.removeValue(forKey: localID)
+            statusOverrides.removeValue(forKey: localPath)
+        }
         return enqueueResult
     }
 
     func mediaStatus(localID: String) -> String? {
         lock.lock(); defer { lock.unlock() }
         if failStatusReads { return nil }
-        if let status = statusOverrides[localID] { return status }
-        return enqueueResult > 0 && enqueued.contains(where: { $0.localID == localID }) ? "PENDING" : "NOT_ENQUEUED"
+        return statuses()[localID] ?? "NOT_ENQUEUED"
+    }
+
+    func allMediaStatuses() -> [String: String]? {
+        lock.lock(); defer { lock.unlock() }
+        return failStatusReads ? nil : statuses()
+    }
+
+    /// Marks every queued upload COMPLETED, by local ID and by staged path.
+    func completeUploads() {
+        lock.lock(); defer { lock.unlock() }
+        for key in statuses().keys {
+            statusOverrides[key] = "COMPLETED"
+        }
+    }
+
+    /// lock held.
+    private func statuses() -> [String: String] {
+        var map = [String: String]()
+        if enqueueResult > 0 {
+            for row in enqueued {
+                map[row.localID] = "PENDING"
+                if !deduplicated.contains(row.localID) { map[row.localPath] = "PENDING" }
+            }
+        }
+        return map.merging(statusOverrides) { _, override in override }
     }
 }
 
@@ -93,6 +123,16 @@ struct FakeAssetStager: AssetStager {
     var livePhotos: Set<String> = []
     /// Live Photos whose motion track fails to stage.
     var failingVideos: Set<String> = []
+    /// When set, staging writes a real file here instead of faking a path.
+    var directory: URL? = nil
+    var fileBytes = 16
+
+    private func staged(_ name: String) -> String {
+        guard let directory else { return "/staged/\(name)" }
+        let url = directory.appendingPathComponent(name)
+        FileManager.default.createFile(atPath: url.path, contents: Data(count: fileBytes))
+        return url.path
+    }
 
     func stagePairedVideo(localIdentifier: String, completion: @escaping @Sendable (PairedVideoStaging) -> Void) {
         guard livePhotos.contains(localIdentifier) else {
@@ -104,14 +144,14 @@ struct FakeAssetStager: AssetStager {
             return
         }
         let safe = localIdentifier.replacingOccurrences(of: "/", with: "_")
-        completion(.staged(StagedResource(path: "/staged/\(safe)_pairedVideo.mov", filename: "IMG_LIVE.MOV")))
+        completion(.staged(StagedResource(path: staged("\(safe)_pairedVideo.mov"), filename: "IMG_LIVE.MOV")))
     }
 
     func stage(localIdentifier: String, filename: String, completion: @escaping @Sendable (String?) -> Void) {
         if failing.contains(localIdentifier) {
             completion(nil)
         } else {
-            completion("/staged/\(localIdentifier.replacingOccurrences(of: "/", with: "_"))_\(filename)")
+            completion(staged("\(localIdentifier.replacingOccurrences(of: "/", with: "_"))_\(filename)"))
         }
     }
 }

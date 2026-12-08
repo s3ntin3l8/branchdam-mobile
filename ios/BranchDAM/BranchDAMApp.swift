@@ -49,6 +49,12 @@ struct BranchDAMApp: App {
                 }
             }
             .preferredColorScheme(resolvedColorScheme)
+            // Picks up an unfinished camera-roll backfill, on launch and on
+            // every return to the foreground.
+            .onAppear { CameraRollBackfill.shared.resumeIfAppActive() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                CameraRollBackfill.shared.resume()
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             // The background sync task only runs if one is scheduled;
