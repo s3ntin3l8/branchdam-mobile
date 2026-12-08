@@ -694,7 +694,7 @@ final class BackgroundSyncManagerTests: XCTestCase {
         XCTAssertEqual(calls.calls, ["batch(1)", "batch(2)"])
     }
 
-    func testForegroundDrainEndsBackgroundTaskOnExpirationAndNormalExit() {
+    func testForegroundDrainEndsBackgroundTaskOnExpiration() {
         let manager = BackgroundSyncManager.shared
         let savedBatch = manager.runSyncBatch
         let savedSweep = manager.afterBatchSweep
@@ -790,6 +790,40 @@ final class BackgroundSyncManagerTests: XCTestCase {
         }
 
         waitForRunningTime(for: [done], timeout: 15.0)
+    }
+
+    func testUnreportedNetworkPathFailsClosedUntilPathUpdate() {
+        let manager = BackgroundSyncManager.shared
+        let savedBatch = manager.runSyncBatch
+        let savedSweep = manager.afterBatchSweep
+        defer {
+            manager.runSyncBatch = savedBatch
+            manager.afterBatchSweep = savedSweep
+            manager.updatePath(isExpensive: false, usesCellular: false)
+        }
+
+        manager.syncOnMobileData = false
+        manager.resetReportedPathForTesting()
+        XCTAssertTrue(manager.isOnCellular)
+
+        let calls = SyncCallRecorder()
+        manager.runSyncBatch = { _, _ in
+            calls.record("batch")
+            return .success(uploaded: 1, eventsSent: 0)
+        }
+        manager.afterBatchSweep = {}
+
+        let finished = expectation(description: "unreported path sync skipped")
+        manager.triggerImmediateSync(isOnCellular: nil) { uploaded in
+            XCTAssertFalse(uploaded)
+            finished.fulfill()
+        }
+        waitForRunningTime(for: [finished], timeout: 15.0)
+
+        XCTAssertTrue(calls.calls.isEmpty)
+
+        manager.updatePath(isExpensive: false, usesCellular: false)
+        XCTAssertFalse(manager.isOnCellular)
     }
 }
 

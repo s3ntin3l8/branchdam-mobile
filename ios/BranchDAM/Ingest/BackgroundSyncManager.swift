@@ -180,6 +180,14 @@ public class BackgroundSyncManager: @unchecked Sendable {
         return Self.isMobileData(isExpensive: pathIsExpensive, usesCellular: pathUsesCellular)
     }
 
+    func resetReportedPathForTesting() {
+        pathLock.lock()
+        pathReported = false
+        pathIsExpensive = false
+        pathUsesCellular = false
+        pathLock.unlock()
+    }
+
     private func readBatchSize() -> Int {
         let stored = UserDefaults.standard.object(forKey: BranchDamKeys.uploadBatchSize.rawValue) as? Int
         return stored ?? Self.defaultBatchSize
