@@ -296,7 +296,12 @@ internal object MediaIntakeScanner {
             }
             val queueId = enqueue(item)
             if (queueId > 0L) {
-                passBudget?.recordStaged(item.sizeBytes)
+                if (item.sizeBytes > 0L) {
+                    passBudget?.recordStaged(item.sizeBytes)
+                } else {
+                    // Some providers report SIZE=0; re-measure actual staged bytes so the cap holds.
+                    passBudget?.refreshAndCheckRoom(0L)
+                }
                 return NewMediaIntake.Outcome.ENQUEUED
             }
             val stillHasRoom = hasStagingBudget?.invoke(item)
@@ -325,11 +330,11 @@ internal object MediaIntakeScanner {
         } catch (_: Throwable) {
             emptyList()
         }
-        val candidateItems = (recentImages + newItems).distinctBy { it.id }
-        val newItemIds = newItems.mapTo(mutableSetOf()) { it.id }
+        val candidateItems = (recentImages + newItems).distinctBy { it.contentUri }
+        val newItemUris = newItems.mapTo(mutableSetOf()) { it.contentUri }
 
         val pairs = PairDetector.findPairs(candidateItems).filter { pair ->
-            (pair.masterRaw.id in newItemIds || pair.derivativeJpeg.id in newItemIds) &&
+            (pair.masterRaw.contentUri in newItemUris || pair.derivativeJpeg.contentUri in newItemUris) &&
                 (pair.masterRaw.contentUri to pair.derivativeJpeg.contentUri) !in proposedLineagePairs
         }
         if (pairs.isNotEmpty()) {

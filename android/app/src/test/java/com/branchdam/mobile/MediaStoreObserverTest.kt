@@ -187,19 +187,20 @@ class MediaStoreObserverBackupFoldersTest {
     }
 
     @Test
-    fun enablingFolderQueuesItsNextCaptureWithoutBackfillingUnscannedItems() {
+    fun enablingFolderQueuesOverlapAndNewItemsWithoutBackfillingOlderMedia() {
         ImportConfirmationNotifier.setAutoImportEnabled(context, true)
         BackupFolderPrefs.setEnabled(prefs, "Download", true)
         val enabledAt = BackupFolderPrefs.read(prefs).getValue("Download")
         val cursorSec = enabledAt / 1000L
         prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, cursorSec).commit()
-        val older = Row(1, "Download", enabledAt - 1, isVideo = true, addedUnix = cursorSec - 200_000L)
-        val newer = Row(2, "Download", enabledAt + 1, isVideo = true, addedUnix = cursorSec + 1L)
-        rows += listOf(older, newer)
+        val tooOld = Row(1, "Download", enabledAt - 200_000_000L, isVideo = true, addedUnix = cursorSec - 200_000L)
+        val withinOverlap = Row(2, "Download", enabledAt - 1, isVideo = true, addedUnix = cursorSec - 60L)
+        val newer = Row(3, "Download", enabledAt + 1, isVideo = true, addedUnix = cursorSec + 1L)
+        rows += listOf(tooOld, withinOverlap, newer)
         scan()
 
-        assertEquals(listOf(newer.localId), enqueued)
-        assertFalse(ImportConfirmationNotifier.isItemSuppressed(older.localId))
+        assertEquals(listOf(withinOverlap.localId, newer.localId), enqueued)
+        assertFalse(ImportConfirmationNotifier.isItemSuppressed(tooOld.localId))
     }
 
     @Test
