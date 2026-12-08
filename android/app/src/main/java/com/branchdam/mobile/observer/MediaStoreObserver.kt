@@ -176,14 +176,16 @@ class MediaStoreObserver(
 
     /**
      * Queries MediaStore for recent images and videos and records each
-     * new item's intent -- an upload-queue row (auto-import) or a
+     * eligible item's intent -- an upload-queue row (auto-import) or a
      * pending_import row awaiting the user's answer -- BEFORE the scan
      * cursor moves past it (see [NewMediaIntake]). Items the user skipped
      * are not offered again. Then runs the lineage pipeline. Runs on
      * [Dispatchers.IO] because the caller's [scope] is bounded there.
      */
     @VisibleForTesting
-    internal suspend fun scanAndEnqueueNewMedia() {
+    internal suspend fun scanAndEnqueueNewMedia(
+        enqueue: (MediaItem) -> Long = { UploadStaging.enqueue(context, it) },
+    ) {
         val autoImport = ImportConfirmationNotifier.getAutoImportEnabled(context)
         val pendingIds = if (autoImport) {
             EngineHolder.listPendingImports()?.mapTo(mutableSetOf()) { it.localId } ?: return
@@ -193,6 +195,7 @@ class MediaStoreObserver(
         val minTimestamp = lastScannedTimestamp.get()
         val images = MediaScanner.queryRecentImages(context, minDateTakenUnix = minTimestamp * 1000L)
         val videos = MediaScanner.queryRecentVideos(context, minDateTakenUnix = minTimestamp * 1000L)
+        val backupFolders = BackupFolderPrefs.read(prefs)
 
         val result = NewMediaIntake.commit(
             startCursor = minTimestamp,
@@ -201,8 +204,9 @@ class MediaStoreObserver(
                 // A rescan can see an already-offered item after auto-import is enabled.
                 // Leave that item with the confirmation action, which may be in flight.
                 if (item.contentUri in pendingIds) NewMediaIntake.Outcome.ALREADY_DECIDED
-                else persistIntent(item, autoImport)
+                else persistIntent(item, autoImport, enqueue)
             },
+            isEligible = { BackupFolderPrefs.admitsNewCapture(backupFolders, it) },
             saveCursor = { cursor ->
                 lastScannedTimestamp.set(cursor)
                 prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_SCANNED_TIMESTAMP, cursor).apply()
@@ -230,7 +234,7 @@ class MediaStoreObserver(
         // items and those awaiting a confirmation action.
         val newItems = result.enqueued + result.staged
         if (newItems.isNotEmpty()) {
-            runLineageDetection(newItems)
+            runLineageDetection(newItems, backupFolders)
         }
     }
 
@@ -241,14 +245,18 @@ class MediaStoreObserver(
      * nor allowed to stall the cursor. Without auto-import it is staged
      * for the confirmation notification.
      */
-    private fun persistIntent(item: MediaItem, autoImport: Boolean): NewMediaIntake.Outcome {
+    private fun persistIntent(
+        item: MediaItem,
+        autoImport: Boolean,
+        enqueue: (MediaItem) -> Long,
+    ): NewMediaIntake.Outcome {
         if (autoImport) {
             if (ImportConfirmationNotifier.isItemSuppressed(item.contentUri)) {
                 return NewMediaIntake.Outcome.ALREADY_DECIDED
             }
             // Reads the original bytes where the platform allows it; a
             // location-redacted copy is never reclaimable (#303).
-            val queueId = UploadStaging.enqueue(context, item)
+            val queueId = enqueue(item)
             if (queueId > 0L) return NewMediaIntake.Outcome.ENQUEUED
         }
         return when (ImportConfirmationNotifier.stagePendingItem(item)) {
@@ -258,10 +266,11 @@ class MediaStoreObserver(
         }
     }
 
-    private fun runLineageDetection(newItems: List<MediaItem>) {
-        // Query recent images to allow cross-batch companion pairing (e.g. RAW uploaded after companion JPEG).
+    private fun runLineageDetection(newItems: List<MediaItem>, backupFolders: Map<String, Long>) {
+        // Look for eligible companions across scan batches. This query only creates lineage edges.
         val recentImages = try {
             MediaScanner.queryRecentImages(context, minDateTakenUnix = 0, limit = 100)
+                .filter { BackupFolderPrefs.admitsNewCapture(backupFolders, it) }
         } catch (_: Throwable) {
             emptyList()
         }

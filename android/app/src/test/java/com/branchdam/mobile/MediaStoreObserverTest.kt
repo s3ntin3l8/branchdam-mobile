@@ -1,14 +1,37 @@
 package com.branchdam.mobile
 
+import android.app.Application
+import android.content.ContentResolver
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.SharedPreferences
+import android.database.MatrixCursor
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.branchdam.mobile.observer.BackupFolderPrefs
 import com.branchdam.mobile.observer.MediaStoreObserver
+import com.branchdam.mobile.service.ImportConfirmationNotifier
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * Tests for MediaStoreObserver structural contract. With
@@ -18,9 +41,6 @@ import org.mockito.kotlin.whenever
  * MediaStoreObserver with a mock Context and verify its public
  * surface.
  *
- * The observer's full lifecycle (register, onChange,
- * scanAndEnqueueNewMedia) requires a real ContentResolver backed
- * by a real ContentProvider, which is not available in unit tests.
  * These tests verify the structural contract: the observer is
  * constructable, its public methods exist with the correct
  * signatures, and the singleton is stable.
@@ -86,5 +106,122 @@ class MediaStoreObserverTest {
         val field = observer.javaClass.getDeclaredField("context")
         field.isAccessible = true
         assertEquals(context, field.get(observer))
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class MediaStoreObserverBackupFoldersTest {
+    private lateinit var context: Context
+    private lateinit var prefs: SharedPreferences
+    private lateinit var observer: MediaStoreObserver
+    private val rows = mutableListOf<Row>()
+    private val enqueued = mutableListOf<String>()
+
+    @Before
+    fun setUp() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        WorkManagerTestInitHelper.initializeTestWorkManager(app, Configuration.Builder().build())
+        EngineHolder.mockPendingImports.clear()
+
+        val resolver: ContentResolver = mock()
+        context = object : ContextWrapper(app) {
+            override fun getContentResolver(): ContentResolver = resolver
+        }
+        prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_SCANNED_TIMESTAMP, 0).apply()
+        observer = MediaStoreObserver(context, Handler(Looper.getMainLooper()))
+
+        for (uri in listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)) {
+            whenever(resolver.query(eq(uri), any(), any<Bundle>(), anyOrNull())).thenAnswer { invocation ->
+                val minimum = invocation.getArgument<Bundle>(2)
+                    .getStringArray("android:query-arg-sql-selection-args")!!.single().toLong()
+                MatrixCursor(invocation.getArgument<Array<String>>(1)).apply {
+                    for (row in rows.filter { it.uri == uri && it.takenMillis > minimum }) {
+                        val values = listOf(
+                            row.id, "IMG_${row.id}", "/storage/${row.folder}/IMG_${row.id}",
+                            row.mimeType, 100L, row.takenMillis, row.folder,
+                        )
+                        addRow(if (row.isVideo) values else values + 0)
+                    }
+                }
+            }
+        }
+    }
+
+    @After
+    fun tearDown() {
+        observer.unregister()
+        EngineHolder.mockPendingImports.clear()
+    }
+
+    @Test
+    fun defaultAutoImportQueuesCameraAndAdvancesPastExcludedItems() {
+        ImportConfirmationNotifier.setAutoImportEnabled(context, true)
+        val excluded = Row(1, "Download", 1000, isVideo = true)
+        rows += excluded
+        scan()
+
+        assertTrue(enqueued.isEmpty())
+        assertTrue(ImportConfirmationNotifier.getPendingItems().isEmpty())
+        assertFalse(ImportConfirmationNotifier.isItemSuppressed(excluded.localId))
+        assertEquals(1L, prefs.getLong(BranchDamKeys.OBSERVER_LAST_SCANNED_TIMESTAMP, 0))
+
+        val camera = Row(2, "Camera", 2000)
+        rows += camera
+        scan()
+
+        assertEquals(listOf(camera.localId), enqueued)
+    }
+
+    @Test
+    fun defaultConfirmationOffersOnlyCamera() {
+        val camera = Row(1, "Camera", 1000)
+        val excluded = Row(2, "Messages", 2000)
+        rows += listOf(camera, excluded)
+        scan()
+
+        assertTrue(enqueued.isEmpty())
+        assertEquals(listOf(camera.localId), ImportConfirmationNotifier.getPendingItems().map { it.localId })
+        assertEquals(setOf(camera.localId), ImportConfirmationNotifier.announcedIds(context))
+        assertFalse(ImportConfirmationNotifier.isItemSuppressed(excluded.localId))
+    }
+
+    @Test
+    fun enablingFolderQueuesItsNextCaptureWithoutBackfillingUnscannedItems() {
+        ImportConfirmationNotifier.setAutoImportEnabled(context, true)
+        BackupFolderPrefs.setEnabled(prefs, "Download", true)
+        val enabledAt = BackupFolderPrefs.read(prefs).getValue("Download")
+        val older = Row(1, "Download", enabledAt - 1, isVideo = true)
+        val newer = Row(2, "Download", enabledAt + 1, isVideo = true)
+        rows += listOf(older, newer)
+        scan()
+
+        assertEquals(listOf(newer.localId), enqueued)
+        assertFalse(ImportConfirmationNotifier.isItemSuppressed(older.localId))
+    }
+
+    @Test
+    fun emptySelectionExcludesCamera() {
+        BackupFolderPrefs.setEnabled(prefs, "Camera", false)
+        rows += Row(1, "Camera", 1000)
+        scan()
+
+        assertTrue(enqueued.isEmpty())
+        assertTrue(ImportConfirmationNotifier.getPendingItems().isEmpty())
+        assertEquals(1L, prefs.getLong(BranchDamKeys.OBSERVER_LAST_SCANNED_TIMESTAMP, 0))
+    }
+
+    private fun scan() = runBlocking {
+        observer.scanAndEnqueueNewMedia { item ->
+            enqueued += item.contentUri
+            1L
+        }
+    }
+
+    private data class Row(val id: Long, val folder: String, val takenMillis: Long, val isVideo: Boolean = false) {
+        val mimeType get() = if (isVideo) "video/mp4" else "image/jpeg"
+        val uri get() = if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val localId get() = "$uri/$id"
     }
 }

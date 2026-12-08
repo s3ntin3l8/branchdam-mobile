@@ -139,6 +139,9 @@ object BranchDamKeys {
      */
     const val NO_GALLERY_FOLDERS_SELECTED = "branchdam_no_gallery_folders_selected"
 
+    /** Selected backup folders and their activation times, stored as a JSON object. */
+    const val BACKUP_FOLDERS = "branchdam_backup_folders"
+
     /**
      * Whether the user has completed the onboarding flow.
      */

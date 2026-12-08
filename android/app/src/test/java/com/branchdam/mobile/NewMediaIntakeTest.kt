@@ -8,8 +8,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The scan cursor may only move past an item once that item's intent
- * (upload-queue row or pending_import row) is persisted.
+ * The scan cursor can advance past eligible items once their intent is
+ * persisted or already decided, and past ineligible items without a write.
  */
 class NewMediaIntakeTest {
 
@@ -98,6 +98,27 @@ class NewMediaIntakeTest {
         assertEquals(1_020L, result.cursor)
         assertTrue(result.staged.isEmpty())
         assertEquals(listOf(2L), result.enqueued.map { it.id })
+    }
+
+    @Test
+    fun testIneligibleItemsAdvanceTheCursorWithoutPersistingIntent() {
+        val eligible = item(1, 1L)
+        val ineligible = item(2, 2L)
+        val persisted = mutableListOf<MediaItem>()
+        val saved = mutableListOf<Long>()
+        val result = NewMediaIntake.commit(
+            startCursor = 0L,
+            scanned = listOf(ineligible, eligible),
+            persist = { persisted += it; Outcome.ENQUEUED },
+            saveCursor = { saved += it },
+            isEligible = { it == eligible },
+        )
+
+        assertEquals(listOf(eligible), persisted)
+        assertEquals(listOf(eligible), result.enqueued)
+        assertTrue(result.staged.isEmpty())
+        assertEquals(2L, result.cursor)
+        assertEquals(listOf(2L), saved)
     }
 
     @Test
