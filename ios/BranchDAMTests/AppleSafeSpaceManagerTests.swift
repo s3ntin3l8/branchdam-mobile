@@ -63,6 +63,54 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
         assertAssetKept(afterApproval: nil)
     }
 
+    func testDeleteApprovedKeepsChangedAssetAndDeletesRestOfBatch() {
+        let changedID = "changed-live-photo"
+        let unchangedIDs = ["first", "last"]
+        let livePhoto = snapshot([.photo, .pairedVideo])
+        let approvals = [unchangedIDs[0], changedID, unchangedIDs[1]].compactMap { id -> ReclaimAssetApproval? in
+            let decision = AppleSafeSpaceManager.decideReclaim(
+                localId: id,
+                engineReclaimHandler: passingGate,
+                snapshotHandler: { _ in id == changedID ? livePhoto : self.original }
+            )
+            guard case .delete(let approval) = decision else {
+                XCTFail("Expected approval for \(id)")
+                return nil
+            }
+            return approval
+        }
+        let keptResourceIDs = [changedID, changedID + AssetResourcePlan.pairedVideoSuffix]
+        var deletedIDs = [String]()
+        var changeCount = 0
+        let result = AppleSafeSpaceManager.deleteApproved(
+            approvals,
+            performChanges: { changes in
+                changeCount += 1
+                changes()
+                for id in keptResourceIDs {
+                    XCTAssertTrue(self.isOffloaded(id), "Rollback must wait until the change block returns")
+                }
+            },
+            readAsset: { id -> (String, ReclaimAssetSnapshot)? in
+                XCTAssertEqual(changeCount, 1)
+                return (id, self.original)
+            },
+            deleteAssets: { deletedIDs = $0 }
+        )
+
+        XCTAssertEqual(changeCount, 1)
+        XCTAssertEqual(result.deleted, 2)
+        XCTAssertEqual(result.kept, 1)
+        XCTAssertNil(result.failure)
+        XCTAssertEqual(deletedIDs, unchangedIDs)
+        for id in keptResourceIDs {
+            XCTAssertFalse(isOffloaded(id))
+        }
+        for id in unchangedIDs {
+            XCTAssertTrue(isOffloaded(id))
+        }
+    }
+
     private func assertAssetKept(afterApproval current: ReclaimAssetSnapshot?, file: StaticString = #filePath, line: UInt = #line) {
         let id = "changed-asset"
         var snapshot: ReclaimAssetSnapshot? = original

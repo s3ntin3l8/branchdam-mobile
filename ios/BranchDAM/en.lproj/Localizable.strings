@@ -133,6 +133,7 @@
 "It has no verified copy on the server, or changed since its backup" = "It has no verified copy on the server, or changed since its backup";
 "It could not be checked. Try again later" = "It could not be checked. Try again later";
 "Deletion was cancelled or failed" = "Deletion was cancelled or failed";
+"The photo or video changed or could no longer be read" = "The photo or video changed or could no longer be read";
 
 /* Settings */
 "Connection" = "Connection";

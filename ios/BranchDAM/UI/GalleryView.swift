@@ -136,12 +136,15 @@ public class GalleryViewModel: ObservableObject {
             }.value
             let keptCount = result.kept + keptReasons.count
             let reason = result.kept > 0 ? AppleSafeSpaceManager.assetChangedReason : keptReasons.first
-            let kept = reason.map { ". Kept \(keptCount): \($0)" } ?? ""
+            let keptMessage = reason.map { String(localized: "Kept \(keptCount): \($0)") }
+            let kept = keptMessage.map { ". " + $0 } ?? ""
             if result.failure != nil {
                 self.batchStatusMessage = "Reclaim cancelled or failed" + kept
             } else if result.deleted > 0 {
                 self.batchStatusMessage = "Reclaimed \(result.deleted) items" + kept
                 await self.load()
+            } else if result.kept > 0 {
+                self.batchStatusMessage = keptMessage
             } else {
                 self.batchStatusMessage = "No selected items eligible for reclaim" + kept
             }

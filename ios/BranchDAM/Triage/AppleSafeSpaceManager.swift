@@ -186,16 +186,34 @@ public class AppleSafeSpaceManager {
 
     /// Re-fetch each asset inside the PhotoKit change block. Run off the main actor.
     static func deleteApproved(_ approvals: [ReclaimAssetApproval]) -> (deleted: Int, kept: Int, failure: String?) {
+        deleteApproved(
+            approvals,
+            performChanges: { try PHPhotoLibrary.shared().performChangesAndWait($0) },
+            readAsset: { localId -> (PHAsset, ReclaimAssetSnapshot)? in
+                guard let asset = fetchAsset(localId: localId),
+                      let snapshot = ReclaimAssetSnapshot(asset: asset) else { return nil }
+                return (asset, snapshot)
+            },
+            deleteAssets: { PHAssetChangeRequest.deleteAssets($0 as NSArray) }
+        )
+    }
+
+    static func deleteApproved<Asset>(
+        _ approvals: [ReclaimAssetApproval],
+        performChanges: (_ changes: @escaping () -> Void) throws -> Void,
+        readAsset: @escaping (String) -> (Asset, ReclaimAssetSnapshot)?,
+        deleteAssets: @escaping ([Asset]) -> Void
+    ) -> (deleted: Int, kept: Int, failure: String?) {
         guard !approvals.isEmpty else { return (0, 0, nil) }
-        var ready = approvals
+        var ready = [ReclaimAssetApproval]()
+        var keptIDs = [String]()
         var kept = 0
         do {
-            try PHPhotoLibrary.shared().performChangesAndWait {
-                var assets = [PHAsset]()
-                var keptIDs = [String]()
+            try performChanges {
+                var assets = [Asset]()
                 ready = approvals.filter { approval in
-                    guard let asset = fetchAsset(localId: approval.localId),
-                          ReclaimAssetSnapshot(asset: asset) == approval.snapshot else {
+                    guard let (asset, snapshot) = readAsset(approval.localId),
+                          snapshot == approval.snapshot else {
                         keptIDs.append(contentsOf: approval.ids)
                         kept += 1
                         return false
@@ -204,14 +222,14 @@ public class AppleSafeSpaceManager {
                     return true
                 }
                 if !assets.isEmpty {
-                    PHAssetChangeRequest.deleteAssets(assets as NSArray)
+                    deleteAssets(assets)
                 }
-                finishReclaim(ids: keptIDs, deleted: false)
             }
         } catch {
-            finishReclaim(ids: ready.flatMap(\.ids), deleted: false)
+            finishReclaim(ids: approvals.flatMap(\.ids), deleted: false)
             return (0, kept, error.localizedDescription)
         }
+        finishReclaim(ids: keptIDs, deleted: false)
         finishReclaim(ids: ready.flatMap(\.ids), deleted: true)
         return (ready.count, kept, nil)
     }
