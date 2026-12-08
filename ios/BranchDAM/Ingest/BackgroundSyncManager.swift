@@ -78,18 +78,39 @@ public class BackgroundSyncManager: @unchecked Sendable {
         BranchDamCoreBridge.shared.setCancelFlag()
     }
 
+    private static func onMainActorSync<T: Sendable>(_ work: @MainActor @Sendable () -> T) -> T {
+        if Thread.isMainThread {
+            return MainActor.assumeIsolated(work)
+        }
+        return DispatchQueue.main.sync {
+            MainActor.assumeIsolated(work)
+        }
+    }
+
     /// Begins a `UIApplication` background task for a foreground-started
     /// drain. Injectable for tests.
     var beginBackgroundTask: @Sendable (_ expirationHandler: @escaping @Sendable () -> Void) -> UIBackgroundTaskIdentifier = { expirationHandler in
-        UIApplication.shared.beginBackgroundTask(
-            withName: BackgroundSyncManager.syncTaskId,
-            expirationHandler: expirationHandler
-        )
+        BackgroundSyncManager.onMainActorSync {
+            UIApplication.shared.beginBackgroundTask(
+                withName: BackgroundSyncManager.syncTaskId,
+                expirationHandler: expirationHandler
+            )
+        }
     }
 
     /// Ends a `UIApplication` background task. Injectable for tests.
     var endBackgroundTask: @Sendable (UIBackgroundTaskIdentifier) -> Void = { taskID in
-        UIApplication.shared.endBackgroundTask(taskID)
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                UIApplication.shared.endBackgroundTask(taskID)
+            }
+        } else {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    UIApplication.shared.endBackgroundTask(taskID)
+                }
+            }
+        }
     }
 
     private let sessionLock = NSLock()
