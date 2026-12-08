@@ -131,6 +131,7 @@ jobs:
               - 'go.sum'
               - 'third_party/**'
               - 'scripts/build-mobile.sh'
+              - '.github/workflows/ci.yml'
 
   # Android and iOS are separate callers so that Android results (and the ELF
   # check) do not wait for a macOS runner. A platform is skipped through the
