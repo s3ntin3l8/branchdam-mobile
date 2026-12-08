@@ -149,6 +149,36 @@ object BranchDamKeys {
     /** Selected backup folders and their activation times, stored as a JSON object. */
     const val BACKUP_FOLDERS = "branchdam_backup_folders"
 
+    /** Camera roll backfill: lifecycle state (`IDLE`, `RUNNING`, `WAITING`, `COMPLETED`, `CANCELLED`). */
+    const val BACKFILL_STATE = "branchdam_backfill_state"
+
+    /** Camera roll backfill: reason the worker is waiting (`STAGING_CAP`, `LOW_SPACE`, `MISSING_MEDIA_LOCATION`, `ENGINE_NOT_READY`, or empty). */
+    const val BACKFILL_WAIT_REASON = "branchdam_backfill_wait_reason"
+
+    /** Camera roll backfill: optional "from date" filter in unix seconds (0 = all time). */
+    const val BACKFILL_FROM_DATE_UNIX = "branchdam_backfill_from_date_unix"
+
+    /** Camera roll backfill: last persisted MediaStore image `_ID`. */
+    const val BACKFILL_IMAGE_LAST_ID = "branchdam_backfill_image_last_id"
+
+    /** Camera roll backfill: snapshotted highest MediaStore image `_ID` at job start (-1 = unset). */
+    const val BACKFILL_IMAGE_MAX_ID = "branchdam_backfill_image_max_id"
+
+    /** Camera roll backfill: last persisted MediaStore video `_ID`. */
+    const val BACKFILL_VIDEO_LAST_ID = "branchdam_backfill_video_last_id"
+
+    /** Camera roll backfill: snapshotted highest MediaStore video `_ID` at job start (-1 = unset). */
+    const val BACKFILL_VIDEO_MAX_ID = "branchdam_backfill_video_max_id"
+
+    /** Camera roll backfill: number of eligible items processed so far. */
+    const val BACKFILL_PROCESSED_COUNT = "branchdam_backfill_processed_count"
+
+    /** Camera roll backfill: total eligible items snapshotted at job start. */
+    const val BACKFILL_TOTAL_COUNT = "branchdam_backfill_total_count"
+
+    /** Camera roll backfill: number of items that failed to stage/enqueue. */
+    const val BACKFILL_FAILED_COUNT = "branchdam_backfill_failed_count"
+
     /**
      * Whether the user has completed the onboarding flow.
      */

@@ -318,11 +318,12 @@ internal object MediaIntakeScanner {
         }
     }
 
-    private fun runLineageDetection(
+    internal fun runLineageDetection(
         context: Context,
         newItems: List<MediaItem>,
         selectedFolders: Set<String>,
         proposedLineagePairs: MutableSet<Pair<String, String>>,
+        extraCandidates: List<MediaItem> = emptyList(),
     ) {
         val recentImages = try {
             MediaScanner.queryRecentImages(context, minDateTakenUnix = 0, limit = 100)
@@ -330,7 +331,7 @@ internal object MediaIntakeScanner {
         } catch (_: Throwable) {
             emptyList()
         }
-        val candidateItems = (recentImages + newItems).distinctBy { it.contentUri }
+        val candidateItems = (recentImages + extraCandidates + newItems).distinctBy { it.contentUri }
         val newItemUris = newItems.mapTo(mutableSetOf()) { it.contentUri }
 
         val pairs = PairDetector.findPairs(candidateItems).filter { pair ->
@@ -352,7 +353,7 @@ internal object MediaIntakeScanner {
                 item.filePath.contains("Luminar", ignoreCase = true)
         }
         if (editDerivatives.isNotEmpty()) {
-            val edits = EditCorrelator.findInPhoneEdits(newItems, editDerivatives)
+            val edits = EditCorrelator.findInPhoneEdits(candidateItems, editDerivatives)
             EditCorrelator.registerEditLineage(edits)
         }
     }
