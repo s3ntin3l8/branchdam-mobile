@@ -257,6 +257,31 @@
     <string name="import_camera_folder_summary">Default system camera roll</string>
     <string name="import_folder_visible">Visible in Gallery</string>
     <string name="import_folder_hidden">Hidden from Gallery</string>
+    <string name="import_backfill_title">Back up existing camera roll</string>
+    <string name="import_backfill_summary">Queue existing photos and videos from your selected backup folders.</string>
+    <string name="import_backfill_button">Back up everything</string>
+    <string name="import_backfill_from_date_label">From date</string>
+    <string name="import_backfill_from_date_all">All time</string>
+    <string name="import_backfill_from_date_clear">Clear</string>
+    <string name="import_backfill_partial_access_notice">Only the photos and videos you selected can be backed up.</string>
+    <string name="import_backfill_location_permission_required">Media location permission is required so original GPS metadata is preserved.</string>
+    <string name="import_backfill_grant_permission">Grant permission</string>
+    <string name="import_backfill_confirm_title">Back up existing camera roll?</string>
+    <string name="import_backfill_confirm_body_all">Existing photos and videos in your selected backup folders will be queued for upload.</string>
+    <string name="import_backfill_confirm_body_since">Photos and videos from %1$s onward in your selected backup folders will be queued for upload.</string>
+    <string name="import_backfill_confirm_action">Start backup</string>
+    <string name="import_backfill_resume">Resume</string>
+    <string name="import_backfill_cancel">Cancel</string>
+    <string name="import_backfill_progress">%1$d / %2$d processed</string>
+    <string name="import_backfill_failed_count">%1$d failed</string>
+    <string name="import_backfill_waiting_staging_cap">Waiting for uploads to finish before staging more items</string>
+    <string name="import_backfill_waiting_low_space">Waiting for free storage space</string>
+    <string name="import_backfill_waiting_permission">Waiting for media location permission</string>
+    <string name="import_backfill_waiting_engine">Waiting for sync engine</string>
+    <string name="import_backfill_waiting_media_read">Waiting for media library access</string>
+    <string name="import_backfill_waiting_constraints">Waiting for battery and storage conditions</string>
+    <string name="import_backfill_completed">Backup complete (%1$d processed)</string>
+    <string name="import_backfill_cancelled">Backup cancelled (%1$d / %2$d processed)</string>
 
     <!-- Navigation -->
     <string name="nav_lineage">Lineage</string>

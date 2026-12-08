@@ -17,6 +17,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.util.UUID
 import java.util.concurrent.CancellationException
 
 internal typealias UploadEnqueuer = (
@@ -145,6 +146,16 @@ object UploadStaging {
     /** Total bytes currently occupied by staged files awaiting upload. */
     internal fun stagedBytes(context: Context): Long =
         stagingDir(context).listFiles().orEmpty().sumOf { if (it.isFile) it.length() else 0L }
+
+    /** Number of completed staged copies awaiting upload (excludes in-flight `.part` files). */
+    internal fun stagedCopyCount(context: Context): Int =
+        stagingDir(context).listFiles().orEmpty().count { it.isFile && !it.name.endsWith(PART_SUFFIX) }
+
+    /** Total bytes of completed staged copies awaiting upload (excludes in-flight `.part` files). */
+    internal fun stagedCopyBytes(context: Context): Long =
+        stagingDir(context).listFiles().orEmpty().sumOf {
+            if (it.isFile && !it.name.endsWith(PART_SUFFIX)) it.length() else 0L
+        }
 
     /** Usable bytes on the filesystem hosting the staging directory. */
     internal fun usableStagingSpaceBytes(context: Context): Long {
@@ -359,6 +370,10 @@ object UploadStaging {
     /** The `.part` sibling of [target]: a copy is written there first, then renamed onto [target]. */
     private fun partFileOf(target: File): File = File(target.parentFile, target.name + PART_SUFFIX)
 
+    /** Unique `.part` file per staging call so concurrent callers (observer + backfill) never collide. */
+    private fun uniquePartFileOf(target: File): File =
+        File(target.parentFile, "${target.name}.${UUID.randomUUID()}$PART_SUFFIX")
+
     internal enum class MicroVideoResult {
         QUEUED,
         NO_EXTRACTABLE_VIDEO,
@@ -519,6 +534,68 @@ object UploadStaging {
         return MicroVideoResult.QUEUED
     }
 
+    internal sealed class BackfillStageOutcome {
+        data class Ready(val path: String, val isStagedCopy: Boolean, val baseline: LocalFileState) : BackfillStageOutcome()
+        data object OutOfSpace : BackfillStageOutcome()
+        data object MissingMediaLocation : BackfillStageOutcome()
+        data object Failed : BackfillStageOutcome()
+    }
+
+    /**
+     * Stages [item] for camera-roll backfill without ever falling back to a
+     * location-redacted copy. On API 29+ requires `ACCESS_MEDIA_LOCATION` and
+     * `MediaStore.setRequireOriginal`; on API < 29 uses the unredacted DATA path.
+     */
+    internal fun stageOriginalForBackfill(
+        context: Context,
+        item: MediaItem,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+        hasMediaLocation: Boolean = hasMediaLocationPermission(context),
+        usableSpaceProvider: (Context) -> Long = ::usableStagingSpaceBytes,
+        openOriginal: (Uri) -> InputStream? = { uri ->
+            val readUri = if (sdkInt >= Build.VERSION_CODES.Q) {
+                MediaStore.setRequireOriginal(uri)
+            } else {
+                uri
+            }
+            context.contentResolver.openInputStream(readUri)
+        },
+    ): BackfillStageOutcome {
+        val baseline = queryLocalFileState(context, item.contentUri)
+        val source = chooseUploadSource(sdkInt, hasMediaLocation)
+        if (source == UploadSource.DATA_PATH) {
+            val legacy = legacyDataPath(item.filePath) ?: return BackfillStageOutcome.Failed
+            return BackfillStageOutcome.Ready(legacy.path, isStagedCopy = false, baseline = baseline)
+        }
+        if (source == UploadSource.STAGE_REDACTED) {
+            return BackfillStageOutcome.MissingMediaLocation
+        }
+
+        val staged = try {
+            stage(
+                context = context,
+                item = item,
+                requireOriginal = true,
+                allowRedactedFallback = false,
+                openOriginal = openOriginal,
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "backfill staging ${item.contentUri} failed", e)
+            if (isOutOfSpaceError(e) || (item.sizeBytes > 0L && usableSpaceProvider(context) < item.sizeBytes)) {
+                return BackfillStageOutcome.OutOfSpace
+            }
+            if (!hasMediaLocationPermission(context)) {
+                return BackfillStageOutcome.MissingMediaLocation
+            }
+            return BackfillStageOutcome.Failed
+        }
+        if (staged == null || !staged.isOriginal) {
+            staged?.file?.delete()
+            return BackfillStageOutcome.Failed
+        }
+        return BackfillStageOutcome.Ready(staged.file.absolutePath, isStagedCopy = true, baseline = baseline)
+    }
+
     /**
      * Copies [item]'s bytes into the staging dir. Returns the staged file
      * and whether it holds the item's original bytes: only a successful
@@ -531,6 +608,7 @@ object UploadStaging {
         context: Context,
         item: MediaItem,
         requireOriginal: Boolean,
+        allowRedactedFallback: Boolean = true,
         openOriginal: (Uri) -> InputStream? = { uri ->
             val readUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 MediaStore.setRequireOriginal(uri)
@@ -543,7 +621,7 @@ object UploadStaging {
         val dir = stagingDir(context)
         if (!dir.exists() && !dir.mkdirs()) throw IOException("cannot create $dir")
         val target = File(dir, stagedFileName(item))
-        val part = partFileOf(target)
+        val part = uniquePartFileOf(target)
 
         val uri = Uri.parse(item.contentUri)
         var originalRead = false
@@ -563,8 +641,8 @@ object UploadStaging {
             // MediaProvider refuses requireOriginal with a SecurityException
             // or UnsupportedOperationException when ACCESS_MEDIA_LOCATION was
             // revoked between the check and the open: take the redacted
-            // bytes rather than nothing.
-            if (!requireOriginal || (e !is SecurityException && e !is UnsupportedOperationException)) throw e
+            // bytes rather than nothing (unless allowRedactedFallback is false).
+            if (!requireOriginal || !allowRedactedFallback || (e !is SecurityException && e !is UnsupportedOperationException)) throw e
             Log.w(TAG, "original bytes denied for ${item.contentUri}; staging redacted copy", e)
             originalRead = false
             context.contentResolver.openInputStream(uri)
