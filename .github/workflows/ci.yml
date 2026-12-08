@@ -106,23 +106,66 @@ jobs:
             echo "::endgroup::"
           done
 
-  test-mobile:
-    name: Mobile CI (Android & iOS)
+  # Decides whether a PR can affect the iOS app. macOS runners are slow to be
+  # assigned, so the iOS job is skipped when none of these paths changed.
+  changes:
+    name: Detect changed paths
+    # PRs only: other events always run iOS, so there is nothing to detect.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      ios: ${{ steps.filter.outputs.ios }}
+    steps:
+      # On a PR this lists files through the API, so no checkout is needed.
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          filters: |
+            ios:
+              - 'ios/**'
+              - 'core/**'
+              - '*.go'
+              - 'go.mod'
+              - 'go.sum'
+              - 'third_party/**'
+              - 'scripts/build-mobile.sh'
+              - '.github/workflows/ci.yml'
+
+  # Android and iOS are separate callers so that Android results (and the ELF
+  # check) do not wait for a macOS runner. A platform is skipped through the
+  # reusable workflow's run-* inputs, never with `if:` on the caller: the
+  # required check is the nested job, and it must exist (as "skipped") to pass.
+  test-android:
+    name: Mobile CI (Android)
     uses: s3ntin3l8/.github/.github/workflows/ci-mobile.yml@main
     with:
+      run-ios: false
       java-version: '21'
       android-ndk-version: '25.1.8937393'
       # compileSdk is 37.1 (Compose 1.13 floor), so the reusable workflow's
       # default (android-35 + android-37.0) is not enough.
       android-sdk-packages: 'platform-tools platforms;android-35 platforms;android-37.1 build-tools;35.0.0 build-tools;36.0.0'
+      upload-aar: true
+
+  test-ios:
+    name: Mobile CI (iOS)
+    needs: [changes]
+    # Run even if `changes` failed: an unknown answer must mean "test iOS".
+    if: ${{ !cancelled() }}
+    uses: s3ntin3l8/.github/.github/workflows/ci-mobile.yml@main
+    with:
+      run-android: false
+      # Empty on pushes (`changes` is skipped) and on a failed detection: both run iOS.
+      run-ios: ${{ needs.changes.outputs.ios != 'false' }}
       xcode-version: '/Applications/Xcode_16.4.app/Contents/Developer'
       ios-scheme: 'BranchDamApp'
       ios-project: 'ios/BranchDamApp.xcodeproj'
-      upload-aar: true
 
   verify-elf-alignment:
     name: Verify 16KB ELF Alignment
-    needs: [test-mobile]
+    needs: [test-android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
