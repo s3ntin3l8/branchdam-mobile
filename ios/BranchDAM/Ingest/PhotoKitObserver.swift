@@ -273,7 +273,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         return out
     }
 
-    private static func discoveredAsset(from asset: PHAsset) -> DiscoveredAsset {
+    static func discoveredAsset(from asset: PHAsset) -> DiscoveredAsset {
         let resources = PHAssetResource.assetResources(for: asset)
         let primaryResource = resources.first(where: { $0.type == .photo || $0.type == .video || $0.type == .alternatePhoto }) ?? resources.first
         let filename = primaryResource?.originalFilename ?? "IMG_\(asset.localIdentifier.prefix(8)).JPG"
@@ -326,9 +326,14 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     // Lineage events use the same local ID as the upload enqueue: the bare
     // PHAsset localIdentifier (no "ph://" prefix), so the core can resolve
     // both endpoints to their server node UUIDs.
-    private func runLineageDetection(_ assets: [DiscoveredAsset]) {
+    //
+    // [includeRecentContext] adds the newest library assets as pairing
+    // candidates, which suits a scan of new captures. The backfill passes
+    // false: against years-old assets, an equal filename among today's
+    // photos (the camera's counter wraps) would read as an exact pair.
+    func runLineageDetection(_ assets: [DiscoveredAsset], includeRecentContext: Bool = true) {
         lineageQueue.async {
-            let contextAssets = self.fetchRecentContextAssets()
+            let contextAssets = includeRecentContext ? self.fetchRecentContextAssets() : []
             var combinedMap = [String: DiscoveredAsset]()
             for a in contextAssets { combinedMap[a.localIdentifier] = a }
             for a in assets { combinedMap[a.localIdentifier] = a }
@@ -459,6 +464,39 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
                 }
             }
         }
+    }
+
+    /**
+     * Deletes the staged camera-roll copies in [directory] whose upload row
+     * (matched by full path) is COMPLETED or OFFLOADED, and nothing else.
+     * Runs after every sync batch, so a large backfill does not keep a second
+     * copy of the library. An unreadable status map deletes nothing.
+     * Returns the number of files removed.
+     */
+    @discardableResult
+    public static func sweepUploadedCopies(
+        directory: URL = stagedMediaDirectory(),
+        statuses: [String: String]?
+    ) -> Int {
+        guard let statuses else { return 0 }
+        var removed = 0
+        for path in stagedCopyPaths(in: directory) {
+            let status = statuses[path]
+            guard status == "COMPLETED" || status == "OFFLOADED" else { continue }
+            if (try? FileManager.default.removeItem(atPath: path)) != nil {
+                removed += 1
+            }
+        }
+        return removed
+    }
+
+    /// The finished staged copies in [directory] (not the in-flight `.part`
+    /// files), spelled as `stageResourceAtomically` hands them to the engine.
+    static func stagedCopyPaths(in directory: URL) -> [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names
+            .filter { !$0.hasSuffix(".part") }
+            .map { directory.appendingPathComponent($0).path }
     }
 
     /**

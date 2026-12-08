@@ -1,4 +1,5 @@
 import SwiftUI
+import Photos
 
 // MARK: - Models
 
@@ -246,6 +247,9 @@ private struct SyncSettingsView: View {
                         if !newValue && BackgroundSyncManager.shared.isOnCellular {
                             BackgroundSyncManager.shared.cancelSync()
                         }
+                        if newValue {
+                            CameraRollBackfill.shared.resume()
+                        }
                     }
                 Text("Allow uploads over cellular connection.")
                     .font(.caption)
@@ -290,9 +294,110 @@ private struct ImportSettingsView: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
+            CameraRollBackfillSection()
         }
         .navigationTitle("Import")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - Camera Roll Backfill
+
+private struct CameraRollBackfillSection: View {
+    @AppStorage(BranchDamKeys.backfillState.rawValue) private var state = ""
+    @AppStorage(BranchDamKeys.backfillProcessed.rawValue) private var processed = 0
+    @AppStorage(BranchDamKeys.backfillTotal.rawValue) private var total = 0
+    @AppStorage(BranchDamKeys.backfillFailedCount.rawValue) private var failed = 0
+    @AppStorage(BranchDamKeys.backfillWaitReason.rawValue) private var waitReason = ""
+    @State private var limitToDate = false
+    @State private var fromDate = Date()
+    @State private var confirming = false
+    @State private var authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+
+    private var isRunning: Bool { state == BackfillState.running.rawValue }
+    private var canRead: Bool { authorization == .authorized || authorization == .limited }
+
+    var body: some View {
+        Section(header: Text("Existing Photos")) {
+            if authorization == .limited {
+                Text("Photo access is limited: only the photos you selected will be backed up.")
+                    .font(.caption)
+                    .foregroundColor(.orange)
+            } else if !canRead {
+                Text("Allow photo access in the Settings app to back up your camera roll.")
+                    .font(.caption)
+                    .foregroundColor(.orange)
+            }
+            if isRunning {
+                progress
+                if let waitText {
+                    Text(waitText)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Button("Cancel Backup", role: .destructive) {
+                    CameraRollBackfill.shared.cancel()
+                }
+            } else {
+                if state == BackfillState.completed.rawValue {
+                    Text("Backup queued: \(processed) of \(total) processed")
+                    failedCount
+                } else if state == BackfillState.cancelled.rawValue {
+                    Text("Backup cancelled: \(processed) of \(total) processed")
+                    failedCount
+                }
+                Toggle("Only from a date", isOn: $limitToDate)
+                if limitToDate {
+                    DatePicker("From date", selection: $fromDate, in: ...Date(), displayedComponents: .date)
+                }
+                Button("Back up everything") {
+                    confirming = true
+                }
+                .disabled(!canRead)
+            }
+        }
+        .onAppear {
+            authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+            CameraRollBackfill.shared.resume()
+        }
+        .confirmationDialog("Back up your camera roll?", isPresented: $confirming, titleVisibility: .visible) {
+            Button("Start Backup") {
+                let from = limitToDate ? Calendar.current.startOfDay(for: fromDate) : nil
+                CameraRollBackfill.shared.start(from: from)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Photos and videos that are not backed up yet are queued for upload. Originals stored only in iCloud are downloaded first. Nothing in your photo library is changed.")
+        }
+    }
+
+    @ViewBuilder private var progress: some View {
+        ProgressView(value: Double(min(processed, total)), total: Double(max(total, 1)))
+        Text("\(processed) of \(total) processed")
+            .font(.caption)
+        failedCount
+    }
+
+    @ViewBuilder private var failedCount: some View {
+        if failed > 0 {
+            Text("\(failed) failed")
+                .font(.caption)
+                .foregroundColor(.red)
+        }
+    }
+
+    private var waitText: LocalizedStringKey? {
+        switch BackfillWaitReason(rawValue: waitReason) {
+        case .uploads: return "Waiting for uploads to finish before copying more."
+        case .failedUploads: return "Waiting: failed uploads fill the staging space. Retry them on the Sync tab."
+        case .lowSpace: return "Waiting for free storage space."
+        case .mobileData: return "Waiting for Wi-Fi. Turn on Sync on Mobile Data to continue now."
+        case .offline: return "Waiting for a network connection."
+        case .engineUnavailable: return "Waiting for the sync engine. Pair this device if you haven't."
+        case .photoAccess: return "Waiting for photo access."
+        case .paused: return "Paused. Continues while the app is open."
+        case nil: return nil
+        }
     }
 }
 

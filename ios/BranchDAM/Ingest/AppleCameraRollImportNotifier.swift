@@ -382,8 +382,8 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
         let counter = QueuedCounter()
         for item in chunk {
             group.enter()
-            importItem(item) { inQueue in
-                if inQueue { counter.increment() }
+            importItem(item) { result in
+                if result != .failed { counter.increment() }
                 group.leave()
             }
         }
@@ -397,12 +397,11 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
     /// pending row is forgotten only once both are queued (or there is no
     /// motion track), so a failed video copy -- or a process killed
     /// between the two -- leaves the row for a later pass, which skips the
-    /// already-queued still and retries just the video. [done] gets
-    /// whether the still is in the upload queue afterwards, newly or
-    /// already (a gallery re-tap of a queued asset is not a failure). A
-    /// FAILED upload is staged and enqueued again, which is what resets
-    /// it for a retry.
-    private func importItem(_ item: PendingImportItem, done: @escaping @Sendable (Bool) -> Void) {
+    /// already-queued still and retries just the video. [done] gets what is
+    /// in the upload queue afterwards, newly or already (a gallery re-tap
+    /// of a queued asset is not a failure). A FAILED upload is staged and
+    /// enqueued again, which is what resets it for a retry.
+    private func importItem(_ item: PendingImportItem, done: @escaping @Sendable (AssetImportResult) -> Void) {
         // An unreadable status is treated as not queued: enqueueing again
         // is safe, the core dedups by content.
         if UploadStatus.isQueued(engine.mediaStatus(localID: item.localId) ?? "") {
@@ -412,7 +411,7 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
         stager.stage(localIdentifier: item.localId, filename: item.filename) { [engine] path in
             guard let path = path else {
                 NSLog("AppleCameraRollImportNotifier: staging failed for %@; left pending", item.localId)
-                done(false)
+                done(.failed)
                 return
             }
             let queueId = engine.enqueueStagedMedia(
@@ -423,10 +422,32 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
             )
             guard queueId > 0 else {
                 NSLog("AppleCameraRollImportNotifier: enqueue failed for %@; left pending", item.localId)
-                done(false)
+                done(.failed)
                 return
             }
+            self.discardIfDeduplicated(stagedPath: path)
             self.importPairedVideo(of: item, done: done)
+        }
+    }
+
+    /// When the core already had these bytes under another path, no upload
+    /// row references the copy this call just staged, so it would only take
+    /// up space. Deletes that one file, and only on a definite answer: an
+    /// unreadable status (nil) keeps it.
+    private func discardIfDeduplicated(stagedPath: String) {
+        guard engine.mediaStatus(localID: stagedPath) == "NOT_ENQUEUED" else { return }
+        try? FileManager.default.removeItem(atPath: stagedPath)
+    }
+
+    /// Imports one camera-roll asset and reports how far it got (the
+    /// backfill counts failures; `importAssets` only counts stills).
+    func importAsset(_ item: PendingImportItem) async -> AssetImportResult {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                self.importItem(item) { result in
+                    continuation.resume(returning: result)
+                }
+            }
         }
     }
 
@@ -457,26 +478,27 @@ extension AppleCameraRollImportNotifier {
     /// the two, and only then forgets the pending row. Runs for every
     /// import path (auto-import, Import now, Later, the gallery), so the
     /// video never depends on the import mode. The still is already in
-    /// the upload queue, so [done] always gets true; a video that could
-    /// not be queued keeps the row for a later pass.
+    /// the upload queue, so [done] never gets `.failed`; a video that could
+    /// not be queued gets `.motionTrackFailed` and keeps the row for a
+    /// later pass.
     fileprivate func importPairedVideo(
         of item: PendingImportItem,
-        done: @escaping @Sendable (Bool) -> Void
+        done: @escaping @Sendable (AssetImportResult) -> Void
     ) {
         let videoID = Self.pairedVideoLocalID(stillLocalID: item.localId)
         if UploadStatus.isQueued(engine.mediaStatus(localID: videoID) ?? "") {
             engine.deletePendingImport(localID: item.localId)
-            done(true)
+            done(.queued)
             return
         }
         stager.stagePairedVideo(localIdentifier: item.localId) { [engine, linkPairedVideo] result in
             switch result {
             case .none:
                 engine.deletePendingImport(localID: item.localId)
-                done(true)
+                done(.queued)
             case .failed:
                 NSLog("AppleCameraRollImportNotifier: staging the motion track of %@ failed; left pending", item.localId)
-                done(true)
+                done(.motionTrackFailed)
             case .staged(let staged):
                 let queueId = engine.enqueueStagedMedia(
                     localPath: staged.path,
@@ -486,15 +508,26 @@ extension AppleCameraRollImportNotifier {
                 )
                 guard queueId > 0 else {
                     NSLog("AppleCameraRollImportNotifier: enqueue of the motion track of %@ failed; left pending", item.localId)
-                    done(true)
+                    done(.motionTrackFailed)
                     return
                 }
+                self.discardIfDeduplicated(stagedPath: staged.path)
                 linkPairedVideo(item.localId, videoID, item.filename, staged.filename)
                 engine.deletePendingImport(localID: item.localId)
-                done(true)
+                done(.queued)
             }
         }
     }
+}
+
+/// What importing one asset left in the upload queue.
+enum AssetImportResult: Equatable, Sendable {
+    /// The still and, for a Live Photo, its motion track.
+    case queued
+    /// The still only.
+    case motionTrackFailed
+    /// Nothing.
+    case failed
 }
 
 private final class QueuedCounter: @unchecked Sendable {
