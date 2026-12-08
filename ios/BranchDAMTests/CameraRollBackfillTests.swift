@@ -81,7 +81,10 @@ final class CameraRollBackfillTests: XCTestCase {
                 done()
             },
             cancelSync: {},
-            detectLineage: { _ in }
+            detectLineage: { _ in },
+            // Not the default utility priority: a freshly booted CI simulator
+            // can leave it unscheduled for longer than the wait (#394).
+            passPriority: .userInitiated
         )
     }
 
@@ -89,7 +92,11 @@ final class CameraRollBackfillTests: XCTestCase {
     private func run(_ backfill: CameraRollBackfill) {
         let done = expectation(description: "backfill pass ended")
         _ = backfill.continueInBackground { done.fulfill() }
-        waitForRunningTime(for: [done], timeout: 60)
+        if !waitForRunningTime(for: [done], timeout: 60) {
+            // Best effort: asks the abandoned pass to stop. A pass parked in
+            // an import or a drain won't notice before tearDown.
+            backfill.cancel()
+        }
     }
 
     private var enqueuedIDs: [String] { engine.enqueued.map(\.localID) }
