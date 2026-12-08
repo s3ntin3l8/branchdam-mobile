@@ -42,6 +42,7 @@ enum class BackfillWaitReason {
     LOW_SPACE,
     MISSING_MEDIA_LOCATION,
     ENGINE_NOT_READY,
+    MEDIA_READ_FAILED,
 }
 
 object CameraRollBackfillScheduler {
@@ -136,7 +137,9 @@ class CameraRollBackfillWorker(
 
         if (!engineInitializedProvider()) {
             writeWaiting(prefs, BackfillWaitReason.ENGINE_NOT_READY)
-            enqueueContinuationFn(applicationContext, WAIT_DELAY_SECONDS)
+            if (runAttemptCount < MAX_ENGINE_WAIT_ATTEMPTS) {
+                return@withContext Result.retry()
+            }
             return@withContext Result.success()
         }
 
@@ -147,21 +150,32 @@ class CameraRollBackfillWorker(
 
         cleanupStagedFn(applicationContext)
 
+        val deadlineMs = clockMsFn() + BACKGROUND_BUDGET_MS
         val selectedFolders = BackupFolderPrefs.read(prefs).keys
         val fromDateUnix = prefs.getLong(BranchDamKeys.BACKFILL_FROM_DATE_UNIX, 0L)
 
         var imageMaxId = prefs.getLong(BranchDamKeys.BACKFILL_IMAGE_MAX_ID, -1L)
         var videoMaxId = prefs.getLong(BranchDamKeys.BACKFILL_VIDEO_MAX_ID, -1L)
         if (imageMaxId < 0L || videoMaxId < 0L) {
-            imageMaxId = maxImageIdProvider(applicationContext)
-            videoMaxId = maxVideoIdProvider(applicationContext)
+            val queriedImageMaxId = maxImageIdProvider(applicationContext)
+            val queriedVideoMaxId = maxVideoIdProvider(applicationContext)
+            if (queriedImageMaxId == null || queriedVideoMaxId == null) {
+                writeWaiting(prefs, BackfillWaitReason.MEDIA_READ_FAILED)
+                return@withContext Result.retry()
+            }
             val total = totalCountProvider(
                 applicationContext,
-                imageMaxId,
-                videoMaxId,
+                queriedImageMaxId,
+                queriedVideoMaxId,
                 fromDateUnix,
                 selectedFolders,
             )
+            if (total == null) {
+                writeWaiting(prefs, BackfillWaitReason.MEDIA_READ_FAILED)
+                return@withContext Result.retry()
+            }
+            imageMaxId = queriedImageMaxId
+            videoMaxId = queriedVideoMaxId
             prefs.edit()
                 .putLong(BranchDamKeys.BACKFILL_IMAGE_MAX_ID, imageMaxId)
                 .putLong(BranchDamKeys.BACKFILL_VIDEO_MAX_ID, videoMaxId)
@@ -176,7 +190,6 @@ class CameraRollBackfillWorker(
 
         val pendingImportIds = pendingImportsProvider()?.mapTo(mutableSetOf()) { it.localId } ?: emptySet()
         val usesDataPath = chooseUploadSource(sdkInt, hasMediaLocation) == UploadSource.DATA_PATH
-        val deadlineMs = clockMsFn() + BACKGROUND_BUDGET_MS
         val proposedLineagePairs = mutableSetOf<Pair<String, String>>()
         var carryOverCandidates = emptyList<MediaItem>()
         var stagedAny = false
@@ -186,7 +199,7 @@ class CameraRollBackfillWorker(
             maxId: Long,
             initialLastId: Long,
             lastIdKey: String,
-            fetchPage: (Context, Long, Long, Long, Int) -> List<MediaItem>,
+            fetchPage: (Context, Long, Long, Long, Int) -> List<MediaItem>?,
         ): CollectionOutcome {
             var lastId = initialLastId
             while (lastId < maxId) {
@@ -201,6 +214,13 @@ class CameraRollBackfillWorker(
                 }
 
                 val page = fetchPage(applicationContext, lastId, maxId, fromDateUnix, PAGE_SIZE)
+                if (page == null) {
+                    if (stagedAny) {
+                        triggerSyncFn(applicationContext)
+                    }
+                    writeWaiting(prefs, BackfillWaitReason.MEDIA_READ_FAILED)
+                    return CollectionOutcome.MEDIA_READ_FAILED
+                }
                 if (page.isEmpty()) {
                     lastId = maxId
                     prefs.edit().putLong(lastIdKey, lastId).apply()
@@ -390,6 +410,7 @@ class CameraRollBackfillWorker(
             when (imgOutcome) {
                 CollectionOutcome.CANCELLED -> return@withContext Result.success()
                 CollectionOutcome.MISSING_PERMISSION -> return@withContext Result.success()
+                CollectionOutcome.MEDIA_READ_FAILED -> return@withContext Result.retry()
                 CollectionOutcome.WAITING -> {
                     enqueueContinuationFn(applicationContext, WAIT_DELAY_SECONDS)
                     return@withContext Result.success()
@@ -412,6 +433,7 @@ class CameraRollBackfillWorker(
             when (vidOutcome) {
                 CollectionOutcome.CANCELLED -> return@withContext Result.success()
                 CollectionOutcome.MISSING_PERMISSION -> return@withContext Result.success()
+                CollectionOutcome.MEDIA_READ_FAILED -> return@withContext Result.retry()
                 CollectionOutcome.WAITING -> {
                     enqueueContinuationFn(applicationContext, WAIT_DELAY_SECONDS)
                     return@withContext Result.success()
@@ -445,6 +467,7 @@ class CameraRollBackfillWorker(
         DONE,
         WAITING,
         MISSING_PERMISSION,
+        MEDIA_READ_FAILED,
         BUDGET_EXHAUSTED,
         CANCELLED,
     }
@@ -470,6 +493,7 @@ class CameraRollBackfillWorker(
         const val MAX_PENDING_UPLOADS_API28 = 50L
         const val BACKGROUND_BUDGET_MS = 8L * 60L * 1000L
         const val WAIT_DELAY_SECONDS = 30L
+        const val MAX_ENGINE_WAIT_ATTEMPTS = 5
         const val PAGE_SIZE = MediaScanner.DEFAULT_BACKFILL_PAGE_SIZE
         private const val LINEAGE_CARRY_OVER_LIMIT = 100
 
@@ -506,15 +530,15 @@ class CameraRollBackfillWorker(
         internal var sdkIntProvider: () -> Int = { Build.VERSION.SDK_INT }
         internal var hasMediaLocationProvider: (Context) -> Boolean = UploadStaging::hasMediaLocationPermission
         internal var engineInitializedProvider: () -> Boolean = { EngineHolder.awaitInitialized(5_000L) }
-        internal var maxImageIdProvider: (Context) -> Long = MediaScanner::queryMaxImageId
-        internal var maxVideoIdProvider: (Context) -> Long = MediaScanner::queryMaxVideoId
-        internal var totalCountProvider: (Context, Long, Long, Long, Set<String>) -> Int =
+        internal var maxImageIdProvider: (Context) -> Long? = MediaScanner::queryMaxImageId
+        internal var maxVideoIdProvider: (Context) -> Long? = MediaScanner::queryMaxVideoId
+        internal var totalCountProvider: (Context, Long, Long, Long, Set<String>) -> Int? =
             { ctx, imgMax, vidMax, fromDate, folders ->
                 MediaScanner.countBackfillItems(ctx, imgMax, vidMax, fromDate, folders)
             }
-        internal var imagePageProvider: (Context, Long, Long, Long, Int) -> List<MediaItem> =
+        internal var imagePageProvider: (Context, Long, Long, Long, Int) -> List<MediaItem>? =
             MediaScanner::queryImagesPage
-        internal var videoPageProvider: (Context, Long, Long, Long, Int) -> List<MediaItem> =
+        internal var videoPageProvider: (Context, Long, Long, Long, Int) -> List<MediaItem>? =
             MediaScanner::queryVideosPage
         internal var statusProvider: (String) -> String = EngineHolder::getMediaStatus
         internal var allStatusesProvider: () -> Map<String, String> = EngineHolder::getAllMediaStatuses

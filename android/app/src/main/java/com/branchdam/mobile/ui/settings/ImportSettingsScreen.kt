@@ -290,6 +290,7 @@ fun ImportSettingsScreen(
                                 BackfillWaitReason.LOW_SPACE -> R.string.import_backfill_waiting_low_space
                                 BackfillWaitReason.MISSING_MEDIA_LOCATION -> R.string.import_backfill_waiting_permission
                                 BackfillWaitReason.ENGINE_NOT_READY -> R.string.import_backfill_waiting_engine
+                                BackfillWaitReason.MEDIA_READ_FAILED -> R.string.import_backfill_waiting_media_read
                                 BackfillWaitReason.NONE -> null
                             }
                             backfillUiState.waitingForConstraints -> R.string.import_backfill_waiting_constraints

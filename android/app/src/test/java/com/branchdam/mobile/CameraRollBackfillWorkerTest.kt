@@ -408,7 +408,116 @@ class CameraRollBackfillWorkerTest {
         }
 
         val page = MediaScanner.queryImagesPage(ctx, lastId = 0L, maxId = 10L, fromDateUnixSeconds = 0L, limit = 3)
-        assertEquals(listOf(1L, 2L, 3L), page.map { it.id })
+        assertEquals(listOf(1L, 2L, 3L), page?.map { it.id })
+    }
+
+    @Test
+    fun pageFetchFailureDoesNotAdvanceLastIdOrCompleteRun() = runBlocking {
+        prepareRunningPrefs()
+        CameraRollBackfillWorker.maxImageIdProvider = { 5L }
+        CameraRollBackfillWorker.maxVideoIdProvider = { 0L }
+        CameraRollBackfillWorker.imagePageProvider = { _, _, _, _, _ -> null }
+
+        val result = buildWorker().doWork()
+        assertEquals(ListenableWorker.Result.retry(), result)
+
+        val prefs = testContext.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        assertEquals(0L, prefs.getLong(BranchDamKeys.BACKFILL_IMAGE_LAST_ID, -1L))
+        assertEquals(BackfillState.WAITING.name, prefs.getString(BranchDamKeys.BACKFILL_STATE, null))
+        assertEquals(
+            BackfillWaitReason.MEDIA_READ_FAILED.name,
+            prefs.getString(BranchDamKeys.BACKFILL_WAIT_REASON, null),
+        )
+    }
+
+    @Test
+    fun maxIdFetchFailureDoesNotPersistZeroSnapshot() = runBlocking {
+        prepareRunningPrefs()
+        CameraRollBackfillWorker.maxImageIdProvider = { null }
+        CameraRollBackfillWorker.maxVideoIdProvider = { 3L }
+
+        val result = buildWorker().doWork()
+        assertEquals(ListenableWorker.Result.retry(), result)
+
+        val prefs = testContext.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        assertEquals(-1L, prefs.getLong(BranchDamKeys.BACKFILL_IMAGE_MAX_ID, -99L))
+        assertEquals(-1L, prefs.getLong(BranchDamKeys.BACKFILL_VIDEO_MAX_ID, -99L))
+        assertEquals(BackfillState.WAITING.name, prefs.getString(BranchDamKeys.BACKFILL_STATE, null))
+        assertEquals(
+            BackfillWaitReason.MEDIA_READ_FAILED.name,
+            prefs.getString(BranchDamKeys.BACKFILL_WAIT_REASON, null),
+        )
+    }
+
+    @Test
+    fun mediaScannerDistinguishesDeniedOrNullCursorFromEmptyCursor() {
+        val deniedResolver = mock<ContentResolver>()
+        whenever(deniedResolver.query(any(), any(), anyOrNull(), anyOrNull()))
+            .thenThrow(SecurityException("revoked"))
+        val deniedCtx = object : ContextWrapper(testContext) {
+            override fun getContentResolver(): ContentResolver = deniedResolver
+        }
+        assertEquals(null, MediaScanner.queryMaxImageId(deniedCtx))
+        assertEquals(null, MediaScanner.queryImagesPage(deniedCtx, lastId = 0L, maxId = 10L))
+
+        val nullCursorResolver = mock<ContentResolver>()
+        whenever(nullCursorResolver.query(any(), any(), anyOrNull(), anyOrNull())).thenReturn(null)
+        val nullCtx = object : ContextWrapper(testContext) {
+            override fun getContentResolver(): ContentResolver = nullCursorResolver
+        }
+        assertEquals(null, MediaScanner.queryMaxImageId(nullCtx))
+        assertEquals(null, MediaScanner.queryImagesPage(nullCtx, lastId = 0L, maxId = 10L))
+
+        val emptyResolver = mock<ContentResolver>()
+        whenever(emptyResolver.query(any(), any(), anyOrNull(), anyOrNull()))
+            .thenAnswer { MatrixCursor(it.getArgument<Array<String>>(1)) }
+        val emptyCtx = object : ContextWrapper(testContext) {
+            override fun getContentResolver(): ContentResolver = emptyResolver
+        }
+        assertEquals(0L, MediaScanner.queryMaxImageId(emptyCtx))
+        assertEquals(emptyList<MediaItem>(), MediaScanner.queryImagesPage(emptyCtx, lastId = 0L, maxId = 10L))
+    }
+
+    @Test
+    fun engineNotReadyRetriesUpToCapThenStopsWaiting() = runBlocking {
+        prepareRunningPrefs()
+        CameraRollBackfillWorker.engineInitializedProvider = { false }
+
+        val underCapWorker = TestListenableWorkerBuilder<CameraRollBackfillWorker>(testContext)
+            .setRunAttemptCount(CameraRollBackfillWorker.MAX_ENGINE_WAIT_ATTEMPTS - 1)
+            .build()
+        assertEquals(ListenableWorker.Result.retry(), underCapWorker.doWork())
+
+        val atCapWorker = TestListenableWorkerBuilder<CameraRollBackfillWorker>(testContext)
+            .setRunAttemptCount(CameraRollBackfillWorker.MAX_ENGINE_WAIT_ATTEMPTS)
+            .build()
+        assertEquals(ListenableWorker.Result.success(), atCapWorker.doWork())
+
+        val prefs = testContext.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        assertEquals(BackfillState.WAITING.name, prefs.getString(BranchDamKeys.BACKFILL_STATE, null))
+        assertEquals(
+            BackfillWaitReason.ENGINE_NOT_READY.name,
+            prefs.getString(BranchDamKeys.BACKFILL_WAIT_REASON, null),
+        )
+    }
+
+    @Test
+    fun budgetCoversSnapshotCountAndEnqueuesContinuation() = runBlocking {
+        prepareRunningPrefs()
+        var nowMs = 1_000L
+        var continuationDelay: Long? = null
+        CameraRollBackfillWorker.clockMsFn = { nowMs }
+        CameraRollBackfillWorker.maxImageIdProvider = { 5L }
+        CameraRollBackfillWorker.maxVideoIdProvider = { 0L }
+        CameraRollBackfillWorker.totalCountProvider = { _, _, _, _, _ ->
+            nowMs += CameraRollBackfillWorker.BACKGROUND_BUDGET_MS + 1L
+            5
+        }
+        CameraRollBackfillWorker.enqueueContinuationFn = { _, delay -> continuationDelay = delay }
+
+        val result = buildWorker().doWork()
+        assertEquals(ListenableWorker.Result.success(), result)
+        assertEquals(0L, continuationDelay)
     }
 
     @Test

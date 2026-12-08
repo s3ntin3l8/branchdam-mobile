@@ -163,25 +163,28 @@ object MediaScanner {
         )
     }
 
-    fun queryMaxImageId(context: Context): Long =
+    fun queryMaxImageId(context: Context): Long? =
         queryMaxMediaId(context, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
 
-    fun queryMaxVideoId(context: Context): Long =
+    fun queryMaxVideoId(context: Context): Long? =
         queryMaxMediaId(context, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
 
-    private fun queryMaxMediaId(context: Context, uri: Uri): Long {
+    private fun queryMaxMediaId(context: Context, uri: Uri): Long? {
         val projection = arrayOf(MediaStore.MediaColumns._ID)
         val bundle = buildQueryBundle("", emptyArray(), "${MediaStore.MediaColumns._ID} DESC", limit = 1)
-        val cursor: Cursor? = try {
-            context.contentResolver.query(uri, projection, bundle, null)
+        val cursor: Cursor = try {
+            context.contentResolver.query(uri, projection, bundle, null) ?: run {
+                Log.w(TAG, "queryMaxMediaId($uri) returned null cursor")
+                return null
+            }
         } catch (e: SecurityException) {
-            Log.w(TAG, "queryMaxMediaId($uri) denied; returning 0", e)
-            return 0L
+            Log.w(TAG, "queryMaxMediaId($uri) denied", e)
+            return null
         }
-        return cursor?.use {
+        return cursor.use {
             val idCol = it.getColumnIndex(MediaStore.MediaColumns._ID)
             if (idCol != -1 && it.moveToNext()) it.getLong(idCol) else 0L
-        } ?: 0L
+        }
     }
 
     internal fun backfillSelection(
@@ -211,7 +214,7 @@ object MediaScanner {
         maxId: Long,
         fromDateUnixSeconds: Long = 0L,
         limit: Int = DEFAULT_BACKFILL_PAGE_SIZE,
-    ): List<MediaItem> {
+    ): List<MediaItem>? {
         if (maxId <= 0L || lastId >= maxId) return emptyList()
         val projection = arrayOf(
             MediaStore.Images.Media._ID,
@@ -225,7 +228,7 @@ object MediaScanner {
             MediaStore.Images.Media.ORIENTATION,
         )
         val (selection, selectionArgs) = backfillSelection(lastId, maxId, fromDateUnixSeconds)
-        return queryMediaUri(
+        return queryMediaUriOrNull(
             context = context,
             uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
             projection = projection,
@@ -243,7 +246,7 @@ object MediaScanner {
         maxId: Long,
         fromDateUnixSeconds: Long = 0L,
         limit: Int = DEFAULT_BACKFILL_PAGE_SIZE,
-    ): List<MediaItem> {
+    ): List<MediaItem>? {
         if (maxId <= 0L || lastId >= maxId) return emptyList()
         val projection = arrayOf(
             MediaStore.Video.Media._ID,
@@ -256,7 +259,7 @@ object MediaScanner {
             MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
         )
         val (selection, selectionArgs) = backfillSelection(lastId, maxId, fromDateUnixSeconds)
-        return queryMediaUri(
+        return queryMediaUriOrNull(
             context = context,
             uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
             projection = projection,
@@ -268,7 +271,10 @@ object MediaScanner {
         )
     }
 
-    /** Counts eligible items in [selectedFolders] up to [imageMaxId] and [videoMaxId]. */
+    /**
+     * Counts eligible items in [selectedFolders] up to [imageMaxId] and [videoMaxId],
+     * or returns null if a MediaStore query fails or is denied.
+     */
     fun countBackfillItems(
         context: Context,
         imageMaxId: Long,
@@ -276,23 +282,25 @@ object MediaScanner {
         fromDateUnixSeconds: Long,
         selectedFolders: Set<String>,
         pageSize: Int = DEFAULT_BACKFILL_PAGE_SIZE,
-    ): Int {
+    ): Int? {
         if (selectedFolders.isEmpty()) return 0
-        return countCollectionItems(
+        val images = countCollectionItems(
             context,
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
             imageMaxId,
             fromDateUnixSeconds,
             selectedFolders,
             pageSize,
-        ) + countCollectionItems(
+        ) ?: return null
+        val videos = countCollectionItems(
             context,
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
             videoMaxId,
             fromDateUnixSeconds,
             selectedFolders,
             pageSize,
-        )
+        ) ?: return null
+        return images + videos
     }
 
     private fun countCollectionItems(
@@ -302,7 +310,7 @@ object MediaScanner {
         fromDateUnixSeconds: Long,
         selectedFolders: Set<String>,
         pageSize: Int,
-    ): Int {
+    ): Int? {
         if (maxId <= 0L) return 0
         val projection = arrayOf(
             MediaStore.MediaColumns._ID,
@@ -319,15 +327,18 @@ object MediaScanner {
                 sortOrder = "${MediaStore.MediaColumns._ID} ASC",
                 limit = pageSize,
             )
-            val cursor: Cursor? = try {
-                context.contentResolver.query(uri, projection, bundle, null)
+            val cursor: Cursor = try {
+                context.contentResolver.query(uri, projection, bundle, null) ?: run {
+                    Log.w(TAG, "countCollectionItems($uri) returned null cursor")
+                    return null
+                }
             } catch (e: SecurityException) {
                 Log.w(TAG, "countCollectionItems($uri) denied", e)
-                return total
+                return null
             }
             var pageCount = 0
             var pageLastId = lastId
-            cursor?.use {
+            cursor.use {
                 val idCol = it.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                 val bucketCol = it.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
                 val dataCol = it.getColumnIndex(MediaStore.MediaColumns.DATA)
@@ -412,20 +423,43 @@ object MediaScanner {
         sortOrder: String,
         isVideo: Boolean,
         limit: Int
-    ): List<MediaItem> {
+    ): List<MediaItem> = queryMediaUriOrNull(
+        context = context,
+        uri = uri,
+        projection = projection,
+        selection = selection,
+        selectionArgs = selectionArgs,
+        sortOrder = sortOrder,
+        isVideo = isVideo,
+        limit = limit,
+    ) ?: emptyList()
+
+    private fun queryMediaUriOrNull(
+        context: Context,
+        uri: Uri,
+        projection: Array<String>,
+        selection: String,
+        selectionArgs: Array<String>,
+        sortOrder: String,
+        isVideo: Boolean,
+        limit: Int
+    ): List<MediaItem>? {
         val items = mutableListOf<MediaItem>()
 
         val bundle = buildQueryBundle(selection, selectionArgs, sortOrder, limit)
 
-        val cursor: Cursor? = try {
-            context.contentResolver.query(uri, projection, bundle, null)
+        val cursor: Cursor = try {
+            context.contentResolver.query(uri, projection, bundle, null) ?: run {
+                Log.w(TAG, "queryMediaUriOrNull($uri) returned null cursor")
+                return null
+            }
         } catch (e: SecurityException) {
-            // Cold-launch permission race: when app starts up before READ_MEDIA_IMAGES permission is granted by the system, query throws SecurityException. Return empty list so scanning fails gracefully without crashing.
-            Log.w(TAG, "queryMediaUri($uri) denied; returning empty list", e)
-            return emptyList()
+            // Cold-launch permission race: when app starts up before READ_MEDIA_IMAGES permission is granted by the system, query throws SecurityException.
+            Log.w(TAG, "queryMediaUriOrNull($uri) denied", e)
+            return null
         }
 
-        cursor?.use {
+        cursor.use {
             val idColumn = it.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
             val nameColumn = it.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
             val dataColumn = it.getColumnIndex(MediaStore.MediaColumns.DATA)
