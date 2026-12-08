@@ -1,15 +1,40 @@
 package com.branchdam.mobile
 
+import android.app.Application
+import android.content.ContentProvider
 import android.content.ContentResolver
+import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.ListenableWorker
+import androidx.work.WorkManager
+import androidx.work.testing.TestListenableWorkerBuilder
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.branchdam.mobile.observer.MediaIntakeScanner
 import com.branchdam.mobile.observer.MediaItem
 import com.branchdam.mobile.observer.MediaScanner
+import com.branchdam.mobile.observer.MediaStoreObserver
+import com.branchdam.mobile.service.ImportConfirmationNotifier
+import com.branchdam.mobile.service.SyncScheduler
+import com.branchdam.mobile.service.SyncWorker
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.any
@@ -18,6 +43,7 @@ import org.mockito.kotlin.isNull
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -175,5 +201,344 @@ class MediaScannerTest {
             emptyList<MediaItem>(),
             items,
         )
+    }
+}
+
+/**
+ * In-memory SQLite-backed fake MediaStore ContentProvider so [MediaScanner]
+ * queries execute real SQL selection, selectionArgs, sortOrder, and limit
+ * against [MediaIntakeScanner].
+ */
+class FakeMediaStoreProvider : ContentProvider() {
+    private lateinit var db: SQLiteDatabase
+
+    override fun onCreate(): Boolean {
+        db = SQLiteDatabase.create(null)
+        db.execSQL(
+            """
+            CREATE TABLE media (
+                _id INTEGER PRIMARY KEY,
+                _display_name TEXT,
+                _data TEXT,
+                mime_type TEXT,
+                _size INTEGER,
+                datetaken INTEGER,
+                date_added INTEGER,
+                bucket_display_name TEXT,
+                orientation INTEGER,
+                is_video INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent(),
+        )
+        return true
+    }
+
+    fun insertImage(
+        id: Long,
+        displayName: String = "IMG_$id.jpg",
+        filePath: String = "/storage/emulated/0/DCIM/Camera/$displayName",
+        mimeType: String = "image/jpeg",
+        sizeBytes: Long = 1_024L,
+        dateTakenMillis: Long = 0L,
+        dateAddedUnix: Long = 0L,
+        bucket: String = "Camera",
+        orientation: Int = 0,
+    ) {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns._ID, id)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.DATA, filePath)
+            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+            put(MediaStore.MediaColumns.SIZE, sizeBytes)
+            put(MediaStore.MediaColumns.DATE_TAKEN, dateTakenMillis)
+            put(MediaStore.MediaColumns.DATE_ADDED, dateAddedUnix)
+            put(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME, bucket)
+            put(MediaStore.Images.Media.ORIENTATION, orientation)
+            put("is_video", 0)
+        }
+        db.insertOrThrow("media", null, values)
+    }
+
+    fun insertVideo(
+        id: Long,
+        displayName: String = "VID_$id.mp4",
+        filePath: String = "/storage/emulated/0/DCIM/Camera/$displayName",
+        mimeType: String = "video/mp4",
+        sizeBytes: Long = 2_048L,
+        dateTakenMillis: Long = 0L,
+        dateAddedUnix: Long = 0L,
+        bucket: String = "Camera",
+    ) {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns._ID, id)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.DATA, filePath)
+            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+            put(MediaStore.MediaColumns.SIZE, sizeBytes)
+            put(MediaStore.MediaColumns.DATE_TAKEN, dateTakenMillis)
+            put(MediaStore.MediaColumns.DATE_ADDED, dateAddedUnix)
+            put(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME, bucket)
+            put("is_video", 1)
+        }
+        db.insertOrThrow("media", null, values)
+    }
+
+    override fun query(
+        uri: Uri,
+        projection: Array<out String>?,
+        queryArgs: Bundle?,
+        cancellationSignal: CancellationSignal?,
+    ): Cursor {
+        val isVideo = if (uri.toString().contains("/video/")) 1 else 0
+        val rawSelection = queryArgs?.getString(ContentResolver.QUERY_ARG_SQL_SELECTION)
+        val selectionArgs = queryArgs?.getStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS)
+        val sortOrder = queryArgs?.getString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER)
+        val limit = queryArgs?.getInt(ContentResolver.QUERY_ARG_LIMIT, 0)?.takeIf { it > 0 }?.toString()
+        val combinedSelection = if (rawSelection.isNullOrBlank()) {
+            "is_video = $isVideo"
+        } else {
+            "is_video = $isVideo AND ($rawSelection)"
+        }
+        return db.query("media", projection, combinedSelection, selectionArgs, null, null, sortOrder, limit)
+    }
+
+    override fun query(
+        uri: Uri,
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+    ): Cursor = db.query("media", projection, selection, selectionArgs, null, null, sortOrder)
+
+    override fun getType(uri: Uri): String? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+    override fun shutdown() {
+        if (::db.isInitialized && db.isOpen) db.close()
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class MediaIntakeCatchUpTest {
+
+    private lateinit var app: Application
+    private lateinit var context: Context
+    private lateinit var provider: FakeMediaStoreProvider
+    private val enqueuedIds = mutableListOf<Long>()
+    private val originalSyncBatchFn = SyncWorker.syncBatchFn
+    private val originalPendingCountFn = SyncWorker.pendingCountFn
+    private val originalPeriodicScanFn = SyncWorker.periodicCatchUpScanFn
+    private val originalClockFn = MediaIntakeScanner.clockSecondsFn
+
+    @Before
+    fun setUp() {
+        app = ApplicationProvider.getApplicationContext()
+        WorkManagerTestInitHelper.initializeTestWorkManager(app, Configuration.Builder().build())
+        EngineHolder.mockMediaStatusMap.clear()
+        EngineHolder.mockPendingImports.clear()
+        enqueuedIds.clear()
+
+        provider = Robolectric.setupContentProvider(FakeMediaStoreProvider::class.java, MediaStore.AUTHORITY)
+        context = object : ContextWrapper(app) {
+            override fun getSharedPreferences(name: String, mode: Int) =
+                super.getSharedPreferences("catchup-test-$name", mode)
+        }
+        context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+        ImportConfirmationNotifier.setAutoImportEnabled(context, true)
+        MediaIntakeScanner.clockSecondsFn = { 1_000_000L }
+    }
+
+    @After
+    fun tearDown() {
+        provider.shutdown()
+        EngineHolder.mockMediaStatusMap.clear()
+        EngineHolder.mockPendingImports.clear()
+        SyncWorker.syncBatchFn = originalSyncBatchFn
+        SyncWorker.pendingCountFn = originalPendingCountFn
+        SyncWorker.periodicCatchUpScanFn = originalPeriodicScanFn
+        MediaIntakeScanner.clockSecondsFn = originalClockFn
+    }
+
+    private fun recordEnqueue(item: MediaItem): Long {
+        enqueuedIds += item.id
+        EngineHolder.mockMediaStatusMap[item.contentUri] = "PENDING"
+        return item.id
+    }
+
+    @Test
+    fun undatedItemIsPickedUp() = runBlocking {
+        val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 1_000_000L).commit()
+
+        provider.insertImage(id = 1L, dateTakenMillis = 0L, dateAddedUnix = 1_000_010L)
+
+        MediaIntakeScanner.scanCatchUp(context, triggerSync = false, enqueue = ::recordEnqueue)
+
+        assertEquals(listOf(1L), enqueuedIds)
+        assertEquals(1_000_010L, prefs.getLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 0L))
+    }
+
+    @Test
+    fun restoredOldPhotoIsPickedUpWithOriginalCaptureTime() = runBlocking {
+        val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 1_000_000L).commit()
+
+        provider.insertImage(id = 2L, dateTakenMillis = 50_000L * 1000L, dateAddedUnix = 1_000_020L)
+
+        val capturedTimes = mutableListOf<Long>()
+        MediaIntakeScanner.scanCatchUp(
+            context,
+            triggerSync = false,
+            enqueue = { item ->
+                capturedTimes += item.dateTakenUnix
+                recordEnqueue(item)
+            },
+        )
+
+        assertEquals(listOf(2L), enqueuedIds)
+        assertEquals(listOf(50_000L), capturedTimes)
+    }
+
+    @Test
+    fun undatedItemInUnselectedFolderIsNotPickedUp() = runBlocking {
+        val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 1_000_000L).commit()
+
+        provider.insertImage(id = 3L, dateTakenMillis = 0L, dateAddedUnix = 1_000_030L, bucket = "Download")
+
+        MediaIntakeScanner.scanCatchUp(context, triggerSync = false, enqueue = ::recordEnqueue)
+
+        assertTrue(enqueuedIds.isEmpty())
+        assertTrue(ImportConfirmationNotifier.getPendingItems().isEmpty())
+        assertFalse(EngineHolder.isImportSuppressed("content://media/external/images/media/3"))
+    }
+
+    @Test
+    fun missedPhotoIsPickedUpByAppStartAndPeriodicSyncWorker() = runBlocking {
+        val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 1_000_000L).commit()
+        ImportConfirmationNotifier.setAutoImportEnabled(context, false)
+
+        // 1. Photo added while no observer existed -> picked up on register() (app start).
+        provider.insertImage(id = 4L, dateTakenMillis = 0L, dateAddedUnix = 1_000_010L)
+        val observer = MediaStoreObserver(context, Handler(Looper.getMainLooper()))
+        observer.register()
+        try {
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (ImportConfirmationNotifier.getPendingItems().isEmpty() && System.currentTimeMillis() < deadline) {
+                Thread.sleep(25)
+            }
+            assertEquals(
+                listOf("content://media/external/images/media/4"),
+                ImportConfirmationNotifier.getPendingItems().map { it.localId },
+            )
+        } finally {
+            observer.unregister()
+        }
+
+        // 2. Another photo added while no observer exists -> picked up by periodic SyncWorker before upload.
+        provider.insertImage(id = 5L, dateTakenMillis = 0L, dateAddedUnix = 1_000_020L)
+        val events = mutableListOf<String>()
+        SyncWorker.periodicCatchUpScanFn = {
+            events += "scan"
+            MediaIntakeScanner.scanOnePass(context, triggerSync = false)
+        }
+        SyncWorker.syncBatchFn = { _, _ ->
+            events += "upload"
+            com.branchdam.mobile.SyncBatchOutcome.Success(0, 0)
+        }
+        SyncWorker.pendingCountFn = { 0L }
+
+        val worker = TestListenableWorkerBuilder<SyncWorker>(app)
+            .setTags(listOf(SyncScheduler.PERIODIC_WORK_TAG))
+            .setForegroundUpdater { _, _, _ ->
+                androidx.concurrent.futures.CallbackToFutureAdapter.getFuture { it.set(null) }
+            }
+            .build()
+        val workerResult = worker.doWork()
+        assertEquals(ListenableWorker.Result.success(), workerResult)
+        assertEquals(listOf("scan", "upload"), events)
+        assertEquals(
+            listOf(
+                "content://media/external/images/media/4",
+                "content://media/external/images/media/5",
+            ),
+            ImportConfirmationNotifier.getPendingItems().map { it.localId },
+        )
+        val immediateWork = WorkManager.getInstance(app).getWorkInfosForUniqueWork(SyncScheduler.IMMEDIATE_WORK_TAG).get()
+        assertTrue("periodic SyncWorker scan must not call triggerImmediateSync", immediateWork.isEmpty())
+    }
+
+    @Test
+    fun periodicSyncWorkerContinuesUploadWhenScanThrows() = runBlocking {
+        SyncWorker.periodicCatchUpScanFn = { throw IllegalStateException("scan boom") }
+        var batchCalls = 0
+        SyncWorker.syncBatchFn = { _, _ ->
+            if (batchCalls++ == 0) com.branchdam.mobile.SyncBatchOutcome.Success(1, 0)
+            else com.branchdam.mobile.SyncBatchOutcome.Success(0, 0)
+        }
+        SyncWorker.pendingCountFn = { 0L }
+
+        val worker = TestListenableWorkerBuilder<SyncWorker>(app)
+            .setTags(listOf(SyncScheduler.PERIODIC_WORK_TAG))
+            .setForegroundUpdater { _, _, _ ->
+                androidx.concurrent.futures.CallbackToFutureAdapter.getFuture { it.set(null) }
+            }
+            .build()
+        val result = worker.doWork()
+        assertEquals(ListenableWorker.Result.success(), result)
+    }
+
+    @Test
+    fun latePublishedItemInside24hIsPickedUpAndSecondPassRecordsNothingNew() = runBlocking {
+        val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 1_000_000L).commit()
+        ImportConfirmationNotifier.setAutoImportEnabled(context, false)
+
+        provider.insertVideo(id = 6L, dateTakenMillis = 0L, dateAddedUnix = 990_000L)
+
+        val firstPass = MediaIntakeScanner.scanCatchUp(context, triggerSync = false)
+        assertEquals(1, firstPass.stagedCount)
+        assertEquals(1, ImportConfirmationNotifier.getPendingItems().size)
+
+        val secondPass = MediaIntakeScanner.scanCatchUp(context, triggerSync = false)
+        assertEquals(0, secondPass.stagedCount)
+        assertEquals(0, secondPass.enqueuedCount)
+        assertEquals(1, ImportConfirmationNotifier.getPendingItems().size)
+    }
+
+    @Test
+    fun upgradeFromOldCursorClampsToNowAndRestagesNothingAlreadyQueued() = runBlocking {
+        val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        // Old cursor ahead of clock (bad EXIF DATE_TAKEN)
+        prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_SCANNED_TIMESTAMP, 1_500_000L).commit()
+
+        val alreadyQueuedUri = "content://media/external/images/media/7"
+        EngineHolder.mockMediaStatusMap[alreadyQueuedUri] = "PENDING"
+        provider.insertImage(id = 7L, dateTakenMillis = 999_000L * 1000L, dateAddedUnix = 999_000L)
+        provider.insertImage(id = 8L, dateTakenMillis = 0L, dateAddedUnix = 1_000_010L)
+
+        MediaIntakeScanner.scanCatchUp(context, triggerSync = false, enqueue = ::recordEnqueue)
+
+        assertEquals(listOf(8L), enqueuedIds)
+        assertEquals(1_000_010L, prefs.getLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 0L))
+    }
+
+    @Test
+    fun catchUpLargerThanOnePassCompletesOverSeveralPassesWithoutSkipping() = runBlocking {
+        val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 1_000_000L).commit()
+
+        for (i in 1L..250L) {
+            provider.insertImage(id = i, dateTakenMillis = 0L, dateAddedUnix = 1_000_000L + i)
+        }
+
+        MediaIntakeScanner.scanCatchUp(context, triggerSync = false, enqueue = ::recordEnqueue)
+
+        assertEquals((1L..250L).toList(), enqueuedIds)
+        assertEquals(1_000_250L, prefs.getLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 0L))
     }
 }

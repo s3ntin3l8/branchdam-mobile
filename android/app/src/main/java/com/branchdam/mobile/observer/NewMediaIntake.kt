@@ -29,6 +29,9 @@ internal object NewMediaIntake {
 
         /** Nothing was recorded; the item must be offered again. */
         FAILED,
+
+        /** Staging storage budget reached; stop this pass without advancing past the item. */
+        BUDGET_EXHAUSTED,
     }
 
     data class Result(
@@ -36,18 +39,25 @@ internal object NewMediaIntake {
         val staged: List<MediaItem>,
         /** The cursor after this pass (saved when it moved). */
         val cursor: Long,
+        /** True if more unknown items remain beyond the pass limit or budget. */
+        val hasMore: Boolean = false,
+        /** True if the pass stopped because staging storage budget was reached. */
+        val stoppedForBudget: Boolean = false,
     )
 
+    internal const val DEFAULT_MAX_UNKNOWN_PER_PASS = 200
+
     /**
-     * Persists each of [scanned] via [persist], oldest first, then hands
-     * the new cursor (seconds, compared against DATE_TAKEN) to
-     * [saveCursor] when it moved. Items rejected by [isEligible] advance the
-     * cursor without writing an intent. Eligible items without a path are ignored.
+     * Persists each of [scanned] via [persist], oldest `DATE_ADDED` first,
+     * then hands the new cursor (seconds, compared against `DATE_ADDED`) to
+     * [saveCursor] when it moved. Items rejected by [isEligible] or already
+     * known ([isKnown]) advance the cursor without writing an intent or
+     * counting toward [maxUnknownItems]. Eligible items without a path are ignored.
      *
-     * On the first FAILED item the pass stops, and the cursor stays
-     * below that item's timestamp so the next scan offers it (and any
-     * later item) again. Re-persisting an item is harmless: staging is
-     * an upsert and the core dedups enqueues by content hash.
+     * On the first FAILED or BUDGET_EXHAUSTED item the pass stops, and the
+     * cursor stays below that item's `DATE_ADDED` so the next scan offers it
+     * (and any later item) again. Re-persisting an item is harmless: staging
+     * is an upsert and the core dedups enqueues by content hash.
      */
     fun commit(
         startCursor: Long,
@@ -55,30 +65,54 @@ internal object NewMediaIntake {
         persist: (MediaItem) -> Outcome,
         saveCursor: (Long) -> Unit,
         isEligible: (MediaItem) -> Boolean = { true },
+        isKnown: (MediaItem) -> Boolean = { false },
+        maxUnknownItems: Int = DEFAULT_MAX_UNKNOWN_PER_PASS,
     ): Result {
-        val ordered = scanned.sortedWith(compareBy<MediaItem>({ it.dateTakenUnix }, { it.id }))
+        val ordered = scanned.sortedWith(compareBy<MediaItem>({ it.dateAddedUnix }, { it.id }))
 
         val enqueued = mutableListOf<MediaItem>()
         val staged = mutableListOf<MediaItem>()
         var cursor = startCursor
+        var unknownHandled = 0
+        var hasMore = false
+        var stoppedForBudget = false
         for (item in ordered) {
             if (!isEligible(item)) {
-                cursor = maxOf(cursor, item.dateTakenUnix)
+                cursor = maxOf(cursor, item.dateAddedUnix)
                 continue
             }
             if (item.filePath.isEmpty()) continue
+            if (isKnown(item)) {
+                cursor = maxOf(cursor, item.dateAddedUnix)
+                continue
+            }
+            if (unknownHandled >= maxUnknownItems) {
+                hasMore = true
+                break
+            }
             when (persist(item)) {
                 Outcome.ENQUEUED -> {
                     enqueued += item
-                    cursor = maxOf(cursor, item.dateTakenUnix)
+                    unknownHandled++
+                    cursor = maxOf(cursor, item.dateAddedUnix)
                 }
                 Outcome.STAGED -> {
                     staged += item
-                    cursor = maxOf(cursor, item.dateTakenUnix)
+                    unknownHandled++
+                    cursor = maxOf(cursor, item.dateAddedUnix)
                 }
-                Outcome.ALREADY_DECIDED -> cursor = maxOf(cursor, item.dateTakenUnix)
+                Outcome.ALREADY_DECIDED -> {
+                    unknownHandled++
+                    cursor = maxOf(cursor, item.dateAddedUnix)
+                }
                 Outcome.FAILED -> {
-                    cursor = minOf(cursor, item.dateTakenUnix - 1).coerceAtLeast(startCursor)
+                    cursor = minOf(cursor, item.dateAddedUnix - 1).coerceAtLeast(startCursor)
+                    break
+                }
+                Outcome.BUDGET_EXHAUSTED -> {
+                    cursor = minOf(cursor, item.dateAddedUnix - 1).coerceAtLeast(startCursor)
+                    stoppedForBudget = true
+                    hasMore = true
                     break
                 }
             }
@@ -86,6 +120,12 @@ internal object NewMediaIntake {
         if (cursor != startCursor) {
             saveCursor(cursor)
         }
-        return Result(enqueued = enqueued, staged = staged, cursor = cursor)
+        return Result(
+            enqueued = enqueued,
+            staged = staged,
+            cursor = cursor,
+            hasMore = hasMore,
+            stoppedForBudget = stoppedForBudget,
+        )
     }
 }

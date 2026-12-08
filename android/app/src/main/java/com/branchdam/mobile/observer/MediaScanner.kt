@@ -83,6 +83,63 @@ object MediaScanner {
         )
     }
 
+    fun queryImagesAddedSince(context: Context, minDateAddedUnix: Long = 0, limit: Int = 5000): List<MediaItem> {
+        val projection = arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.DISPLAY_NAME,
+            MediaStore.Images.Media.DATA,
+            MediaStore.Images.Media.MIME_TYPE,
+            MediaStore.Images.Media.SIZE,
+            MediaStore.Images.Media.DATE_TAKEN,
+            MediaStore.Images.Media.DATE_ADDED,
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Images.Media.ORIENTATION,
+        )
+
+        val selection = "${MediaStore.Images.Media.DATE_ADDED} >= ?"
+        val selectionArgs = arrayOf(minDateAddedUnix.toString())
+        val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} ASC, ${MediaStore.Images.Media._ID} ASC"
+
+        return queryMediaUri(
+            context,
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            projection,
+            selection,
+            selectionArgs,
+            sortOrder,
+            isVideo = false,
+            limit = limit,
+        )
+    }
+
+    fun queryVideosAddedSince(context: Context, minDateAddedUnix: Long = 0, limit: Int = 1000): List<MediaItem> {
+        val projection = arrayOf(
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.DISPLAY_NAME,
+            MediaStore.Video.Media.DATA,
+            MediaStore.Video.Media.MIME_TYPE,
+            MediaStore.Video.Media.SIZE,
+            MediaStore.Video.Media.DATE_TAKEN,
+            MediaStore.Video.Media.DATE_ADDED,
+            MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
+        )
+
+        val selection = "${MediaStore.Video.Media.DATE_ADDED} >= ?"
+        val selectionArgs = arrayOf(minDateAddedUnix.toString())
+        val sortOrder = "${MediaStore.Video.Media.DATE_ADDED} ASC, ${MediaStore.Video.Media._ID} ASC"
+
+        return queryMediaUri(
+            context,
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            projection,
+            selection,
+            selectionArgs,
+            sortOrder,
+            isVideo = true,
+            limit = limit,
+        )
+    }
+
     fun extractFolderName(bucketDisplayName: String?, filePath: String): String {
         if (!bucketDisplayName.isNullOrBlank()) {
             return bucketDisplayName
@@ -154,6 +211,7 @@ object MediaScanner {
             val mimeColumn = it.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
             val sizeColumn = it.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
             val dateColumn = it.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
+            val dateAddedColumn = it.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
             val bucketColumn = it.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
             val orientationColumn = it.getColumnIndex(MediaStore.Images.Media.ORIENTATION)
 
@@ -164,6 +222,7 @@ object MediaScanner {
                 val mimeType = it.getString(mimeColumn) ?: if (isVideo) "video/mp4" else "image/jpeg"
                 val sizeBytes = it.getLong(sizeColumn)
                 val dateTakenMillis = it.getLong(dateColumn)
+                val dateAddedUnix = if (dateAddedColumn != -1) it.getLong(dateAddedColumn) else 0L
                 val rawBucket = if (bucketColumn != -1) it.getString(bucketColumn) else null
                 val folderName = extractFolderName(rawBucket, filePath)
                 val orientation = if (orientationColumn != -1) it.getInt(orientationColumn) else 0
@@ -184,6 +243,7 @@ object MediaScanner {
                         folderName = folderName,
                         orientationDegrees = orientation,
                         dateTakenMillis = dateTakenMillis,
+                        dateAddedUnix = dateAddedUnix,
                     )
                 )
             }

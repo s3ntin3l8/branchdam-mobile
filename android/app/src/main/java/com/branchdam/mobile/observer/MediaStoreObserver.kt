@@ -10,14 +10,10 @@ import android.util.Log
 import androidx.annotation.VisibleForTesting
 import com.branchdam.mobile.BranchDamKeys
 import com.branchdam.mobile.EngineHolder
-import com.branchdam.mobile.lineage.EditCorrelator
-import com.branchdam.mobile.lineage.PairDetector
-import com.branchdam.mobile.service.ImportConfirmationNotifier
-import com.branchdam.mobile.service.PendingImportAnnouncer
 import com.branchdam.mobile.service.SyncScheduler
 import com.branchdam.mobile.triage.ProcessedTrashStore
 import com.branchdam.mobile.triage.TrashSyncObserver
-import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,19 +27,6 @@ class MediaStoreObserver(
 ) : ContentObserver(handler) {
 
     private val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
-
-    /**
-     * Initialized from [BranchDamKeys.OBSERVER_LAST_SCANNED_TIMESTAMP]
-     * or defaults to 24 hours ago to catch any items missed while
-     * the app was closed. T2-11: persisting this ensures we don't
-     * miss media items across process restarts.
-     */
-    private val lastScannedTimestamp = AtomicLong(
-        prefs.getLong(
-            BranchDamKeys.OBSERVER_LAST_SCANNED_TIMESTAMP,
-            System.currentTimeMillis() / 1000L - 86400 // 24h fallback
-        )
-    )
 
     /**
      * Content URIs of trashed items whose delete event was already
@@ -95,39 +78,27 @@ class MediaStoreObserver(
         onFire = ::scanAndSyncTrash,
     )
 
-    /**
-     * Posts the import confirmation for the persisted pending_import set,
-     * not just for what one scan pass staged: rows staged by a process
-     * that died sit below the scan cursor and are never staged again.
-     */
-    private val importAnnouncer = PendingImportAnnouncer(
-        post = { rows ->
-            ImportConfirmationNotifier.recordAnnounced(context, rows.map { it.localId })
-            ImportConfirmationNotifier.showImportConfirmation(context, rows.size, rows.maxOf { it.createdAtUnix })
-        },
-    )
-
     fun register() {
         val resolver = context.contentResolver
         resolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, this)
         resolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, this)
-        announcePersistedPendingImports()
+        startupCatchUp()
     }
 
     /**
-     * At startup, re-announces the items an earlier process staged and
-     * nobody answered. The engine opens on its own init thread, so wait
-     * for it (on [Dispatchers.IO], never the caller's thread); if it is
-     * not open in time the read fails, nothing is recorded as announced,
-     * and the next scan's refresh announces instead.
+     * At startup, re-announces items an earlier process staged and runs
+     * catch-up scans for media added while no observer was active.
      */
-    private fun announcePersistedPendingImports() {
+    private fun startupCatchUp() {
         scope.launch {
             try {
                 EngineHolder.awaitInitialized(STARTUP_ENGINE_WAIT_MS)
-                importAnnouncer.refresh()
+                MediaIntakeScanner.refreshPendingAnnouncements(context)
+                MediaIntakeScanner.scanCatchUp(context, triggerSync = true)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.w(TAG, "announcing persisted pending imports failed", e)
+                Log.w(TAG, "startup catch-up scan failed", e)
             }
         }
     }
@@ -162,7 +133,7 @@ class MediaStoreObserver(
      * the trash sync reads it; the order is otherwise immaterial.
      */
     private suspend fun scanAndSyncTrash() {
-        scanAndEnqueueNewMedia()
+        MediaIntakeScanner.scanCatchUp(context, triggerSync = true)
 
         // D.4: Trash sync -- MATCH_ONLY returns all items in the 30-day
         // recycle bin (images and videos). The persisted processedTrash
@@ -174,122 +145,11 @@ class MediaStoreObserver(
         }
     }
 
-    /**
-     * Queries MediaStore for recent images and videos and records each
-     * eligible item's intent -- an upload-queue row (auto-import) or a
-     * pending_import row awaiting the user's answer -- BEFORE the scan
-     * cursor moves past it (see [NewMediaIntake]). Items the user skipped
-     * are not offered again. Then runs the lineage pipeline. Runs on
-     * [Dispatchers.IO] because the caller's [scope] is bounded there.
-     */
     @VisibleForTesting
     internal suspend fun scanAndEnqueueNewMedia(
         enqueue: (MediaItem) -> Long = { UploadStaging.enqueue(context, it) },
     ) {
-        val autoImport = ImportConfirmationNotifier.getAutoImportEnabled(context)
-        val pendingIds = if (autoImport) {
-            EngineHolder.listPendingImports()?.mapTo(mutableSetOf()) { it.localId } ?: return
-        } else {
-            emptySet()
-        }
-        val minTimestamp = lastScannedTimestamp.get()
-        val images = MediaScanner.queryRecentImages(context, minDateTakenUnix = minTimestamp * 1000L)
-        val videos = MediaScanner.queryRecentVideos(context, minDateTakenUnix = minTimestamp * 1000L)
-        val backupFolders = BackupFolderPrefs.read(prefs)
-
-        val result = NewMediaIntake.commit(
-            startCursor = minTimestamp,
-            scanned = images + videos,
-            persist = { item ->
-                // A rescan can see an already-offered item after auto-import is enabled.
-                // Leave that item with the confirmation action, which may be in flight.
-                if (item.contentUri in pendingIds) NewMediaIntake.Outcome.ALREADY_DECIDED
-                else persistIntent(item, autoImport, enqueue)
-            },
-            isEligible = { BackupFolderPrefs.admitsNewCapture(backupFolders, it) },
-            saveCursor = { cursor ->
-                lastScannedTimestamp.set(cursor)
-                prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_SCANNED_TIMESTAMP, cursor).apply()
-            },
-        )
-
-        if (result.enqueued.isNotEmpty()) {
-            // Pending items get their micro videos only when accepted.
-            for (item in result.enqueued) {
-                UploadStaging.enqueueMicroVideo(
-                    context,
-                    item,
-                    skipIfAlreadyQueued = true,
-                    statusProvider = EngineHolder::getMediaStatus,
-                )
-            }
-            SyncScheduler.triggerImmediateSync(context)
-        }
-        // Announce everything still awaiting an answer -- the persisted
-        // set, including items staged before a process death -- not just
-        // what this pass staged.
-        importAnnouncer.refresh(stagedThisPass = result.staged.size)
-
-        // Record companion-pair and edit lineage for both auto-imported
-        // items and those awaiting a confirmation action.
-        val newItems = result.enqueued + result.staged
-        if (newItems.isNotEmpty()) {
-            runLineageDetection(newItems, backupFolders)
-        }
-    }
-
-    /**
-     * Records the intent for one scanned item. Auto-import queues it for
-     * upload; if that fails (e.g. the file can't be read right now) the
-     * item is staged as a pending import instead, so it is neither lost
-     * nor allowed to stall the cursor. Without auto-import it is staged
-     * for the confirmation notification.
-     */
-    private fun persistIntent(
-        item: MediaItem,
-        autoImport: Boolean,
-        enqueue: (MediaItem) -> Long,
-    ): NewMediaIntake.Outcome {
-        if (autoImport) {
-            if (ImportConfirmationNotifier.isItemSuppressed(item.contentUri)) {
-                return NewMediaIntake.Outcome.ALREADY_DECIDED
-            }
-            // Reads the original bytes where the platform allows it; a
-            // location-redacted copy is never reclaimable (#303).
-            val queueId = enqueue(item)
-            if (queueId > 0L) return NewMediaIntake.Outcome.ENQUEUED
-        }
-        return when (ImportConfirmationNotifier.stagePendingItem(item)) {
-            EngineHolder.StageResult.STAGED -> NewMediaIntake.Outcome.STAGED
-            EngineHolder.StageResult.SUPPRESSED -> NewMediaIntake.Outcome.ALREADY_DECIDED
-            EngineHolder.StageResult.FAILED -> NewMediaIntake.Outcome.FAILED
-        }
-    }
-
-    private fun runLineageDetection(newItems: List<MediaItem>, backupFolders: Map<String, Long>) {
-        // Look for eligible companions across scan batches. This query only creates lineage edges.
-        val recentImages = try {
-            MediaScanner.queryRecentImages(context, minDateTakenUnix = 0, limit = 100)
-                .filter { BackupFolderPrefs.admitsNewCapture(backupFolders, it) }
-        } catch (_: Throwable) {
-            emptyList()
-        }
-        val candidateItems = (recentImages + newItems).distinctBy { it.id }
-
-        // Pair detection (DNG + JPEG companion pairs).
-        val pairs = PairDetector.findPairs(candidateItems)
-        PairDetector.registerPairLineage(pairs)
-
-        // Edit correlation (in-phone editor exports -> camera roll master).
-        val editDerivatives = newItems.filter { item ->
-            item.filePath.contains("Edited", ignoreCase = true) ||
-                item.filePath.contains("Restored", ignoreCase = true) ||
-                item.filePath.contains("Luminar", ignoreCase = true)
-        }
-        if (editDerivatives.isNotEmpty()) {
-            val edits = EditCorrelator.findInPhoneEdits(newItems, editDerivatives)
-            EditCorrelator.registerEditLineage(edits)
-        }
+        MediaIntakeScanner.scanOnePass(context, triggerSync = true, enqueue = enqueue)
     }
 
     private companion object {

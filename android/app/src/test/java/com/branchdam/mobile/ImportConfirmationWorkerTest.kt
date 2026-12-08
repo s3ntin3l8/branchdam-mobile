@@ -205,7 +205,7 @@ class ImportConfirmationWorkerTest {
                     addRow(
                         arrayOf<Any>(
                             still.id, still.displayName, still.filePath, still.mimeType,
-                            bytes.size.toLong(), still.dateTakenUnix * 1000L, "Camera", 0,
+                            bytes.size.toLong(), still.dateTakenUnix * 1000L, still.dateTakenUnix, "Camera", 0,
                         ),
                     )
                 }
@@ -217,7 +217,7 @@ class ImportConfirmationWorkerTest {
                 super.getSharedPreferences("motion-photo-scan-test-$name", mode)
         }
         scanContext.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit().clear().putLong(BranchDamKeys.OBSERVER_LAST_SCANNED_TIMESTAMP, still.dateTakenUnix - 1).apply()
+            .edit().clear().putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, still.dateTakenUnix - 1).apply()
         ImportConfirmationNotifier.setAutoImportEnabled(scanContext, false)
         val observer = MediaStoreObserver(scanContext, Handler(Looper.getMainLooper()))
         try {

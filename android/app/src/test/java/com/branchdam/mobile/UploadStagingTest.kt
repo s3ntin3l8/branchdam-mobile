@@ -246,6 +246,20 @@ class UploadStagingTest {
     }
 
     @Test
+    @Config(sdk = [30])
+    fun anOutOfSpaceFailureDoesNotFallBackToTheRedactedDataPath() {
+        val context = redactedUploadContext {
+            object : InputStream() {
+                override fun read(): Int = throw IOException("write failed: ENOSPC (No space left on device)")
+            }
+        }
+
+        val upload = UploadStaging.pathForUpload(context, testItem())
+
+        assertNull("lack of space must never fall back to the redacted DATA path", upload)
+    }
+
+    @Test
     fun aRedactedStageIsNotTheOriginalThroughPathForUpload() {
         // API 34 without ACCESS_MEDIA_LOCATION: the staged copy holds the
         // redacted bytes, so pathForUpload must report it as such.

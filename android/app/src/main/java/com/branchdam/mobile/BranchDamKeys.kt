@@ -109,11 +109,18 @@ object BranchDamKeys {
     const val OBSERVER_DEBOUNCE_MS = "branchdam_observer_debounce_ms"
 
     /**
-     * Timestamp (seconds since epoch) of the last completed MediaStore
-     * scan. Read by [com.branchdam.mobile.observer.MediaStoreObserver]
-     * on startup to resume scanning from where it left off.
+     * Legacy timestamp (seconds since epoch, DATE_TAKEN) of the last
+     * completed MediaStore scan. Used only as the initial seed when
+     * migrating to [OBSERVER_LAST_ADDED_CURSOR].
      */
     const val OBSERVER_LAST_SCANNED_TIMESTAMP = "branchdam_observer_last_scanned_timestamp"
+
+    /**
+     * Cursor (seconds since epoch, DATE_ADDED) of the last completed
+     * MediaStore catch-up scan pass. Read and written by
+     * [com.branchdam.mobile.observer.MediaIntakeScanner].
+     */
+    const val OBSERVER_LAST_ADDED_CURSOR = "branchdam_observer_last_added_cursor"
 
     /**
      * User-selected color-scheme mode (System / Light / Dark).

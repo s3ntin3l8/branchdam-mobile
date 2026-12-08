@@ -39,11 +39,18 @@ Android shell (Kotlin, Jetpack Compose, WorkManager) over the gomobile-bound Go 
   COMPLETED/OFFLOADED.
 - **Upload source:** when the original can't be staged, `UploadStaging.pathForUpload` falls back to a location-redacted
   copy. Such an upload must not carry a reclaim baseline (skill §1; not yet enforced, #303).
-- **Camera-roll cursor** (`NewMediaIntake`): advance past eligible items after persisting their upload or
-  `pending_import` row, or if their intent was already decided. Advance past ineligible items without recording
-  intent or marking them skipped. Stop at the first persistence failure. Import-notification actions apply only
-  to rows staged before `stagedBeforeUnix` and announced, and run as a unique WorkManager chain, not inside the
-  broadcast receiver.
+- **Camera-roll cursor** (`MediaIntakeScanner` / `NewMediaIntake`): discovery queries `DATE_ADDED` ascending from
+  `cursor - 24 h` (stored in `OBSERVER_LAST_ADDED_CURSOR`, seeded from `OBSERVER_LAST_SCANNED_TIMESTAMP` clamped
+  to now, or `now - 24 h`), serialized process-wide across `MediaStoreObserver` (`onChange` and startup after
+  `EngineHolder.awaitInitialized`) and periodic `SyncWorker` runs (one pass, no `triggerImmediateSync`). Known
+  items (`getMediaStatus != "NOT_ENQUEUED"`, pending-import row, or suppressed) are dropped before staging,
+  notifying, or lineage detection and don't count against the 200-unknown-item pass cap. Advance past eligible
+  items after persisting their upload or `pending_import` row, or if already decided; advance past ineligible
+  items without recording intent or marking them skipped; stop at the first persistence failure or when
+  auto-import staging hits the 2 GiB / 1 GiB-free budget (leaving the cursor below the first unstaged item,
+  without looping until uploads free room or falling back to the redacted DATA path). Import-notification
+  actions apply only to rows staged before `stagedBeforeUnix` and announced, and run as a unique WorkManager
+  chain, not inside the broadcast receiver.
 - **Sync scheduling:** every sync goes through `service/SyncScheduler` (periodic syncs are always UNMETERED; immediate
   ones follow the mobile-data setting; "Sync now" once bypassed this). `triggerImmediateSync` uses `KEEP` so automatic
   and import triggers don't abort a running drain; explicit restarts ("Sync now", connect/re-pair, and toggling mobile
