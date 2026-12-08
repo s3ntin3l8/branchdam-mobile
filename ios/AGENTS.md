@@ -16,11 +16,16 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
 
 ## Rules
 
-- **Reclaim deletes** go only through `Triage/AppleSafeSpaceManager.reclaimSafeSpace` or `UI/GalleryView.batchReclaim`,
-  both via `BranchDamCoreBridge.reclaimSafeSpace` → `PHAssetChangeRequest.deleteAssets`, and only on `Eligible=true`
-  (skill §1). Reset `is_offloaded` to `false` for every approved asset that wasn't deleted. PhotoKit has no file size, so size is
-  always passed as 0; the timestamp is `PHAsset.modificationDate`, or `creationDate` when that is nil (#232). Read the
-  baseline before staging bytes for enqueue, or drop it if the asset changed after staging.
+- **Reclaim deletes** have three paths: `Triage/AppleSafeSpaceManager.reclaimSafeSpace`, `UI/GalleryView.batchReclaim`
+  and `UI/GalleryDetailView.performDelete`. Each calls `AppleSafeSpaceManager.decideReclaim` before
+  `PHAssetChangeRequest.deleteAssets`, then `finishReclaim`, which sets `is_offloaded` back to `false` for every ID of an
+  asset that wasn't deleted. Deleting a `PHAsset` deletes every resource, so `decideReclaim` approves it only if the bare
+  ID **and** every companion (`<id>/pairedVideo`, `<id>/alternatePhoto`) pass `BranchDamCoreBridge.reclaimSafeSpace`
+  (skill §1); any other resource, or an unreadable list, keeps the asset. `AssetResourcePlan` is the only place that maps
+  resources to IDs, including the stager's choice for the bare ID. PhotoKit has no file size, so size is always passed
+  as 0; the timestamp is `PHAsset.modificationDate`, or `creationDate` when that is nil (#232), read from the parent
+  asset for a companion. Read the baseline before staging bytes for enqueue, or drop it if the asset changed after
+  staging.
 - **Rotated keys:** `KeychainRotatedKeyStore` (`Core/BranchDamCoreBridge.swift`) → `PairingCredentialStore.saveRotatedAPIKey`
   (`Core/AppleKeychain.swift`) must throw unless the Keychain write really happened. It runs on a Go thread; never
   block on the engine's own queue. `QrPairingView` shows the "Re-pair this device before <date>" deadline.
@@ -42,7 +47,8 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
   field is never confirmed. Settings' Connection page shows Connected only while the engine is open and `isPaired`
   holds. `BranchDAMApp.init` runs `migrateIfNeeded` once, so an install that already had a URL counts as paired. While unpaired, the Sync tab shows a "Pair this device" card and
   the Lineage tab a not-paired prompt, both observing the keys with `@AppStorage` and linking to Settings.
-- **Local IDs** are the bare `PHAsset.localIdentifier` (no `ph://`); a paired video child is `<id>/pairedVideo`.
+- **Local IDs** are the bare `PHAsset.localIdentifier` (no `ph://`); a paired video child is `<id>/pairedVideo`, a
+  second still `<id>/alternatePhoto` (reclaim checks it; nothing queues it yet, #370).
 - **Background sync** is a `BGProcessingTask` (`com.branchdam.mobile.sync`) scheduled on entering the background and
   after pairing, and rescheduled on every exit of `runBackgroundSync` (without the interval delay on `earliestBeginDate`
   when work remains after expiry, #371); any new exit path must call `scheduleBackgroundSync()`. Both

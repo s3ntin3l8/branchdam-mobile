@@ -25,6 +25,7 @@ public func coreErrorCode(_ message: String) -> String? {
 public enum CoreErrorCodes {
     public static let authFailed = "AUTH_FAILED"
     public static let contextCanceled = "CONTEXT_CANCELED"
+    public static let verifiedRequired = "VERIFIED_REQUIRED"
 }
 
 /// Outcome of a single `syncBatchOutcome` call.
@@ -289,11 +290,13 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     /// modificationDate that differs from the baseline and is kept
     /// (local-changed). PhotoKit exposes no public file size, so sizeBytes
     /// is always 0 (the core then compares the modification time only).
-    /// Anything that is not a PHAsset in the library (an OTG card file, a
-    /// synthetic "<id>/pairedVideo" child, no photo access) or has neither
-    /// date yields (0, 0), which the core never reclaims.
+    /// A "<id>/pairedVideo" or "<id>/alternatePhoto" companion reports its
+    /// parent asset's date. Anything that is not (part of) a PHAsset in the
+    /// library (an OTG card file, no photo access) or has neither date
+    /// yields (0, 0), which the core never reclaims.
     static func photoLibraryFileState(localID: String) -> (sizeBytes: Int64, modifiedUnix: Int64) {
-        let cleanId = localID.hasPrefix("ph://") ? String(localID.dropFirst(5)) : localID
+        let bareId = localID.hasPrefix("ph://") ? String(localID.dropFirst(5)) : localID
+        let cleanId = AssetResourcePlan.parentAssetID(of: bareId)
         guard !cleanId.isEmpty else { return (0, 0) }
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: [cleanId], options: nil)
         guard let asset = assets.firstObject,
@@ -798,7 +801,4 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         await offMainActor { self.testConnectionDetailed() }
     }
 
-    public func reclaimSafeSpaceAsync(localID: String) async -> (eligible: Bool, reason: String) {
-        await offMainActor { self.reclaimSafeSpace(localID: localID) }
-    }
 }

@@ -52,11 +52,12 @@ public struct PhotoKitAssetStager: AssetStager {
             return
         }
         let resources = PHAssetResource.assetResources(for: asset)
-        guard let resource = resources.first(where: { $0.type == .photo || $0.type == .video || $0.type == .alternatePhoto }) ?? resources.first else {
+        guard let primary = AssetResourcePlan.primaryIndex(of: resources.map(\.type)) else {
             NSLog("PhotoKitAssetStager: asset %@ has no resources", cleanId)
             completion(nil)
             return
         }
+        let resource = resources[primary]
         let safeFilename = "\(cleanId.replacingOccurrences(of: "/", with: "_"))_\(filename)"
         PhotoKitObserver.stageResourceAtomically(resource: resource, filename: safeFilename) { path in
             completion(path)
@@ -471,7 +472,7 @@ extension AppleCameraRollImportNotifier {
     /// The local ID of a Live Photo's motion track: the still's ID plus
     /// "/pairedVideo" (what removal handling looks up, too).
     public static func pairedVideoLocalID(stillLocalID: String) -> String {
-        "\(stillLocalID)/pairedVideo"
+        stillLocalID + AssetResourcePlan.pairedVideoSuffix
     }
 
     /// Queues a Live Photo's motion track once its still is queued, links

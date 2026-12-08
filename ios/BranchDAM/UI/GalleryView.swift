@@ -114,41 +114,44 @@ public class GalleryViewModel: ObservableObject {
         // round trips off the main actor.
         Task {
             var eligibleAssets = [PHAsset]()
-            var eligibleIds = [String]()
-            for item in targets {
-                let verdict = await BranchDamCoreBridge.shared.reclaimSafeSpaceAsync(localID: item.id)
-                if verdict.eligible {
+            var approvedIds = [String]()
+            var keptReasons = [String]()
+            for (index, item) in targets.enumerated() {
+                // A large selection takes minutes; show that it is moving.
+                self.batchStatusMessage = "Checking \(index + 1) of \(targets.count)…"
+                let localId = item.id
+                let decision = await Task.detached(priority: .userInitiated) {
+                    AppleSafeSpaceManager.decideReclaim(localId: localId)
+                }.value
+                switch decision {
+                case .delete(let ids):
                     eligibleAssets.append(item.asset)
-                    eligibleIds.append(item.id)
+                    approvedIds.append(contentsOf: ids)
+                case .keep(let reason):
+                    keptReasons.append(reason)
                 }
             }
 
+            // One reason is enough for the toast; the count says how many.
+            let kept = keptReasons.first.map { ". Kept \(keptReasons.count): \($0)" } ?? ""
             if !eligibleAssets.isEmpty {
                 let assetsToDelete = eligibleAssets
-                let idsToRollback = eligibleIds
-                PHPhotoLibrary.shared().performChanges({
-                    PHAssetChangeRequest.deleteAssets(assetsToDelete as NSArray)
-                }) { success, error in
-                    Task { @MainActor in
-                        if success {
-                            // No delete event here: a Safe-Space reclaim frees the
-                            // phone copy only because the Tier-3 master is kept.
-                            // EVENT_NODE_DELETED would trash that master on the
-                            // server. The offloaded flag set by reclaimSafeSpace
-                            // keeps trash sync from reporting this deletion.
-                            self.batchStatusMessage = "Reclaimed \(assetsToDelete.count) items"
-                            await self.load()
-                        } else {
-                            // Rollback offloaded flag for all eligible assets that failed local deletion
-                            for id in idsToRollback {
-                                _ = BranchDamCoreBridge.shared.setMediaOffloaded(localID: id, isOffloaded: false)
-                            }
-                            self.batchStatusMessage = "Reclaim cancelled or failed"
-                        }
+                let success = await withCheckedContinuation { continuation in
+                    PHPhotoLibrary.shared().performChanges({
+                        PHAssetChangeRequest.deleteAssets(assetsToDelete as NSArray)
+                    }) { success, _ in
+                        continuation.resume(returning: success)
                     }
                 }
+                AppleSafeSpaceManager.finishReclaim(ids: approvedIds, deleted: success)
+                if success {
+                    self.batchStatusMessage = "Reclaimed \(assetsToDelete.count) items" + kept
+                    await self.load()
+                } else {
+                    self.batchStatusMessage = "Reclaim cancelled or failed" + kept
+                }
             } else {
-                self.batchStatusMessage = "No selected items eligible for reclaim"
+                self.batchStatusMessage = "No selected items eligible for reclaim" + kept
             }
 
             try? await Task.sleep(nanoseconds: 2_500_000_000)

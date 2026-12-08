@@ -13,38 +13,181 @@ public struct SafeSpaceCandidate: Equatable, Sendable {
     }
 }
 
+/// How a PHAsset's resources map to the local IDs their server copies are
+/// queued under. Deleting a PHAsset deletes every resource, so reclaim needs
+/// a verified copy of each one (#374). The stager takes the resource it
+/// uploads under the bare ID from here too, so the two cannot disagree.
+enum AssetResourcePlan {
+    static let pairedVideoSuffix = "/pairedVideo"
+    static let alternatePhotoSuffix = "/alternatePhoto"
+
+    private static func isPrimaryType(_ type: PHAssetResourceType) -> Bool {
+        type == .photo || type == .video || type == .alternatePhoto
+    }
+
+    /// The index of the resource uploaded under the bare local ID.
+    static func primaryIndex(of types: [PHAssetResourceType]) -> Int? {
+        types.firstIndex(where: isPrimaryType) ?? (types.isEmpty ? nil : 0)
+    }
+
+    /// Every local ID that must pass the reclaim gate before the asset may
+    /// be deleted, the bare one first. nil means keep the asset: it has a
+    /// resource that no local ID stands for, or none at all.
+    static func localIDs(assetID: String, types: [PHAssetResourceType]) -> [String]? {
+        guard let primary = primaryIndex(of: types), isPrimaryType(types[primary]) else { return nil }
+        var ids = [assetID]
+        for (index, type) in types.enumerated() where index != primary {
+            let id: String
+            switch type {
+            case .pairedVideo: id = assetID + pairedVideoSuffix
+            case .photo, .alternatePhoto: id = assetID + alternatePhotoSuffix
+            default: return nil
+            }
+            // One ID vouches for one file only.
+            guard !ids.contains(id) else { return nil }
+            ids.append(id)
+        }
+        return ids
+    }
+
+    /// The library asset a local ID belongs to: itself, or the parent of a
+    /// companion ID. (A localIdentifier contains slashes of its own.)
+    static func parentAssetID(of localID: String) -> String {
+        for suffix in [pairedVideoSuffix, alternatePhotoSuffix] where localID.hasSuffix(suffix) {
+            return String(localID.dropLast(suffix.count))
+        }
+        return localID
+    }
+}
+
+/// Whether one asset may be deleted by a reclaim.
+public enum AssetReclaimDecision: Equatable, Sendable {
+    /// Every resource has a verified copy. `ids` are now flagged offloaded:
+    /// pass them to `AppleSafeSpaceManager.finishReclaim` with the outcome
+    /// of the deletion.
+    case delete(ids: [String])
+    /// Keep the asset; no flag set by this decision is left behind.
+    case keep(reason: String)
+}
+
 public struct AppleSafeSpaceReport: Equatable, Sendable {
     public let totalCandidates: Int
     public let verifiedCount: Int
     public let reclaimedCount: Int
     public let estimatedBytesFreed: Int64
+    /// One user-readable reason per asset that was checked and kept.
+    public let keptReasons: [String]
 
-    public init(totalCandidates: Int, verifiedCount: Int, reclaimedCount: Int, estimatedBytesFreed: Int64) {
+    public init(totalCandidates: Int, verifiedCount: Int, reclaimedCount: Int, estimatedBytesFreed: Int64, keptReasons: [String] = []) {
         self.totalCandidates = totalCandidates
         self.verifiedCount = verifiedCount
         self.reclaimedCount = reclaimedCount
         self.estimatedBytesFreed = estimatedBytesFreed
+        self.keptReasons = keptReasons
     }
 }
 
 public class AppleSafeSpaceManager {
 
+    /// The one reclaim decision every reclaim path takes before it deletes a
+    /// PHAsset: the bare ID and every companion must pass the engine gate.
+    /// If unsure, the asset is kept. Blocks on server round trips, so call
+    /// it off the main actor.
+    public static func decideReclaim(
+        localId: String,
+        engineReclaimHandler: ((_ localId: String) -> (eligible: Bool, reason: String))? = nil,
+        resourceTypesHandler: ((_ localId: String) -> [PHAssetResourceType]?)? = nil
+    ) -> AssetReclaimDecision {
+        let listed = resourceTypesHandler.map { $0(localId) } ?? libraryResourceTypes(localId: localId)
+        guard let types = listed, !types.isEmpty else {
+            return .keep(reason: String(localized: "Its files could not be read"))
+        }
+        guard let ids = AssetResourcePlan.localIDs(assetID: localId, types: types) else {
+            return .keep(reason: String(localized: "It has an edit or another file that is not backed up"))
+        }
+
+        var passed = [String]()
+        for id in ids {
+            let verdict = engineReclaimHandler?(id) ?? BranchDamCoreBridge.shared.reclaimSafeSpace(localID: id)
+            guard verdict.eligible else {
+                finishReclaim(ids: passed, deleted: false)
+                return .keep(reason: keptReason(failedID: id, assetID: localId, engineReason: verdict.reason))
+            }
+            passed.append(id)
+        }
+        return .delete(ids: passed)
+    }
+
+    /// Records the outcome of deleting an approved asset. A flag left set on
+    /// an asset still on the phone would hide a later real delete, so every
+    /// ID is rolled back unless the asset is gone. No delete event is queued
+    /// either way: EVENT_NODE_DELETED would trash the Tier-3 master the
+    /// reclaim relies on, and the flags keep trash sync from reporting it.
+    public static func finishReclaim(ids: [String], deleted: Bool) {
+        for id in ids {
+            _ = BranchDamCoreBridge.shared.setMediaOffloaded(localID: id, isOffloaded: deleted)
+        }
+    }
+
+    private static func keptReason(failedID: String, assetID: String, engineReason: String) -> String {
+        switch coreErrorCode(engineReason) {
+        case CoreErrorCodes.authFailed:
+            return String(localized: "The server rejected this device. Pair it again in Settings")
+        case CoreErrorCodes.verifiedRequired:
+            break
+        default:
+            // Transient (network, database, engine closed): no verdict.
+            return String(localized: "It could not be checked. Try again later")
+        }
+        switch failedID.dropFirst(assetID.count) {
+        case AssetResourcePlan.pairedVideoSuffix[...]:
+            return String(localized: "Its Live Photo video has no verified copy on the server")
+        case AssetResourcePlan.alternatePhotoSuffix[...]:
+            return String(localized: "Its second photo (RAW or JPEG) has no verified copy on the server")
+        default:
+            return String(localized: "It has no verified copy on the server, or changed since its backup")
+        }
+    }
+
+    /// nil when the asset is not in the library (or cannot be seen).
+    private static func libraryResourceTypes(localId: String) -> [PHAssetResourceType]? {
+        guard let asset = fetchAssets(localId: localId).firstObject else { return nil }
+        return PHAssetResource.assetResources(for: asset).map(\.type)
+    }
+
+    private static func fetchAssets(localId: String) -> PHFetchResult<PHAsset> {
+        let cleanId = localId.hasPrefix("ph://") ? String(localId.dropFirst(5)) : localId
+        return PHAsset.fetchAssets(withLocalIdentifiers: [cleanId], options: nil)
+    }
+
     /// Executes safe space reclaim on iOS.
     public static func reclaimSafeSpace(
         candidates: [SafeSpaceCandidate],
         engineReclaimHandler: ((_ localId: String) -> (eligible: Bool, reason: String))? = nil,
-        deletionHandler: ((_ localId: String) -> Bool)? = nil
+        deletionHandler: ((_ localId: String) -> Bool)? = nil,
+        resourceTypesHandler: ((_ localId: String) -> [PHAssetResourceType]?)? = nil
     ) -> AppleSafeSpaceReport {
         var verifiedCount = 0
         var reclaimedCount = 0
         var bytesFreed: Int64 = 0
+        var keptReasons = [String]()
 
         for candidate in candidates {
             guard candidate.isVerified else { continue }
             verifiedCount += 1
 
-            let verdict = engineReclaimHandler?(candidate.localId) ?? BranchDamCoreBridge.shared.reclaimSafeSpace(localID: candidate.localId)
-            guard verdict.eligible else { continue }
+            let ids: [String]
+            switch decideReclaim(
+                localId: candidate.localId,
+                engineReclaimHandler: engineReclaimHandler,
+                resourceTypesHandler: resourceTypesHandler
+            ) {
+            case .keep(let reason):
+                keptReasons.append(reason)
+                continue
+            case .delete(let approved):
+                ids = approved
+            }
 
             let deleted: Bool
             if let customDelete = deletionHandler {
@@ -53,12 +196,12 @@ public class AppleSafeSpaceManager {
                 deleted = deleteLocalAsset(localIdentifier: candidate.localId)
             }
 
+            finishReclaim(ids: ids, deleted: deleted)
             if deleted {
-                _ = BranchDamCoreBridge.shared.setMediaOffloaded(localID: candidate.localId, isOffloaded: true)
                 reclaimedCount += 1
                 bytesFreed += candidate.sizeBytes
             } else {
-                _ = BranchDamCoreBridge.shared.setMediaOffloaded(localID: candidate.localId, isOffloaded: false)
+                keptReasons.append(String(localized: "Deletion was cancelled or failed"))
             }
         }
 
@@ -66,13 +209,13 @@ public class AppleSafeSpaceManager {
             totalCandidates: candidates.count,
             verifiedCount: verifiedCount,
             reclaimedCount: reclaimedCount,
-            estimatedBytesFreed: bytesFreed
+            estimatedBytesFreed: bytesFreed,
+            keptReasons: keptReasons
         )
     }
 
     private static func deleteLocalAsset(localIdentifier: String) -> Bool {
-        let cleanId = localIdentifier.hasPrefix("ph://") ? String(localIdentifier.dropFirst(5)) : localIdentifier
-        let assets = PHAsset.fetchAssets(withLocalIdentifiers: [cleanId], options: nil)
+        let assets = fetchAssets(localId: localIdentifier)
         guard assets.count > 0 else { return true }
         var success = true
         do {
