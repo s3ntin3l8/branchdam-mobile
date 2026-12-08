@@ -93,8 +93,9 @@ final class CameraRollBackfillTests: XCTestCase {
         let done = expectation(description: "backfill pass ended")
         _ = backfill.continueInBackground { done.fulfill() }
         if !waitForRunningTime(for: [done], timeout: 60) {
-            // End the abandoned pass before tearDown removes its files.
-            store.cancel()
+            // Best effort: asks the abandoned pass to stop. A pass parked in
+            // an import or a drain won't notice before tearDown.
+            backfill.cancel()
         }
     }
 
