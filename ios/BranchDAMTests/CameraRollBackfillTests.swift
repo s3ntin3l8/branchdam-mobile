@@ -352,6 +352,9 @@ final class CameraRollBackfillTests: XCTestCase {
         let done = expectation(description: "task completed")
         manager.runBackgroundSync(
             isOnCellular: false,
+            // Not the default background QoS: a loaded CI simulator can
+            // leave that queue unscheduled for longer than the wait.
+            queue: .global(qos: .userInitiated),
             complete: { _ in
                 completed.value = true
                 done.fulfill()
@@ -386,7 +389,12 @@ final class CameraRollBackfillTests: XCTestCase {
             started.fulfill()
             return { stopped.fulfill() }
         }
-        let expire = manager.runBackgroundSync(isOnCellular: false, complete: { _ in }, cancel: {})
+        let expire = manager.runBackgroundSync(
+            isOnCellular: false,
+            queue: .global(qos: .userInitiated),
+            complete: { _ in },
+            cancel: {}
+        )
         waitForRunningTime(for: [started], timeout: 15)
 
         expire()
