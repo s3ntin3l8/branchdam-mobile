@@ -29,8 +29,12 @@ final class CameraRollBackfillTests: XCTestCase {
 
     private struct FakeSource: BackfillAssetSource, BackfillAssetList {
         let all: [DiscoveredAsset]
+        var requested: RequestedDates? = nil
         var count: Int { all.count }
-        func assets(from: Date?) -> BackfillAssetList? { self }
+        func assets(from: Date?) -> BackfillAssetList? {
+            requested?.append(from)
+            return self
+        }
         func assets(in range: Range<Int>) -> [DiscoveredAsset] { Array(all[range]) }
     }
 
@@ -48,6 +52,7 @@ final class CameraRollBackfillTests: XCTestCase {
 
     private func makeBackfill(
         _ assets: [DiscoveredAsset],
+        requested: RequestedDates? = nil,
         stager: FakeAssetStager = FakeAssetStager(),
         limits: BackfillLimits = BackfillLimits(),
         freeSpace: Int64 = 100 * 1024 * 1024 * 1024,
@@ -64,7 +69,7 @@ final class CameraRollBackfillTests: XCTestCase {
                 afterImport: { _, _ in },
                 linkPairedVideo: { _, _, _, _ in }
             ),
-            source: FakeSource(all: assets),
+            source: FakeSource(all: assets, requested: requested),
             stagingDirectory: directory,
             limits: limits,
             freeSpace: { freeSpace },
@@ -124,6 +129,24 @@ final class CameraRollBackfillTests: XCTestCase {
         run(backfill)
         XCTAssertEqual(enqueuedIDs, ["A2/pairedVideo", "A3"])
         XCTAssertEqual(store.state, .completed)
+    }
+
+    func testTheFromDateReachesTheSourceAndSurvivesARestart() {
+        let from = Date(timeIntervalSince1970: 1_500)
+        let requested = RequestedDates()
+        store.start(from: from)
+        run(makeBackfill([asset(1)], requested: requested, isNetworkAllowed: { false }))
+        XCTAssertEqual(store.state, .running)
+
+        // A relaunch reads the job back from the defaults.
+        store = BackfillJobStore(defaults: defaults)
+        run(makeBackfill([asset(1)], requested: requested))
+        XCTAssertEqual(requested.values, [from, from])
+
+        // No date means the whole library.
+        store.start(from: nil)
+        run(makeBackfill([asset(1)], requested: requested))
+        XCTAssertEqual(requested.values, [from, from, nil])
     }
 
     func testUnreadableStatusesPauseTheJob() {
@@ -400,6 +423,13 @@ final class CameraRollBackfillTests: XCTestCase {
         expire()
         waitForRunningTime(for: [stopped], timeout: 15)
     }
+}
+
+private final class RequestedDates: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [Date?] = []
+    var values: [Date?] { lock.lock(); defer { lock.unlock() }; return stored }
+    func append(_ date: Date?) { lock.lock(); stored.append(date); lock.unlock() }
 }
 
 private final class Flag: @unchecked Sendable {

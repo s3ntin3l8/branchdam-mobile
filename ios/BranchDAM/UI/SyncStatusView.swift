@@ -109,6 +109,10 @@ final class SyncStatusViewModel: ObservableObject {
             let resetCount = await BranchDamCoreBridge.shared.resetFailedUploadsAsync() ?? 0
             syncResultMessage = String(localized: "Reset \(Int(resetCount)) failed uploads to pending")
             await reloadQueueMetrics()
+            // A backfill parked behind failed copies resumes, and drains.
+            if resetCount > 0 {
+                BackgroundSyncManager.shared.wakeBackfill()
+            }
         }
     }
 
