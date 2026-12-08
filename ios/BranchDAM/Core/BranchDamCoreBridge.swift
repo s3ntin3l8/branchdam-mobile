@@ -499,17 +499,16 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         #endif
     }
 
-    public func reclaimSafeSpace(localID: String) -> (eligible: Bool, reason: String) {
+    public func reclaimSafeSpace(localID: String, modifiedUnix: Int64? = nil) -> (eligible: Bool, reason: String) {
         #if canImport(branchdam)
         guard isInitialized else { return (false, "Engine not initialized") }
-        // Read immediately before the gate: the core keeps the asset
-        // (local-changed) unless this matches the enqueue baseline (#229).
-        let current = Self.photoLibraryFileState(localID: localID)
+        // The core keeps the asset unless this date matches the enqueue baseline.
+        let current = modifiedUnix ?? Self.photoLibraryFileState(localID: localID).modifiedUnix
         var eligible = false
         var reason = ""
         queryQueue.sync {
             do {
-                try branchdam.bindingReclaimSafeSpace(localID, current.sizeBytes, current.modifiedUnix)
+                try branchdam.bindingReclaimSafeSpace(localID, 0, current)
                 eligible = true
             } catch {
                 reason = String(describing: error)

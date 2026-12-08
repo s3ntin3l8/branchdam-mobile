@@ -60,12 +60,32 @@ enum AssetResourcePlan {
     }
 }
 
+public struct ReclaimAssetSnapshot: Equatable, Sendable {
+    let modifiedAt: Date
+    let resourceTypes: [PHAssetResourceType]
+
+    init(modifiedAt: Date, resourceTypes: [PHAssetResourceType]) {
+        self.modifiedAt = modifiedAt
+        self.resourceTypes = resourceTypes
+    }
+
+    fileprivate init?(asset: PHAsset) {
+        guard let modifiedAt = asset.modificationDate ?? asset.creationDate else { return nil }
+        self.init(modifiedAt: modifiedAt, resourceTypes: PHAssetResource.assetResources(for: asset).map(\.type))
+    }
+}
+
+/// A PhotoKit asset and the resource IDs whose server copies passed the gate.
+public struct ReclaimAssetApproval: Equatable, Sendable {
+    fileprivate let localId: String
+    fileprivate let ids: [String]
+    fileprivate let snapshot: ReclaimAssetSnapshot
+}
+
 /// Whether one asset may be deleted by a reclaim.
 public enum AssetReclaimDecision: Equatable, Sendable {
-    /// Every resource has a verified copy. `ids` are now flagged offloaded:
-    /// pass them to `AppleSafeSpaceManager.finishReclaim` with the outcome
-    /// of the deletion.
-    case delete(ids: [String])
+    /// Every resource has a verified copy and is flagged offloaded.
+    case delete(ReclaimAssetApproval)
     /// Keep the asset; no flag set by this decision is left behind.
     case keep(reason: String)
 }
@@ -96,26 +116,28 @@ public class AppleSafeSpaceManager {
     public static func decideReclaim(
         localId: String,
         engineReclaimHandler: ((_ localId: String) -> (eligible: Bool, reason: String))? = nil,
-        resourceTypesHandler: ((_ localId: String) -> [PHAssetResourceType]?)? = nil
+        snapshotHandler: ((_ localId: String) -> ReclaimAssetSnapshot?)? = nil
     ) -> AssetReclaimDecision {
-        let listed = resourceTypesHandler.map { $0(localId) } ?? libraryResourceTypes(localId: localId)
-        guard let types = listed, !types.isEmpty else {
+        guard let snapshot = snapshotHandler.map({ $0(localId) }) ?? readSnapshot(localId: localId),
+              !snapshot.resourceTypes.isEmpty else {
             return .keep(reason: String(localized: "Its files could not be read"))
         }
-        guard let ids = AssetResourcePlan.localIDs(assetID: localId, types: types) else {
+        guard let ids = AssetResourcePlan.localIDs(assetID: localId, types: snapshot.resourceTypes) else {
             return .keep(reason: String(localized: "It has an edit or another file that is not backed up"))
         }
 
         var passed = [String]()
         for id in ids {
-            let verdict = engineReclaimHandler?(id) ?? BranchDamCoreBridge.shared.reclaimSafeSpace(localID: id)
+            let verdict = engineReclaimHandler?(id) ?? BranchDamCoreBridge.shared.reclaimSafeSpace(
+                localID: id, modifiedUnix: Int64(snapshot.modifiedAt.timeIntervalSince1970)
+            )
             guard verdict.eligible else {
                 finishReclaim(ids: passed, deleted: false)
                 return .keep(reason: keptReason(failedID: id, assetID: localId, engineReason: verdict.reason))
             }
             passed.append(id)
         }
-        return .delete(ids: passed)
+        return .delete(ReclaimAssetApproval(localId: localId, ids: passed, snapshot: snapshot))
     }
 
     /// Records the outcome of deleting an approved asset. A flag left set on
@@ -149,15 +171,49 @@ public class AppleSafeSpaceManager {
         }
     }
 
-    /// nil when the asset is not in the library (or cannot be seen).
-    private static func libraryResourceTypes(localId: String) -> [PHAssetResourceType]? {
-        guard let asset = fetchAssets(localId: localId).firstObject else { return nil }
-        return PHAssetResource.assetResources(for: asset).map(\.type)
+    static var assetChangedReason: String {
+        String(localized: "The photo or video changed or could no longer be read")
     }
 
-    private static func fetchAssets(localId: String) -> PHFetchResult<PHAsset> {
+    private static func readSnapshot(localId: String) -> ReclaimAssetSnapshot? {
+        fetchAsset(localId: localId).flatMap { ReclaimAssetSnapshot(asset: $0) }
+    }
+
+    private static func fetchAsset(localId: String) -> PHAsset? {
         let cleanId = localId.hasPrefix("ph://") ? String(localId.dropFirst(5)) : localId
-        return PHAsset.fetchAssets(withLocalIdentifiers: [cleanId], options: nil)
+        return PHAsset.fetchAssets(withLocalIdentifiers: [cleanId], options: nil).firstObject
+    }
+
+    /// Re-fetch each asset inside the PhotoKit change block. Run off the main actor.
+    static func deleteApproved(_ approvals: [ReclaimAssetApproval]) -> (deleted: Int, kept: Int, failure: String?) {
+        guard !approvals.isEmpty else { return (0, 0, nil) }
+        var ready = approvals
+        var kept = 0
+        do {
+            try PHPhotoLibrary.shared().performChangesAndWait {
+                var assets = [PHAsset]()
+                var keptIDs = [String]()
+                ready = approvals.filter { approval in
+                    guard let asset = fetchAsset(localId: approval.localId),
+                          ReclaimAssetSnapshot(asset: asset) == approval.snapshot else {
+                        keptIDs.append(contentsOf: approval.ids)
+                        kept += 1
+                        return false
+                    }
+                    assets.append(asset)
+                    return true
+                }
+                if !assets.isEmpty {
+                    PHAssetChangeRequest.deleteAssets(assets as NSArray)
+                }
+                finishReclaim(ids: keptIDs, deleted: false)
+            }
+        } catch {
+            finishReclaim(ids: ready.flatMap(\.ids), deleted: false)
+            return (0, kept, error.localizedDescription)
+        }
+        finishReclaim(ids: ready.flatMap(\.ids), deleted: true)
+        return (ready.count, kept, nil)
     }
 
     /// Executes safe space reclaim on iOS.
@@ -165,7 +221,7 @@ public class AppleSafeSpaceManager {
         candidates: [SafeSpaceCandidate],
         engineReclaimHandler: ((_ localId: String) -> (eligible: Bool, reason: String))? = nil,
         deletionHandler: ((_ localId: String) -> Bool)? = nil,
-        resourceTypesHandler: ((_ localId: String) -> [PHAssetResourceType]?)? = nil
+        snapshotHandler: ((_ localId: String) -> ReclaimAssetSnapshot?)? = nil
     ) -> AppleSafeSpaceReport {
         var verifiedCount = 0
         var reclaimedCount = 0
@@ -176,32 +232,37 @@ public class AppleSafeSpaceManager {
             guard candidate.isVerified else { continue }
             verifiedCount += 1
 
-            let ids: [String]
+            let approval: ReclaimAssetApproval
             switch decideReclaim(
                 localId: candidate.localId,
                 engineReclaimHandler: engineReclaimHandler,
-                resourceTypesHandler: resourceTypesHandler
+                snapshotHandler: snapshotHandler
             ) {
             case .keep(let reason):
                 keptReasons.append(reason)
                 continue
             case .delete(let approved):
-                ids = approved
+                approval = approved
             }
 
             let deleted: Bool
+            let changed: Bool
             if let customDelete = deletionHandler {
-                deleted = customDelete(candidate.localId)
+                let current = snapshotHandler.map { $0(approval.localId) } ?? readSnapshot(localId: approval.localId)
+                changed = current != approval.snapshot
+                deleted = !changed && customDelete(approval.localId)
+                finishReclaim(ids: approval.ids, deleted: deleted)
             } else {
-                deleted = deleteLocalAsset(localIdentifier: candidate.localId)
+                let result = deleteApproved([approval])
+                changed = result.kept > 0
+                deleted = result.deleted == 1
             }
 
-            finishReclaim(ids: ids, deleted: deleted)
             if deleted {
                 reclaimedCount += 1
                 bytesFreed += candidate.sizeBytes
             } else {
-                keptReasons.append(String(localized: "Deletion was cancelled or failed"))
+                keptReasons.append(changed ? assetChangedReason : String(localized: "Deletion was cancelled or failed"))
             }
         }
 
@@ -212,19 +273,5 @@ public class AppleSafeSpaceManager {
             estimatedBytesFreed: bytesFreed,
             keptReasons: keptReasons
         )
-    }
-
-    private static func deleteLocalAsset(localIdentifier: String) -> Bool {
-        let assets = fetchAssets(localId: localIdentifier)
-        guard assets.count > 0 else { return true }
-        var success = true
-        do {
-            try PHPhotoLibrary.shared().performChangesAndWait {
-                PHAssetChangeRequest.deleteAssets(assets)
-            }
-        } catch {
-            success = false
-        }
-        return success
     }
 }

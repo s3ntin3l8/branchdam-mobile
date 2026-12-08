@@ -46,7 +46,7 @@ final class AppleSafeSpaceManagerEligibleTests: XCTestCase {
                 deleted.add(localId)
                 return true
             },
-            resourceTypesHandler: { _ in [.photo] }
+            snapshotHandler: { _ in ReclaimAssetSnapshot(modifiedAt: Date(timeIntervalSince1970: 1_000), resourceTypes: [.photo]) }
         )
 
         XCTAssertEqual(report.totalCandidates, 3)
@@ -66,7 +66,7 @@ final class AppleSafeSpaceManagerEligibleTests: XCTestCase {
                 deleteCalled = true
                 return false
             },
-            resourceTypesHandler: { _ in [.photo] }
+            snapshotHandler: { _ in ReclaimAssetSnapshot(modifiedAt: Date(timeIntervalSince1970: 1_000), resourceTypes: [.photo]) }
         )
 
         XCTAssertTrue(deleteCalled, "the asset must reach deletion for its failure to be tested")
@@ -110,7 +110,7 @@ final class AppleSafeSpaceManagerEligibleTests: XCTestCase {
             let decision = AppleSafeSpaceManager.decideReclaim(
                 localId: "ph://unreadable",
                 engineReclaimHandler: { _ in (eligible: true, reason: "") },
-                resourceTypesHandler: { _ in listed }
+                snapshotHandler: { _ in listed.map { ReclaimAssetSnapshot(modifiedAt: Date(timeIntervalSince1970: 1_000), resourceTypes: $0) } }
             )
             guard case .keep(let reason) = decision else { return XCTFail("expected keep, got \(decision)") }
             XCTAssertFalse(reason.isEmpty)

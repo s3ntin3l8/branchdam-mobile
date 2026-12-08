@@ -113,8 +113,7 @@ public class GalleryViewModel: ObservableObject {
         // Each reclaim re-checks the node with the server; keep those
         // round trips off the main actor.
         Task {
-            var eligibleAssets = [PHAsset]()
-            var approvedIds = [String]()
+            var approvals = [ReclaimAssetApproval]()
             var keptReasons = [String]()
             for (index, item) in targets.enumerated() {
                 // A large selection takes minutes; show that it is moving.
@@ -124,32 +123,25 @@ public class GalleryViewModel: ObservableObject {
                     AppleSafeSpaceManager.decideReclaim(localId: localId)
                 }.value
                 switch decision {
-                case .delete(let ids):
-                    eligibleAssets.append(item.asset)
-                    approvedIds.append(contentsOf: ids)
+                case .delete(let approval):
+                    approvals.append(approval)
                 case .keep(let reason):
                     keptReasons.append(reason)
                 }
             }
 
-            // One reason is enough for the toast; the count says how many.
-            let kept = keptReasons.first.map { ". Kept \(keptReasons.count): \($0)" } ?? ""
-            if !eligibleAssets.isEmpty {
-                let assetsToDelete = eligibleAssets
-                let success = await withCheckedContinuation { continuation in
-                    PHPhotoLibrary.shared().performChanges({
-                        PHAssetChangeRequest.deleteAssets(assetsToDelete as NSArray)
-                    }) { success, _ in
-                        continuation.resume(returning: success)
-                    }
-                }
-                AppleSafeSpaceManager.finishReclaim(ids: approvedIds, deleted: success)
-                if success {
-                    self.batchStatusMessage = "Reclaimed \(assetsToDelete.count) items" + kept
-                    await self.load()
-                } else {
-                    self.batchStatusMessage = "Reclaim cancelled or failed" + kept
-                }
+            let approved = approvals
+            let result = await Task.detached(priority: .userInitiated) {
+                AppleSafeSpaceManager.deleteApproved(approved)
+            }.value
+            let keptCount = result.kept + keptReasons.count
+            let reason = result.kept > 0 ? AppleSafeSpaceManager.assetChangedReason : keptReasons.first
+            let kept = reason.map { ". Kept \(keptCount): \($0)" } ?? ""
+            if result.failure != nil {
+                self.batchStatusMessage = "Reclaim cancelled or failed" + kept
+            } else if result.deleted > 0 {
+                self.batchStatusMessage = "Reclaimed \(result.deleted) items" + kept
+                await self.load()
             } else {
                 self.batchStatusMessage = "No selected items eligible for reclaim" + kept
             }
