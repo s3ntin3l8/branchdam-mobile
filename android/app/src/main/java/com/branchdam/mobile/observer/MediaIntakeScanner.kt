@@ -64,7 +64,7 @@ internal object MediaIntakeScanner {
     ): Long {
         if (prefs.contains(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR)) {
             return prefs.getLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, nowSeconds - OVERLAP_SECONDS)
-                .coerceAtLeast(0L)
+                .coerceIn(0L, nowSeconds)
         }
         if (prefs.contains(BranchDamKeys.OBSERVER_LAST_SCANNED_TIMESTAMP)) {
             val legacy = prefs.getLong(BranchDamKeys.OBSERVER_LAST_SCANNED_TIMESTAMP, nowSeconds - OVERLAP_SECONDS)
@@ -82,15 +82,17 @@ internal object MediaIntakeScanner {
         context: Context,
         triggerSync: Boolean = true,
         enqueue: (MediaItem) -> Long = { UploadStaging.enqueue(context, it) },
-        hasStagingBudget: (MediaItem) -> Boolean = { UploadStaging.hasStagingBudget(context, it.sizeBytes) },
+        hasStagingBudget: ((MediaItem) -> Boolean)? = null,
     ): ScanPassResult = scanMutex.withLock {
         var last = ScanPassResult(0, 0, 0L, hasMore = false, stoppedForBudget = false)
+        val proposedLineagePairs = mutableSetOf<Pair<String, String>>()
         while (coroutineContext.isActive) {
             val pass = runOnePassLocked(
                 context = context,
                 triggerSync = triggerSync,
                 enqueue = enqueue,
                 hasStagingBudget = hasStagingBudget,
+                proposedLineagePairs = proposedLineagePairs,
             )
             last = pass
             if (!pass.hasMore || pass.stoppedForBudget) break
@@ -107,13 +109,14 @@ internal object MediaIntakeScanner {
         context: Context,
         triggerSync: Boolean = true,
         enqueue: (MediaItem) -> Long = { UploadStaging.enqueue(context, it) },
-        hasStagingBudget: (MediaItem) -> Boolean = { UploadStaging.hasStagingBudget(context, it.sizeBytes) },
+        hasStagingBudget: ((MediaItem) -> Boolean)? = null,
     ): ScanPassResult = scanMutex.withLock {
         runOnePassLocked(
             context = context,
             triggerSync = triggerSync,
             enqueue = enqueue,
             hasStagingBudget = hasStagingBudget,
+            proposedLineagePairs = mutableSetOf(),
         )
     }
 
@@ -134,43 +137,37 @@ internal object MediaIntakeScanner {
         context: Context,
         triggerSync: Boolean,
         enqueue: (MediaItem) -> Long,
-        hasStagingBudget: (MediaItem) -> Boolean,
+        hasStagingBudget: ((MediaItem) -> Boolean)?,
+        proposedLineagePairs: MutableSet<Pair<String, String>>,
     ): ScanPassResult {
         val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
         val pendingIds = EngineHolder.listPendingImports()?.mapTo(mutableSetOf()) { it.localId }
             ?: return ScanPassResult(0, 0, readCursor(prefs), hasMore = false, stoppedForBudget = false)
+        val statuses = EngineHolder.getAllMediaStatusesOrNull()
+            ?: return ScanPassResult(0, 0, readCursor(prefs), hasMore = false, stoppedForBudget = false)
 
         val startCursor = readCursor(prefs)
         val minDateAddedUnix = (startCursor - OVERLAP_SECONDS).coerceAtLeast(0L)
-        val images = MediaScanner.queryImagesAddedSince(
-            context,
-            minDateAddedUnix = minDateAddedUnix,
-            limit = DEFAULT_QUERY_LIMIT,
-        )
-        val videos = MediaScanner.queryVideosAddedSince(
-            context,
-            minDateAddedUnix = minDateAddedUnix,
-            limit = DEFAULT_QUERY_LIMIT,
-        )
         val backupFolders = BackupFolderPrefs.read(prefs)
         val autoImport = ImportConfirmationNotifier.getAutoImportEnabled(context)
+        val passBudget = if (autoImport && hasStagingBudget == null) UploadStaging.newPassBudget(context) else null
 
         val result = NewMediaIntake.commit(
             startCursor = startCursor,
-            scanned = images + videos,
-            isEligible = { BackupFolderPrefs.admitsNewCapture(backupFolders, it) },
+            orderedScanned = scanAddedMediaSequence(context, minDateAddedUnix, DEFAULT_QUERY_LIMIT),
+            isEligible = { BackupFolderPrefs.includes(backupFolders.keys, it) },
             isKnown = { item ->
-                EngineHolder.getMediaStatus(item.contentUri) != "NOT_ENQUEUED" ||
+                (statuses[item.contentUri] ?: "NOT_ENQUEUED") != "NOT_ENQUEUED" ||
                     item.contentUri in pendingIds ||
                     ImportConfirmationNotifier.isItemSuppressed(item.contentUri)
             },
             persist = { item ->
                 persistIntent(
-                    context = context,
                     item = item,
                     autoImport = autoImport,
                     enqueue = enqueue,
                     hasStagingBudget = hasStagingBudget,
+                    passBudget = passBudget,
                 )
             },
             saveCursor = { cursor ->
@@ -184,7 +181,7 @@ internal object MediaIntakeScanner {
                     context,
                     item,
                     skipIfAlreadyQueued = true,
-                    statusProvider = EngineHolder::getMediaStatus,
+                    statusProvider = { uri -> statuses[uri] ?: EngineHolder.getMediaStatus(uri) },
                 )
             }
             if (triggerSync) {
@@ -201,7 +198,7 @@ internal object MediaIntakeScanner {
 
         val newItems = result.enqueued + result.staged
         if (newItems.isNotEmpty()) {
-            runLineageDetection(context, newItems, backupFolders)
+            runLineageDetection(context, newItems, backupFolders.keys, proposedLineagePairs)
         }
 
         return ScanPassResult(
@@ -213,20 +210,99 @@ internal object MediaIntakeScanner {
         )
     }
 
-    private fun persistIntent(
+    private fun scanAddedMediaSequence(
         context: Context,
+        minDateAddedUnix: Long,
+        pageSize: Int,
+    ): Sequence<MediaItem> = sequence {
+        var imagePage = MediaScanner.queryImagesAddedSince(
+            context,
+            minDateAddedUnix = minDateAddedUnix,
+            limit = pageSize,
+        )
+        var imageHasMore = imagePage.size >= pageSize
+        var imageIndex = 0
+
+        var videoPage = MediaScanner.queryVideosAddedSince(
+            context,
+            minDateAddedUnix = minDateAddedUnix,
+            limit = pageSize,
+        )
+        var videoHasMore = videoPage.size >= pageSize
+        var videoIndex = 0
+
+        while (true) {
+            if (imageIndex >= imagePage.size && imageHasMore) {
+                val last = imagePage.last()
+                imagePage = MediaScanner.queryImagesAddedSince(
+                    context,
+                    minDateAddedUnix = minDateAddedUnix,
+                    limit = pageSize,
+                    afterDateAddedUnix = last.dateAddedUnix,
+                    afterId = last.id,
+                )
+                imageHasMore = imagePage.size >= pageSize
+                imageIndex = 0
+            }
+            if (videoIndex >= videoPage.size && videoHasMore) {
+                val last = videoPage.last()
+                videoPage = MediaScanner.queryVideosAddedSince(
+                    context,
+                    minDateAddedUnix = minDateAddedUnix,
+                    limit = pageSize,
+                    afterDateAddedUnix = last.dateAddedUnix,
+                    afterId = last.id,
+                )
+                videoHasMore = videoPage.size >= pageSize
+                videoIndex = 0
+            }
+
+            val nextImage = imagePage.getOrNull(imageIndex)
+            val nextVideo = videoPage.getOrNull(videoIndex)
+            when {
+                nextImage == null && nextVideo == null -> break
+                nextVideo == null -> {
+                    imageIndex++
+                    yield(nextImage!!)
+                }
+                nextImage == null -> {
+                    videoIndex++
+                    yield(nextVideo)
+                }
+                nextImage.dateAddedUnix < nextVideo.dateAddedUnix ||
+                    (nextImage.dateAddedUnix == nextVideo.dateAddedUnix && nextImage.id <= nextVideo.id) -> {
+                    imageIndex++
+                    yield(nextImage)
+                }
+                else -> {
+                    videoIndex++
+                    yield(nextVideo)
+                }
+            }
+        }
+    }
+
+    private fun persistIntent(
         item: MediaItem,
         autoImport: Boolean,
         enqueue: (MediaItem) -> Long,
-        hasStagingBudget: (MediaItem) -> Boolean,
+        hasStagingBudget: ((MediaItem) -> Boolean)?,
+        passBudget: UploadStaging.PassBudget?,
     ): NewMediaIntake.Outcome {
         if (autoImport) {
-            if (!hasStagingBudget(item)) {
+            val hasRoom = hasStagingBudget?.invoke(item) ?: passBudget?.hasRoom(item.sizeBytes) ?: true
+            if (!hasRoom) {
                 return NewMediaIntake.Outcome.BUDGET_EXHAUSTED
             }
             val queueId = enqueue(item)
-            if (queueId > 0L) return NewMediaIntake.Outcome.ENQUEUED
-            if (!UploadStaging.hasStagingBudget(context, item.sizeBytes)) {
+            if (queueId > 0L) {
+                passBudget?.recordStaged(item.sizeBytes)
+                return NewMediaIntake.Outcome.ENQUEUED
+            }
+            val stillHasRoom = hasStagingBudget?.invoke(item)
+                ?: passBudget?.refreshAndCheckRoom(item.sizeBytes)
+                ?: true
+            if (!stillHasRoom) {
                 return NewMediaIntake.Outcome.BUDGET_EXHAUSTED
             }
         }
@@ -240,18 +316,30 @@ internal object MediaIntakeScanner {
     private fun runLineageDetection(
         context: Context,
         newItems: List<MediaItem>,
-        backupFolders: Map<String, Long>,
+        selectedFolders: Set<String>,
+        proposedLineagePairs: MutableSet<Pair<String, String>>,
     ) {
         val recentImages = try {
             MediaScanner.queryRecentImages(context, minDateTakenUnix = 0, limit = 100)
-                .filter { BackupFolderPrefs.admitsNewCapture(backupFolders, it) }
+                .filter { BackupFolderPrefs.includes(selectedFolders, it) }
         } catch (_: Throwable) {
             emptyList()
         }
         val candidateItems = (recentImages + newItems).distinctBy { it.id }
+        val newItemIds = newItems.mapTo(mutableSetOf()) { it.id }
 
-        val pairs = PairDetector.findPairs(candidateItems)
-        PairDetector.registerPairLineage(pairs)
+        val pairs = PairDetector.findPairs(candidateItems).filter { pair ->
+            (pair.masterRaw.id in newItemIds || pair.derivativeJpeg.id in newItemIds) &&
+                (pair.masterRaw.contentUri to pair.derivativeJpeg.contentUri) !in proposedLineagePairs
+        }
+        if (pairs.isNotEmpty()) {
+            PairDetector.registerPairLineage(pairs)
+            for (pair in pairs) {
+                if (com.branchdam.mobile.lineage.LineageReview.isAutomatic(pair.confidence)) {
+                    proposedLineagePairs.add(pair.masterRaw.contentUri to pair.derivativeJpeg.contentUri)
+                }
+            }
+        }
 
         val editDerivatives = newItems.filter { item ->
             item.filePath.contains("Edited", ignoreCase = true) ||

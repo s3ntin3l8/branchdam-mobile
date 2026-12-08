@@ -66,7 +66,6 @@ class MediaStoreObserverTest {
         val context: Context = mock()
         val prefs: SharedPreferences = mock()
         val editor: SharedPreferences.Editor = mock()
-        whenever(prefs.getLong(BranchDamKeys.OBSERVER_LAST_SCANNED_TIMESTAMP, 0L)).thenReturn(0L)
         whenever(prefs.edit()).thenReturn(editor)
         whenever(editor.putLong(org.mockito.kotlin.any(), org.mockito.kotlin.any())).thenReturn(editor)
         whenever(context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)).thenReturn(prefs)
@@ -192,8 +191,10 @@ class MediaStoreObserverBackupFoldersTest {
         ImportConfirmationNotifier.setAutoImportEnabled(context, true)
         BackupFolderPrefs.setEnabled(prefs, "Download", true)
         val enabledAt = BackupFolderPrefs.read(prefs).getValue("Download")
-        val older = Row(1, "Download", enabledAt - 1, isVideo = true)
-        val newer = Row(2, "Download", enabledAt + 1, isVideo = true)
+        val cursorSec = enabledAt / 1000L
+        prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, cursorSec).commit()
+        val older = Row(1, "Download", enabledAt - 1, isVideo = true, addedUnix = cursorSec - 200_000L)
+        val newer = Row(2, "Download", enabledAt + 1, isVideo = true, addedUnix = cursorSec + 1L)
         rows += listOf(older, newer)
         scan()
 

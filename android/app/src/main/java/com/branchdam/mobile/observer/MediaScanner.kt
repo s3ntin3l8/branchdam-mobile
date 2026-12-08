@@ -83,7 +83,25 @@ object MediaScanner {
         )
     }
 
-    fun queryImagesAddedSince(context: Context, minDateAddedUnix: Long = 0, limit: Int = 5000): List<MediaItem> {
+    private fun addedSinceSelection(
+        minDateAddedUnix: Long,
+        afterDateAddedUnix: Long?,
+        afterId: Long?,
+    ): Pair<String, Array<String>> {
+        if (afterDateAddedUnix != null && afterId != null) {
+            return "(${MediaStore.MediaColumns.DATE_ADDED} > ?) OR (${MediaStore.MediaColumns.DATE_ADDED} = ? AND ${MediaStore.MediaColumns._ID} > ?)" to
+                arrayOf(afterDateAddedUnix.toString(), afterDateAddedUnix.toString(), afterId.toString())
+        }
+        return "${MediaStore.MediaColumns.DATE_ADDED} >= ?" to arrayOf(minDateAddedUnix.toString())
+    }
+
+    fun queryImagesAddedSince(
+        context: Context,
+        minDateAddedUnix: Long = 0,
+        limit: Int = 5000,
+        afterDateAddedUnix: Long? = null,
+        afterId: Long? = null,
+    ): List<MediaItem> {
         val projection = arrayOf(
             MediaStore.Images.Media._ID,
             MediaStore.Images.Media.DISPLAY_NAME,
@@ -96,8 +114,7 @@ object MediaScanner {
             MediaStore.Images.Media.ORIENTATION,
         )
 
-        val selection = "${MediaStore.Images.Media.DATE_ADDED} >= ?"
-        val selectionArgs = arrayOf(minDateAddedUnix.toString())
+        val (selection, selectionArgs) = addedSinceSelection(minDateAddedUnix, afterDateAddedUnix, afterId)
         val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} ASC, ${MediaStore.Images.Media._ID} ASC"
 
         return queryMediaUri(
@@ -112,7 +129,13 @@ object MediaScanner {
         )
     }
 
-    fun queryVideosAddedSince(context: Context, minDateAddedUnix: Long = 0, limit: Int = 1000): List<MediaItem> {
+    fun queryVideosAddedSince(
+        context: Context,
+        minDateAddedUnix: Long = 0,
+        limit: Int = 1000,
+        afterDateAddedUnix: Long? = null,
+        afterId: Long? = null,
+    ): List<MediaItem> {
         val projection = arrayOf(
             MediaStore.Video.Media._ID,
             MediaStore.Video.Media.DISPLAY_NAME,
@@ -124,8 +147,7 @@ object MediaScanner {
             MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
         )
 
-        val selection = "${MediaStore.Video.Media.DATE_ADDED} >= ?"
-        val selectionArgs = arrayOf(minDateAddedUnix.toString())
+        val (selection, selectionArgs) = addedSinceSelection(minDateAddedUnix, afterDateAddedUnix, afterId)
         val sortOrder = "${MediaStore.Video.Media.DATE_ADDED} ASC, ${MediaStore.Video.Media._ID} ASC"
 
         return queryMediaUri(

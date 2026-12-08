@@ -529,6 +529,7 @@ class MediaIntakeCatchUpTest {
 
     @Test
     fun catchUpLargerThanOnePassCompletesOverSeveralPassesWithoutSkipping() = runBlocking {
+        MediaIntakeScanner.clockSecondsFn = { 2_000_000L }
         val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 1_000_000L).commit()
 
@@ -540,5 +541,65 @@ class MediaIntakeCatchUpTest {
 
         assertEquals((1L..250L).toList(), enqueuedIds)
         assertEquals(1_000_250L, prefs.getLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 0L))
+    }
+
+    @Test
+    fun catchUpExceedingQueryPageLimitInOne24hWindowCompletesWithoutStalling() = runBlocking {
+        MediaIntakeScanner.clockSecondsFn = { 2_000_000L }
+        val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 1_000_000L).commit()
+
+        val total = MediaIntakeScanner.DEFAULT_QUERY_LIMIT + 250
+        for (i in 1L..total.toLong()) {
+            provider.insertImage(id = i, dateTakenMillis = 0L, dateAddedUnix = 1_000_000L + i)
+        }
+
+        MediaIntakeScanner.scanCatchUp(context, triggerSync = false, enqueue = ::recordEnqueue)
+
+        assertEquals((1L..total.toLong()).toList(), enqueuedIds)
+        assertEquals(1_000_000L + total, prefs.getLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 0L))
+    }
+
+    @Test
+    fun explicitlyEnabledFolderAdmitsUndatedAndOldDateTakenMedia() = runBlocking {
+        MediaIntakeScanner.clockSecondsFn = { 2_000_000L }
+        val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val enabledAtMillis = 1_000_000_000L
+        prefs.edit()
+            .putString(BranchDamKeys.BACKUP_FOLDERS, """{"Download":$enabledAtMillis}""")
+            .putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 1_000_000L)
+            .commit()
+
+        provider.insertImage(
+            id = 10L,
+            dateTakenMillis = 0L,
+            dateAddedUnix = 1_000_010L,
+            bucket = "Download",
+        )
+        provider.insertImage(
+            id = 11L,
+            dateTakenMillis = 500_000_000L,
+            dateAddedUnix = 1_000_020L,
+            bucket = "Download",
+        )
+        provider.insertImage(
+            id = 12L,
+            dateTakenMillis = 0L,
+            dateAddedUnix = 1_000_030L,
+            bucket = "Pictures",
+        )
+
+        MediaIntakeScanner.scanCatchUp(context, triggerSync = false, enqueue = ::recordEnqueue)
+
+        assertEquals(listOf(10L, 11L), enqueuedIds)
+        assertEquals(1_000_030L, prefs.getLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 0L))
+    }
+
+    @Test
+    fun readCursorClampsStoredAddedCursorToNow() {
+        val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 5_000_000L).commit()
+
+        assertEquals(1_000_000L, MediaIntakeScanner.readCursor(prefs, nowSeconds = 1_000_000L))
     }
 }

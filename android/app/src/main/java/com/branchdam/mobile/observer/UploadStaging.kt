@@ -181,6 +181,48 @@ object UploadStaging {
         )
     }
 
+    /**
+     * Per-pass staging budget tracker: reads [stagedBytes] and [usableStagingSpaceBytes]
+     * once at the start of a scan pass and updates the totals locally as copies are staged.
+     */
+    internal class PassBudget(
+        private val context: Context,
+        private val usesDataPath: Boolean,
+        private var currentStagedBytes: Long,
+        private var usableSpaceBytes: Long,
+    ) {
+        fun hasRoom(itemSizeBytes: Long): Boolean =
+            usesDataPath || hasStagingBudget(itemSizeBytes, currentStagedBytes, usableSpaceBytes)
+
+        fun recordStaged(itemSizeBytes: Long) {
+            if (usesDataPath) return
+            currentStagedBytes += itemSizeBytes
+            usableSpaceBytes = (usableSpaceBytes - itemSizeBytes).coerceAtLeast(0L)
+        }
+
+        fun refreshAndCheckRoom(itemSizeBytes: Long): Boolean {
+            if (usesDataPath) return true
+            currentStagedBytes = stagedBytes(context)
+            usableSpaceBytes = usableStagingSpaceBytes(context)
+            return hasStagingBudget(itemSizeBytes, currentStagedBytes, usableSpaceBytes)
+        }
+    }
+
+    internal fun newPassBudget(context: Context): PassBudget {
+        val usesDataPath =
+            chooseUploadSource(Build.VERSION.SDK_INT, hasMediaLocationPermission(context)) == UploadSource.DATA_PATH
+        return if (usesDataPath) {
+            PassBudget(context, usesDataPath = true, currentStagedBytes = 0L, usableSpaceBytes = 0L)
+        } else {
+            PassBudget(
+                context,
+                usesDataPath = false,
+                currentStagedBytes = stagedBytes(context),
+                usableSpaceBytes = usableStagingSpaceBytes(context),
+            )
+        }
+    }
+
     internal fun isOutOfSpaceError(error: Throwable): Boolean {
         var current: Throwable? = error
         while (current != null) {

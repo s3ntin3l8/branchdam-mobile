@@ -67,16 +67,36 @@ internal object NewMediaIntake {
         isEligible: (MediaItem) -> Boolean = { true },
         isKnown: (MediaItem) -> Boolean = { false },
         maxUnknownItems: Int = DEFAULT_MAX_UNKNOWN_PER_PASS,
-    ): Result {
-        val ordered = scanned.sortedWith(compareBy<MediaItem>({ it.dateAddedUnix }, { it.id }))
+    ): Result = commit(
+        startCursor = startCursor,
+        orderedScanned = scanned.sortedWith(compareBy<MediaItem>({ it.dateAddedUnix }, { it.id })).asSequence(),
+        persist = persist,
+        saveCursor = saveCursor,
+        isEligible = isEligible,
+        isKnown = isKnown,
+        maxUnknownItems = maxUnknownItems,
+    )
 
+    /**
+     * Streaming variant of [commit] for keyset-paginated MediaStore queries.
+     * [orderedScanned] must already be ordered by `(dateAddedUnix ASC, id ASC)`.
+     */
+    fun commit(
+        startCursor: Long,
+        orderedScanned: Sequence<MediaItem>,
+        persist: (MediaItem) -> Outcome,
+        saveCursor: (Long) -> Unit,
+        isEligible: (MediaItem) -> Boolean = { true },
+        isKnown: (MediaItem) -> Boolean = { false },
+        maxUnknownItems: Int = DEFAULT_MAX_UNKNOWN_PER_PASS,
+    ): Result {
         val enqueued = mutableListOf<MediaItem>()
         val staged = mutableListOf<MediaItem>()
         var cursor = startCursor
         var unknownHandled = 0
         var hasMore = false
         var stoppedForBudget = false
-        for (item in ordered) {
+        for (item in orderedScanned) {
             if (!isEligible(item)) {
                 cursor = maxOf(cursor, item.dateAddedUnix)
                 continue
