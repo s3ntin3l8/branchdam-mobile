@@ -4,6 +4,12 @@ import XCTest
 
 final class AppleSafeSpaceManagerTests: XCTestCase {
 
+    private var original: ReclaimAssetSnapshot { snapshot([.photo]) }
+
+    private func snapshot(_ types: [PHAssetResourceType]) -> ReclaimAssetSnapshot {
+        ReclaimAssetSnapshot(modifiedAt: Date(timeIntervalSince1970: 1_000), resourceTypes: types)
+    }
+
     override func setUp() {
         super.setUp()
         _ = BranchDamCoreBridge.shared.initialize(
@@ -17,18 +23,21 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
             SafeSpaceCandidate(localId: "ph://verified-1", sizeBytes: Int64(45_000_000), isVerified: true),
             SafeSpaceCandidate(localId: "ph://unverified-2", sizeBytes: Int64(30_000_000), isVerified: false)
         ]
-        _ = BranchDamCoreBridge.shared.enqueueMedia(localPath: "/tmp/v1.jpg", filename: "v1.jpg", capturedAtUnix: 1000, localID: "ph://verified-1")
-        _ = BranchDamCoreBridge.shared.enqueueMedia(localPath: "/tmp/u2.jpg", filename: "u2.jpg", capturedAtUnix: 1000, localID: "ph://unverified-2")
-
+        var deletedIDs = [String]()
         let report = AppleSafeSpaceManager.reclaimSafeSpace(
             candidates: candidates,
             engineReclaimHandler: { id in
                 _ = BranchDamCoreBridge.shared.setMediaOffloaded(localID: id, isOffloaded: true)
                 return (eligible: true, reason: "")
             },
-            deletionHandler: { _ in true },
-            resourceTypesHandler: { _ in [.photo] }
+            deletionHandler: { id in
+                deletedIDs.append(id)
+                return true
+            },
+            snapshotHandler: { _ in self.original }
         )
+        XCTAssertEqual(deletedIDs, ["ph://verified-1"])
+        XCTAssertTrue(report.keptReasons.isEmpty)
         XCTAssertEqual(report.totalCandidates, 2)
         XCTAssertEqual(report.verifiedCount, 1)
         XCTAssertEqual(report.reclaimedCount, 1)
@@ -36,6 +45,98 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
 
         // Verify offloaded flag was set on successful deletion
         XCTAssertTrue(BranchDamCoreBridge.shared.isMediaOffloaded(localID: "ph://verified-1"))
+    }
+
+    func testReclaimKeepsAssetWithNewModificationDate() {
+        assertAssetKept(afterApproval: ReclaimAssetSnapshot(
+            modifiedAt: original.modifiedAt.addingTimeInterval(0.25), resourceTypes: original.resourceTypes
+        ))
+    }
+
+    func testReclaimKeepsAssetWithNewResourceType() {
+        assertAssetKept(afterApproval: ReclaimAssetSnapshot(
+            modifiedAt: original.modifiedAt, resourceTypes: [.photo, .fullSizePhoto]
+        ))
+    }
+
+    func testReclaimKeepsAssetThatBecomesUnreadable() {
+        assertAssetKept(afterApproval: nil)
+    }
+
+    func testDeleteApprovedKeepsChangedAssetAndDeletesRestOfBatch() {
+        let changedID = "changed-live-photo"
+        let unchangedIDs = ["first", "last"]
+        let livePhoto = snapshot([.photo, .pairedVideo])
+        let approvals = [unchangedIDs[0], changedID, unchangedIDs[1]].compactMap { id -> ReclaimAssetApproval? in
+            let decision = AppleSafeSpaceManager.decideReclaim(
+                localId: id,
+                engineReclaimHandler: passingGate,
+                snapshotHandler: { _ in id == changedID ? livePhoto : self.original }
+            )
+            guard case .delete(let approval) = decision else {
+                XCTFail("Expected approval for \(id)")
+                return nil
+            }
+            return approval
+        }
+        let keptResourceIDs = [changedID, changedID + AssetResourcePlan.pairedVideoSuffix]
+        var deletedIDs = [String]()
+        var changeCount = 0
+        let result = AppleSafeSpaceManager.deleteApproved(
+            approvals,
+            performChanges: { changes in
+                changeCount += 1
+                changes()
+                for id in keptResourceIDs {
+                    XCTAssertTrue(self.isOffloaded(id), "Rollback must wait until the change block returns")
+                }
+            },
+            readAsset: { id -> (String, ReclaimAssetSnapshot)? in
+                XCTAssertEqual(changeCount, 1)
+                return (id, self.original)
+            },
+            deleteAssets: { deletedIDs = $0 }
+        )
+
+        XCTAssertEqual(changeCount, 1)
+        XCTAssertEqual(result.deleted, 2)
+        XCTAssertEqual(result.kept, 1)
+        XCTAssertNil(result.failure)
+        XCTAssertEqual(deletedIDs, unchangedIDs)
+        for id in keptResourceIDs {
+            XCTAssertFalse(isOffloaded(id))
+        }
+        for id in unchangedIDs {
+            XCTAssertTrue(isOffloaded(id))
+        }
+    }
+
+    private func assertAssetKept(afterApproval current: ReclaimAssetSnapshot?, file: StaticString = #filePath, line: UInt = #line) {
+        let id = "changed-asset"
+        var snapshot: ReclaimAssetSnapshot? = original
+        var approved = false
+        var deleted = false
+        let report = AppleSafeSpaceManager.reclaimSafeSpace(
+            candidates: [SafeSpaceCandidate(localId: id, sizeBytes: 100, isVerified: true)],
+            engineReclaimHandler: { approvedID in
+                XCTAssertTrue(BranchDamCoreBridge.shared.setMediaOffloaded(localID: approvedID, isOffloaded: true))
+                approved = true
+                snapshot = current
+                return (eligible: true, reason: "")
+            },
+            deletionHandler: { _ in
+                deleted = true
+                return true
+            },
+            snapshotHandler: { _ in snapshot }
+        )
+
+        XCTAssertTrue(approved, file: file, line: line)
+        XCTAssertFalse(deleted, file: file, line: line)
+        XCTAssertEqual(report.keptReasons, [AppleSafeSpaceManager.assetChangedReason], file: file, line: line)
+        XCTAssertEqual(report.reclaimedCount, 0, file: file, line: line)
+        XCTAssertEqual(report.estimatedBytesFreed, 0, file: file, line: line)
+        XCTAssertFalse(BranchDamCoreBridge.shared.isMediaOffloaded(localID: id), file: file, line: line)
     }
 
     func testReclaimSafeSpace_DeletionFailure() {
@@ -48,7 +149,7 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
             candidates: candidates,
             engineReclaimHandler: passingGate,
             deletionHandler: { _ in false },
-            resourceTypesHandler: { _ in [.photo] }
+            snapshotHandler: { _ in self.snapshot([.photo]) }
         )
         XCTAssertEqual(report.totalCandidates, 1)
         XCTAssertEqual(report.verifiedCount, 1)
@@ -84,7 +185,7 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
                 deleteCalled = true
                 return deletes
             },
-            resourceTypesHandler: { _ in types }
+            snapshotHandler: { _ in self.snapshot(types) }
         )
         return (report, deleteCalled)
     }
@@ -110,7 +211,7 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
                 deleteCalled = true
                 return true
             },
-            resourceTypesHandler: { _ in [.photo, .pairedVideo] }
+            snapshotHandler: { _ in self.snapshot([.photo, .pairedVideo]) }
         )
         #if canImport(branchdam)
         XCTAssertFalse(deleteCalled)
@@ -153,7 +254,7 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
             AppleSafeSpaceManager.decideReclaim(
                 localId: "reason",
                 engineReclaimHandler: { _ in (eligible: false, reason: engineReason) },
-                resourceTypesHandler: { _ in [.photo] }
+                snapshotHandler: { _ in self.snapshot([.photo]) }
             )
         }
         XCTAssertEqual(
@@ -177,7 +278,7 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
                 deleted.append($0)
                 return true
             },
-            resourceTypesHandler: { $0 == "batch-kept" ? [.photo, .fullSizePhoto] : [.photo] }
+            snapshotHandler: { self.snapshot($0 == "batch-kept" ? [.photo, .fullSizePhoto] : [.photo]) }
         )
         XCTAssertEqual(deleted, ["batch-ok"])
         XCTAssertEqual(report.reclaimedCount, 1)

@@ -18,10 +18,11 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
 ## Rules
 
 - **Reclaim deletes** have three paths: `Triage/AppleSafeSpaceManager.reclaimSafeSpace`, `UI/GalleryView.batchReclaim`
-  and `UI/GalleryDetailView.performDelete`. Each calls `AppleSafeSpaceManager.decideReclaim` before
-  `PHAssetChangeRequest.deleteAssets`, then `finishReclaim`, which sets `is_offloaded` back to `false` for every ID of an
-  asset that wasn't deleted. Deleting a `PHAsset` deletes every resource, so `decideReclaim` approves it only if the bare
-  ID **and** every companion (`<id>/pairedVideo`, `<id>/alternatePhoto`) pass `BranchDamCoreBridge.reclaimSafeSpace`
+  and `UI/GalleryDetailView.performDelete`. Each calls `AppleSafeSpaceManager.decideReclaim` then `deleteApproved`,
+  which re-fetches each approved asset inside the PhotoKit change block and keeps it if the read fails or its ordered
+  resource types or timestamp differ from approval. After the block, `finishReclaim` sets `is_offloaded` back to
+  `false` for every ID of an asset that wasn't deleted. Deleting a `PHAsset` deletes every resource, so
+  `decideReclaim` approves it only if the bare ID **and** every companion (`<id>/pairedVideo`, `<id>/alternatePhoto`) pass `BranchDamCoreBridge.reclaimSafeSpace`
   (skill §1); any other resource, or an unreadable list, keeps the asset. `AssetResourcePlan` is the only place that maps
   resources to IDs, including the stager's choice for the bare ID. PhotoKit has no file size, so size is always passed
   as 0; the timestamp is `PHAsset.modificationDate`, or `creationDate` when that is nil (#232), read from the parent

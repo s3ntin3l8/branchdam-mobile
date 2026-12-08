@@ -341,28 +341,23 @@ public struct GalleryDetailView: View {
             let decision = await Task.detached(priority: .userInitiated) {
                 AppleSafeSpaceManager.decideReclaim(localId: localId)
             }.value
-            finishDelete(decision)
-        }
-    }
-
-    private func finishDelete(_ decision: AssetReclaimDecision) {
-        switch decision {
-        case .delete(let ids):
-            PHPhotoLibrary.shared().performChanges({
-                PHAssetChangeRequest.deleteAssets([item.asset] as NSArray)
-            }) { success, error in
-                DispatchQueue.main.async {
-                    AppleSafeSpaceManager.finishReclaim(ids: ids, deleted: success)
-                    if success {
-                        self.dismiss()
-                    } else {
-                        withAnimation { self.actionMessage = "Deletion failed: \(error?.localizedDescription ?? "Cancelled")" }
-                    }
+            switch decision {
+            case .delete(let approval):
+                let result = await Task.detached(priority: .userInitiated) {
+                    AppleSafeSpaceManager.deleteApproved([approval])
+                }.value
+                if result.deleted == 1 {
+                    dismiss()
+                } else if result.kept > 0 {
+                    withAnimation { actionMessage = AppleSafeSpaceManager.assetChangedReason }
+                } else {
+                    withAnimation { actionMessage = "Deletion failed: \(result.failure ?? "Cancelled")" }
                 }
+            case .keep(let reason):
+                withAnimation { actionMessage = "Cannot reclaim: \(reason)" }
             }
-        case .keep(let reason):
-            withAnimation { actionMessage = "Cannot reclaim: \(reason)" }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+            if actionMessage != nil {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
                 withAnimation { actionMessage = nil }
             }
         }
