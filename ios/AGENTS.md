@@ -50,7 +50,7 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
   holds. `BranchDAMApp.init` runs `migrateIfNeeded` once, so an install that already had a URL counts as paired. While unpaired, the Sync tab shows a "Pair this device" card and
   the Lineage tab a not-paired prompt, both observing the keys with `@AppStorage` and linking to Settings.
 - **Local IDs** are the bare `PHAsset.localIdentifier` (no `ph://`); a paired video child is `<id>/pairedVideo`, a
-  second still `<id>/alternatePhoto` (reclaim checks it; nothing queues it yet, #370).
+  second still `<id>/alternatePhoto` (staged, queued, linked with `ios_apple_proraw_pair` RAW → JPEG/HEIC, checked by reclaim, and deleted on removal).
 - **Background sync** is a `BGProcessingTask` (`com.branchdam.mobile.sync`) scheduled on entering the background and
   after pairing, and rescheduled on every exit of `runBackgroundSync` (without the interval delay on `earliestBeginDate`
   when work remains after expiry, #371); any new exit path must call `scheduleBackgroundSync()`. Both

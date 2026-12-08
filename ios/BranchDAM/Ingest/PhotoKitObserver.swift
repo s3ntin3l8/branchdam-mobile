@@ -8,6 +8,7 @@ public struct DiscoveredAsset: Equatable, Sendable {
     public let isRaw: Bool?
     public let isVideo: Bool?
     public let isLivePhoto: Bool?
+    public let hasAlternatePhoto: Bool
     public let pixelWidth: Int
     public let pixelHeight: Int
     /// The exact PhotoKit creation date, when known (the scan cursor
@@ -21,6 +22,7 @@ public struct DiscoveredAsset: Equatable, Sendable {
         isRaw: Bool = false,
         isVideo: Bool = false,
         isLivePhoto: Bool = false,
+        hasAlternatePhoto: Bool = false,
         pixelWidth: Int = 0,
         pixelHeight: Int = 0,
         creationDate: Date? = nil
@@ -31,6 +33,7 @@ public struct DiscoveredAsset: Equatable, Sendable {
         self.isRaw = isRaw
         self.isVideo = isVideo
         self.isLivePhoto = isLivePhoto
+        self.hasAlternatePhoto = hasAlternatePhoto
         self.pixelWidth = pixelWidth
         self.pixelHeight = pixelHeight
         self.creationDate = creationDate
@@ -148,7 +151,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         // Captured before the fetch, so changes made during this scan
         // are seen again by the next token-based scan.
         let tokenBefore = PHPhotoLibrary.shared().currentChangeToken
-        processRemovals(sessionRemovals)
+        processRemovals(sessionRemovals, statuses: queuedStatuses)
 
         let since = cursor.lastScannedDate
         let options = PHFetchOptions()
@@ -182,7 +185,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             let result = CameraRollIntake.commit(assets: assets, startCursor: .distantPast, persist: persistIntent)
             persisted += result.persisted
             guard result.complete else { break }
-            processRemovals(Array(details.deletedLocalIdentifiers))
+            processRemovals(Array(details.deletedLocalIdentifiers), statuses: queuedStatuses)
             if let newest = assets.map({ $0.effectiveCreationDate }).max() {
                 cursor.advanceDate(to: newest)
             }
@@ -232,20 +235,31 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     }
 
     /// Enqueues delete events for assets removed from the library, keyed
-    /// by the local ID they were uploaded under (and the Live Photo's
-    /// paired-video child ID). The core drops events for media that was
-    /// never uploaded or was reclaimed.
-    private func processRemovals(_ localIdentifiers: [String]) {
+    /// by the local ID they were uploaded under (and any Live Photo or
+    /// RAW+JPEG companion child ID). The core drops events for media that
+    /// was never uploaded or was reclaimed.
+    func processRemovals(
+        _ localIdentifiers: [String],
+        statuses: [String: String]? = nil,
+        enqueueDelete: (String) -> Void = { _ = AppleTrashSyncObserver.processRemovedAsset(localId: $0) }
+    ) {
         for id in localIdentifiers {
-            AppleTrashSyncObserver.processRemovedAsset(localId: id)
-            // The asset is gone, so whether it was a Live Photo is only
-            // known from the queue: its paired video was enqueued under
-            // this child ID. An unreadable status (nil) emits the delete
-            // too: processRemovedAsset decides per asset, and reading it as
-            // "not enqueued" would drop a real removal.
-            let pairedVideoId = AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id)
-            if notifier.uploadStatus(localID: pairedVideoId) != "NOT_ENQUEUED" {
-                AppleTrashSyncObserver.processRemovedAsset(localId: pairedVideoId)
+            enqueueDelete(id)
+            // The asset is gone, so whether it had a companion (Live Photo
+            // video or RAW+JPEG second still) is only known from the queue:
+            // companions were enqueued under these child IDs. An unreadable
+            // status (nil) emits the delete too: processRemovedAsset decides
+            // per asset, and reading it as "not enqueued" would drop a real
+            // removal.
+            for companionId in [
+                AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id),
+                AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: id)
+            ] where CameraRollIntake.uploadStatus(
+                localID: companionId,
+                bulk: statuses,
+                single: notifier.uploadStatus(localID:)
+            ) != "NOT_ENQUEUED" {
+                enqueueDelete(companionId)
             }
         }
     }
@@ -275,10 +289,12 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
 
     static func discoveredAsset(from asset: PHAsset) -> DiscoveredAsset {
         let resources = PHAssetResource.assetResources(for: asset)
-        let primaryResource = resources.first(where: { $0.type == .photo || $0.type == .video || $0.type == .alternatePhoto }) ?? resources.first
+        let types = resources.map(\.type)
+        let primaryResource = AssetResourcePlan.primaryIndex(of: types).map { resources[$0] } ?? resources.first
         let filename = primaryResource?.originalFilename ?? "IMG_\(asset.localIdentifier.prefix(8)).JPG"
         let creationUnix = Int64(asset.creationDate?.timeIntervalSince1970 ?? 0)
         let isRaw = filename.uppercased().hasSuffix(".DNG") || resources.contains(where: { $0.originalFilename.uppercased().hasSuffix(".DNG") })
+        let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
         return DiscoveredAsset(
             localIdentifier: asset.localIdentifier,
             filename: filename,
@@ -286,6 +302,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             isRaw: isRaw,
             isVideo: asset.mediaType == .video,
             isLivePhoto: asset.mediaSubtypes.contains(.photoLive),
+            hasAlternatePhoto: hasAlternatePhoto,
             pixelWidth: asset.pixelWidth,
             pixelHeight: asset.pixelHeight,
             creationDate: asset.creationDate
@@ -301,26 +318,20 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         var contextAssets = [DiscoveredAsset]()
 
         fetchResult.enumerateObjects { asset, _, _ in
-            let resources = PHAssetResource.assetResources(for: asset)
-            let primaryResource = resources.first(where: { $0.type == .photo || $0.type == .video || $0.type == .alternatePhoto }) ?? resources.first
-            let filename = primaryResource?.originalFilename ?? "IMG_\(asset.localIdentifier.prefix(8)).JPG"
-            let creationUnix = Int64(asset.creationDate?.timeIntervalSince1970 ?? 0)
-            let isRaw = filename.uppercased().hasSuffix(".DNG") || resources.contains(where: { $0.originalFilename.uppercased().hasSuffix(".DNG") })
-            let isVideo = asset.mediaType == .video
-            let isLivePhoto = asset.mediaSubtypes.contains(.photoLive)
-
-            contextAssets.append(
-                DiscoveredAsset(
-                    localIdentifier: asset.localIdentifier,
-                    filename: filename,
-                    creationDateUnix: creationUnix,
-                    isRaw: isRaw,
-                    isVideo: isVideo,
-                    isLivePhoto: isLivePhoto
-                )
-            )
+            contextAssets.append(Self.discoveredAsset(from: asset))
         }
         return contextAssets
+    }
+
+    /// Filters cross-asset ProRAW pairing candidates. A single asset holding
+    /// both halves already links them at import and must not be paired with
+    /// another asset.
+    static func crossAssetProRawCandidates(
+        from assets: [DiscoveredAsset]
+    ) -> (raws: [DiscoveredAsset], jpegs: [DiscoveredAsset]) {
+        let raws = assets.filter { $0.isRaw == true && !$0.hasAlternatePhoto }
+        let jpegs = assets.filter { $0.isRaw == false && $0.isVideo == false && !$0.hasAlternatePhoto }
+        return (raws, jpegs)
     }
 
     // Lineage events use the same local ID as the upload enqueue: the bare
@@ -340,8 +351,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             let candidateAssets = Array(combinedMap.values)
 
             // ProRAW pair detection (DNG + HEIC/JPEG companions).
-            let raws: [DiscoveredAsset] = candidateAssets.filter({ (asset: DiscoveredAsset) -> Bool in asset.isRaw == true })
-            let jpegs: [DiscoveredAsset] = candidateAssets.filter({ (asset: DiscoveredAsset) -> Bool in (asset.isRaw == false) && (asset.isVideo == false) })
+            let (raws, jpegs) = Self.crossAssetProRawCandidates(from: candidateAssets)
             if !raws.isEmpty && !jpegs.isEmpty {
                 let pairs = ApplePairDetector.findProRawPairs(
                     masters: raws.map { (id: $0.localIdentifier, filename: $0.filename, dateUnix: $0.creationDateUnix) },

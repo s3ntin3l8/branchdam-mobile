@@ -8,6 +8,8 @@ public protocol AssetStager: Sendable {
     func stage(localIdentifier: String, filename: String, completion: @escaping @Sendable (String?) -> Void)
     /// Stages a Live Photo's motion track.
     func stagePairedVideo(localIdentifier: String, completion: @escaping @Sendable (PairedVideoStaging) -> Void)
+    /// Stages a RAW+JPEG asset's second still.
+    func stageAlternatePhoto(localIdentifier: String, completion: @escaping @Sendable (AlternatePhotoStaging) -> Void)
 }
 
 /// What staging a Live Photo's motion track produced.
@@ -16,6 +18,16 @@ public enum PairedVideoStaging: Equatable, Sendable {
     case none
     /// Staged to a local file.
     case staged(StagedResource)
+    /// It has one, but the copy failed; worth retrying later.
+    case failed
+}
+
+/// What staging a second still resource produced.
+public enum AlternatePhotoStaging: Equatable, Sendable {
+    /// The asset has no second still (or is gone).
+    case none
+    /// Staged to a local file.
+    case staged(StagedAlternatePhoto)
     /// It has one, but the copy failed; worth retrying later.
     case failed
 }
@@ -32,8 +44,33 @@ public struct StagedResource: Equatable, Sendable {
     }
 }
 
+/// A second still staged to a local file, with its original filename and
+/// whether it (rather than the primary resource) is the RAW master.
+public struct StagedAlternatePhoto: Equatable, Sendable {
+    public let path: String
+    public let filename: String
+    public let alternateIsRaw: Bool
+    public let shouldLinkAsProRawPair: Bool
+
+    public init(
+        path: String,
+        filename: String,
+        alternateIsRaw: Bool = false,
+        shouldLinkAsProRawPair: Bool = true
+    ) {
+        self.path = path
+        self.filename = filename
+        self.alternateIsRaw = alternateIsRaw
+        self.shouldLinkAsProRawPair = shouldLinkAsProRawPair
+    }
+}
+
 extension AssetStager {
     public func stagePairedVideo(localIdentifier: String, completion: @escaping @Sendable (PairedVideoStaging) -> Void) {
+        completion(.none)
+    }
+
+    public func stageAlternatePhoto(localIdentifier: String, completion: @escaping @Sendable (AlternatePhotoStaging) -> Void) {
         completion(.none)
     }
 }
@@ -76,6 +113,38 @@ public struct PhotoKitAssetStager: AssetStager {
         PhotoKitObserver.stageResourceAtomically(resource: video, filename: safeFilename) { path in
             if let path = path {
                 completion(.staged(StagedResource(path: path, filename: videoFilename)))
+            } else {
+                completion(.failed)
+            }
+        }
+    }
+
+    public func stageAlternatePhoto(localIdentifier: String, completion: @escaping @Sendable (AlternatePhotoStaging) -> Void) {
+        let cleanId = localIdentifier.hasPrefix("ph://") ? String(localIdentifier.dropFirst(5)) : localIdentifier
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [cleanId], options: nil).firstObject else {
+            completion(.none)
+            return
+        }
+        let resources = PHAssetResource.assetResources(for: asset)
+        let descriptors = resources.map {
+            AssetResourcePlan.StillResourceDescriptor(type: $0.type, uniformTypeIdentifier: $0.uniformTypeIdentifier)
+        }
+        guard let plan = AssetResourcePlan.stillPairPlan(of: descriptors),
+              let altIndex = plan.alternateIndex else {
+            completion(.none)
+            return
+        }
+        let alternate = resources[altIndex]
+        let altFilename = alternate.originalFilename
+        let safeFilename = "\(cleanId.replacingOccurrences(of: "/", with: "_"))_alternatePhoto_\(altFilename)"
+        PhotoKitObserver.stageResourceAtomically(resource: alternate, filename: safeFilename) { path in
+            if let path = path {
+                completion(.staged(StagedAlternatePhoto(
+                    path: path,
+                    filename: altFilename,
+                    alternateIsRaw: plan.alternateIsRaw,
+                    shouldLinkAsProRawPair: plan.shouldLinkAsProRawPair
+                )))
             } else {
                 completion(.failed)
             }
@@ -147,6 +216,9 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
     /// Records the still -> motion-track lineage edge (still ID, video
     /// ID, still name, video name).
     private let linkPairedVideo: @Sendable (String, String, String, String) -> Void
+    /// Records the RAW -> JPEG/HEIC lineage edge (parent ID, child ID,
+    /// parent name, child name).
+    private let linkAlternatePhoto: @Sendable (String, String, String, String) -> Void
     private let queue = DispatchQueue(label: "com.branchdam.mobile.import", qos: .userInitiated)
     /// Auto-import pass state; `queue` only.
     private var autoImportRunning = false
@@ -160,12 +232,22 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
         engine: PendingImportEngine = BranchDamCoreBridge.shared,
         stager: AssetStager = PhotoKitAssetStager(),
         afterImport: (@Sendable (Action, Int) -> Void)? = nil,
-        linkPairedVideo: (@Sendable (String, String, String, String) -> Void)? = nil
+        linkPairedVideo: (@Sendable (String, String, String, String) -> Void)? = nil,
+        linkAlternatePhoto: (@Sendable (String, String, String, String) -> Void)? = nil
     ) {
         self.engine = engine
         self.stager = stager
         self.linkPairedVideo = linkPairedVideo ?? { stillID, videoID, stillName, videoName in
             _ = LivePhotoExtractor.linkLivePhoto(stillId: stillID, videoId: videoID, stillFilename: stillName, videoFilename: videoName)
+        }
+        self.linkAlternatePhoto = linkAlternatePhoto ?? { parentID, childID, _, _ in
+            _ = BranchDamCoreBridge.shared.enqueueLineageEvent(
+                parentUUID: parentID,
+                childUUID: childID,
+                relationshipType: "DERIVED_FROM",
+                resolver: "ios_apple_proraw_pair",
+                confidence: 1.00
+            )
         }
         self.afterImport = afterImport ?? { action, queued in
             switch action {
@@ -475,31 +557,32 @@ extension AppleCameraRollImportNotifier {
         stillLocalID + AssetResourcePlan.pairedVideoSuffix
     }
 
-    /// Queues a Live Photo's motion track once its still is queued, links
-    /// the two, and only then forgets the pending row. Runs for every
-    /// import path (auto-import, Import now, Later, the gallery), so the
-    /// video never depends on the import mode. The still is already in
-    /// the upload queue, so [done] never gets `.failed`; a video that could
-    /// not be queued gets `.motionTrackFailed` and keeps the row for a
-    /// later pass.
+    /// The local ID of a RAW+JPEG asset's second still: the primary's ID
+    /// plus "/alternatePhoto" (what reclaim and removal handling look up).
+    public static func alternatePhotoLocalID(stillLocalID: String) -> String {
+        stillLocalID + AssetResourcePlan.alternatePhotoSuffix
+    }
+
+    /// Queues a Live Photo's motion track once its still is queued, then
+    /// continues to `importAlternatePhoto` so the pending row is forgotten
+    /// only once all companion resources are queued (or absent). Runs for
+    /// every import path (auto-import, Import now, Later, the gallery).
     fileprivate func importPairedVideo(
         of item: PendingImportItem,
         done: @escaping @Sendable (AssetImportResult) -> Void
     ) {
         let videoID = Self.pairedVideoLocalID(stillLocalID: item.localId)
         if UploadStatus.isQueued(engine.mediaStatus(localID: videoID) ?? "") {
-            engine.deletePendingImport(localID: item.localId)
-            done(.queued)
+            importAlternatePhoto(of: item, pairedVideoFailed: false, done: done)
             return
         }
         stager.stagePairedVideo(localIdentifier: item.localId) { [engine, linkPairedVideo] result in
             switch result {
             case .none:
-                engine.deletePendingImport(localID: item.localId)
-                done(.queued)
+                self.importAlternatePhoto(of: item, pairedVideoFailed: false, done: done)
             case .failed:
                 NSLog("AppleCameraRollImportNotifier: staging the motion track of %@ failed; left pending", item.localId)
-                done(.motionTrackFailed)
+                self.importAlternatePhoto(of: item, pairedVideoFailed: true, done: done)
             case .staged(let staged):
                 let queueId = engine.enqueueStagedMedia(
                     localPath: staged.path,
@@ -509,13 +592,65 @@ extension AppleCameraRollImportNotifier {
                 )
                 guard queueId > 0 else {
                     NSLog("AppleCameraRollImportNotifier: enqueue of the motion track of %@ failed; left pending", item.localId)
-                    done(.motionTrackFailed)
+                    self.importAlternatePhoto(of: item, pairedVideoFailed: true, done: done)
                     return
                 }
                 self.discardIfDeduplicated(stagedPath: staged.path)
                 linkPairedVideo(item.localId, videoID, item.filename, staged.filename)
+                self.importAlternatePhoto(of: item, pairedVideoFailed: false, done: done)
+            }
+        }
+    }
+
+    /// Queues a RAW+JPEG asset's second still once the primary still is
+    /// queued, links RAW -> JPEG/HEIC, and forgets the pending row only when
+    /// every companion resource succeeded (or was absent).
+    private func importAlternatePhoto(
+        of item: PendingImportItem,
+        pairedVideoFailed: Bool,
+        done: @escaping @Sendable (AssetImportResult) -> Void
+    ) {
+        let finish: @Sendable () -> Void = { [engine] in
+            if pairedVideoFailed {
+                done(.companionFailed)
+            } else {
                 engine.deletePendingImport(localID: item.localId)
                 done(.queued)
+            }
+        }
+        let altID = Self.alternatePhotoLocalID(stillLocalID: item.localId)
+        if UploadStatus.isQueued(engine.mediaStatus(localID: altID) ?? "") {
+            finish()
+            return
+        }
+        stager.stageAlternatePhoto(localIdentifier: item.localId) { [engine, linkAlternatePhoto] result in
+            switch result {
+            case .none:
+                finish()
+            case .failed:
+                NSLog("AppleCameraRollImportNotifier: staging the second still of %@ failed; left pending", item.localId)
+                done(.companionFailed)
+            case .staged(let staged):
+                let queueId = engine.enqueueStagedMedia(
+                    localPath: staged.path,
+                    filename: staged.filename,
+                    capturedAtUnix: item.capturedAtUnix,
+                    localID: altID
+                )
+                guard queueId > 0 else {
+                    NSLog("AppleCameraRollImportNotifier: enqueue of the second still of %@ failed; left pending", item.localId)
+                    done(.companionFailed)
+                    return
+                }
+                self.discardIfDeduplicated(stagedPath: staged.path)
+                if staged.shouldLinkAsProRawPair {
+                    let parentID = staged.alternateIsRaw ? altID : item.localId
+                    let childID = staged.alternateIsRaw ? item.localId : altID
+                    let parentName = staged.alternateIsRaw ? staged.filename : item.filename
+                    let childName = staged.alternateIsRaw ? item.filename : staged.filename
+                    linkAlternatePhoto(parentID, childID, parentName, childName)
+                }
+                finish()
             }
         }
     }
@@ -523,10 +658,10 @@ extension AppleCameraRollImportNotifier {
 
 /// What importing one asset left in the upload queue.
 enum AssetImportResult: Equatable, Sendable {
-    /// The still and, for a Live Photo, its motion track.
+    /// The still and, for a Live Photo or RAW+JPEG, its companion resource.
     case queued
-    /// The still only.
-    case motionTrackFailed
+    /// The still only (a companion resource—motion track or second still—failed).
+    case companionFailed
     /// Nothing.
     case failed
 }

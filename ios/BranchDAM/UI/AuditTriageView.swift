@@ -230,19 +230,21 @@ public class LineageViewModel: ObservableObject {
         options.fetchLimit = 200
 
         let assets = PHAsset.fetchAssets(with: options)
-        var assetMetas: [(id: String, filename: String, dateUnix: Int64, isRaw: Bool)] = []
+        var assetMetas: [(id: String, filename: String, dateUnix: Int64, isRaw: Bool, hasAlternatePhoto: Bool)] = []
 
         assets.enumerateObjects { asset, _, _ in
             let resources = PHAssetResource.assetResources(for: asset)
-            let primary = resources.first(where: { $0.type == .photo || $0.type == .video || $0.type == .alternatePhoto }) ?? resources.first
+            let types = resources.map(\.type)
+            let primary = AssetResourcePlan.primaryIndex(of: types).map { resources[$0] } ?? resources.first
             let filename = primary?.originalFilename ?? "IMG_\(asset.localIdentifier.prefix(8)).JPG"
             let dateUnix = Int64(asset.creationDate?.timeIntervalSince1970 ?? 0)
+            let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
             let isRaw = filename.uppercased().hasSuffix(".DNG") || resources.contains(where: { $0.originalFilename.uppercased().hasSuffix(".DNG") })
-            assetMetas.append((id: asset.localIdentifier, filename: filename, dateUnix: dateUnix, isRaw: isRaw))
+            assetMetas.append((id: asset.localIdentifier, filename: filename, dateUnix: dateUnix, isRaw: isRaw, hasAlternatePhoto: hasAlternatePhoto))
         }
 
-        let raws = assetMetas.filter { $0.isRaw }.map { (id: $0.id, filename: $0.filename, dateUnix: $0.dateUnix) }
-        let jpegs = assetMetas.filter { !$0.isRaw }.map { (id: $0.id, filename: $0.filename, dateUnix: $0.dateUnix) }
+        let raws = assetMetas.filter { $0.isRaw && !$0.hasAlternatePhoto }.map { (id: $0.id, filename: $0.filename, dateUnix: $0.dateUnix) }
+        let jpegs = assetMetas.filter { !$0.isRaw && !$0.hasAlternatePhoto }.map { (id: $0.id, filename: $0.filename, dateUnix: $0.dateUnix) }
 
         let pairs = ApplePairDetector.findProRawPairs(
             masters: raws,

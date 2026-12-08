@@ -1,5 +1,6 @@
 import Foundation
 import Photos
+import UniformTypeIdentifiers
 
 public struct SafeSpaceCandidate: Equatable, Sendable {
     public let localId: String
@@ -28,6 +29,58 @@ enum AssetResourcePlan {
     /// The index of the resource uploaded under the bare local ID.
     static func primaryIndex(of types: [PHAssetResourceType]) -> Int? {
         types.firstIndex(where: isPrimaryType) ?? (types.isEmpty ? nil : 0)
+    }
+
+    struct StillResourceDescriptor: Equatable {
+        let type: PHAssetResourceType
+        let uniformTypeIdentifier: String
+    }
+
+    struct StillPairPlan: Equatable {
+        let primaryIndex: Int
+        let alternateIndex: Int?
+        /// True when the resource at `alternateIndex` is RAW and the primary
+        /// resource is not, so `<id>/alternatePhoto` is the parent and `<id>`
+        /// is the child in the `DERIVED_FROM` lineage event.
+        let alternateIsRaw: Bool
+        /// True when one half is RAW and the other is not.
+        let shouldLinkAsProRawPair: Bool
+    }
+
+    /// The index of the second still resource (uploaded under
+    /// `<id>/alternatePhoto`), if any.
+    static func alternatePhotoIndex(of types: [PHAssetResourceType]) -> Int? {
+        guard let primary = primaryIndex(of: types), isPrimaryType(types[primary]) else { return nil }
+        return types.indices.first { $0 != primary && (types[$0] == .photo || types[$0] == .alternatePhoto) }
+    }
+
+    static func isRawUniformType(_ uniformTypeIdentifier: String) -> Bool {
+        UTType(uniformTypeIdentifier)?.conforms(to: .rawImage) == true
+    }
+
+    /// Pure selection of the primary still, optional second still, and which
+    /// one is the RAW master (by uniform type, never by resource type or order).
+    static func stillPairPlan(of resources: [StillResourceDescriptor]) -> StillPairPlan? {
+        let types = resources.map(\.type)
+        guard let primary = primaryIndex(of: types) else { return nil }
+        let alternate = alternatePhotoIndex(of: types)
+        let alternateIsRaw: Bool
+        let shouldLinkAsProRawPair: Bool
+        if let alternate {
+            let primaryRaw = isRawUniformType(resources[primary].uniformTypeIdentifier)
+            let altRaw = isRawUniformType(resources[alternate].uniformTypeIdentifier)
+            alternateIsRaw = altRaw && !primaryRaw
+            shouldLinkAsProRawPair = primaryRaw != altRaw
+        } else {
+            alternateIsRaw = false
+            shouldLinkAsProRawPair = false
+        }
+        return StillPairPlan(
+            primaryIndex: primary,
+            alternateIndex: alternate,
+            alternateIsRaw: alternateIsRaw,
+            shouldLinkAsProRawPair: shouldLinkAsProRawPair
+        )
     }
 
     /// Every local ID that must pass the reclaim gate before the asset may

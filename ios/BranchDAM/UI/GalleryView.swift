@@ -171,20 +171,20 @@ public class GalleryViewModel: ObservableObject {
         imageResult.enumerateObjects { asset, _, _ in assets.append(asset) }
         videoResult.enumerateObjects { asset, _, _ in assets.append(asset) }
 
-        typealias AssetMeta = (id: String, filename: String, dateUnix: Int64, isRaw: Bool, asset: PHAsset)
+        typealias AssetMeta = (id: String, filename: String, dateUnix: Int64, isRaw: Bool, hasAlternatePhoto: Bool, asset: PHAsset)
         let metas: [AssetMeta] = assets.map { asset in
             let resources = PHAssetResource.assetResources(for: asset)
-            let primary = resources.first(where: {
-                $0.type == .photo || $0.type == .video || $0.type == .alternatePhoto
-            }) ?? resources.first
+            let types = resources.map(\.type)
+            let primary = AssetResourcePlan.primaryIndex(of: types).map { resources[$0] } ?? resources.first
             let filename = primary?.originalFilename ?? "IMG_\(asset.localIdentifier.prefix(8)).JPG"
             let dateUnix = Int64(asset.creationDate?.timeIntervalSince1970 ?? 0)
-            let isRaw = filename.uppercased().hasSuffix(".DNG")
-            return (id: asset.localIdentifier, filename: filename, dateUnix: dateUnix, isRaw: isRaw, asset: asset)
+            let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
+            let isRaw = filename.uppercased().hasSuffix(".DNG") || resources.contains(where: { $0.originalFilename.uppercased().hasSuffix(".DNG") })
+            return (id: asset.localIdentifier, filename: filename, dateUnix: dateUnix, isRaw: isRaw, hasAlternatePhoto: hasAlternatePhoto, asset: asset)
         }
 
-        let raws = metas.filter { $0.isRaw }.map { (id: $0.id, filename: $0.filename, dateUnix: $0.dateUnix) }
-        let jpegs = metas.filter { !$0.isRaw && $0.asset.mediaType == .image }
+        let raws = metas.filter { $0.isRaw && !$0.hasAlternatePhoto }.map { (id: $0.id, filename: $0.filename, dateUnix: $0.dateUnix) }
+        let jpegs = metas.filter { !$0.isRaw && !$0.hasAlternatePhoto && $0.asset.mediaType == .image }
             .map { (id: $0.id, filename: $0.filename, dateUnix: $0.dateUnix) }
         let pairs = ApplePairDetector.findProRawPairs(masters: raws, derivatives: jpegs)
 
@@ -237,11 +237,21 @@ public class GalleryViewModel: ObservableObject {
                     )
                 )
             } else {
-                let status: String = meta.isRaw ? "RAW" : "Unpaired"
-                let backupStatus = allStatuses[meta.id]
+                let status: String = meta.hasAlternatePhoto ? "RAW+JPEG" : (meta.isRaw ? "RAW" : "Unpaired")
+                let primaryStatus = allStatuses[meta.id]
                     ?? allStatuses[metaLocalId]
                     ?? allStatuses[meta.filename]
                     ?? "NOT_ENQUEUED"
+                let backupStatus: String
+                if meta.hasAlternatePhoto {
+                    let altId = AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: meta.id)
+                    let altStatus = allStatuses[altId]
+                        ?? allStatuses["ph://\(altId)"]
+                        ?? "NOT_ENQUEUED"
+                    backupStatus = Self.combinedBackupStatus(primary: primaryStatus, alternate: altStatus)
+                } else {
+                    backupStatus = primaryStatus
+                }
                 let isOffloaded = backupStatus == "OFFLOADED"
                 galleryItems.append(
                     GalleryItem(
@@ -256,6 +266,26 @@ public class GalleryViewModel: ObservableObject {
             }
         }
         return galleryItems
+    }
+
+    nonisolated static func combinedBackupStatus(primary: String, alternate: String) -> String {
+        let isDone: (String) -> Bool = { $0 == "COMPLETED" || $0 == "OFFLOADED" }
+        if primary == "OFFLOADED" && alternate == "OFFLOADED" {
+            return "OFFLOADED"
+        }
+        if isDone(primary) && isDone(alternate) {
+            return "COMPLETED"
+        }
+        if primary == "FAILED" || alternate == "FAILED" {
+            return "FAILED"
+        }
+        if primary == "IN_PROGRESS" || alternate == "IN_PROGRESS" {
+            return "IN_PROGRESS"
+        }
+        if primary == "PENDING" || alternate == "PENDING" {
+            return "PENDING"
+        }
+        return "NOT_ENQUEUED"
     }
 }
 
