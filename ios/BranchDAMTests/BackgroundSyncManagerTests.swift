@@ -740,6 +740,57 @@ final class BackgroundSyncManagerTests: XCTestCase {
 
         XCTAssertEqual(calls.calls, ["begin", "end(42)"])
     }
+
+    func testForegroundDrainEndsBackgroundTaskOnNormalExit() {
+        let manager = BackgroundSyncManager.shared
+        let savedBatch = manager.runSyncBatch
+        let savedSweep = manager.afterBatchSweep
+        let savedBegin = manager.beginBackgroundTask
+        let savedEnd = manager.endBackgroundTask
+        defer {
+            manager.runSyncBatch = savedBatch
+            manager.afterBatchSweep = savedSweep
+            manager.beginBackgroundTask = savedBegin
+            manager.endBackgroundTask = savedEnd
+        }
+
+        let calls = SyncCallRecorder()
+        let batchCount = LockedCounter()
+
+        manager.beginBackgroundTask = { _ in
+            calls.record("begin")
+            return UIBackgroundTaskIdentifier(rawValue: 42)
+        }
+        manager.endBackgroundTask = { id in
+            calls.record("end(\(id.rawValue))")
+        }
+        manager.runSyncBatch = { _, _ in
+            batchCount.next() == 1 ? .success(uploaded: 1, eventsSent: 0) : .success(uploaded: 0, eventsSent: 0)
+        }
+        manager.afterBatchSweep = {}
+
+        let finished = expectation(description: "normal foreground drain finished")
+        manager.triggerImmediateSync(isOnCellular: false) { uploaded in
+            XCTAssertTrue(uploaded)
+            finished.fulfill()
+        }
+
+        waitForRunningTime(for: [finished], timeout: 15.0)
+        XCTAssertEqual(calls.calls, ["begin", "end(42)"])
+    }
+
+    func testDefaultBackgroundTaskSeamsFromBackgroundQueueDoNotDeadlock() {
+        let manager = BackgroundSyncManager.shared
+        let done = expectation(description: "default background task begin/end from global queue")
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let taskID = manager.beginBackgroundTask {}
+            manager.endBackgroundTask(taskID)
+            done.fulfill()
+        }
+
+        waitForRunningTime(for: [done], timeout: 15.0)
+    }
 }
 
 private final class LockedCounter: @unchecked Sendable {

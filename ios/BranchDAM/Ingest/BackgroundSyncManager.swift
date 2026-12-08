@@ -125,6 +125,7 @@ public class BackgroundSyncManager: @unchecked Sendable {
     private let pathMonitor = NWPathMonitor()
     private let pathMonitorQueue = DispatchQueue(label: "com.branchdam.mobile.path-monitor", qos: .utility)
     private let pathLock = NSLock()
+    private var pathReported = false
     private var pathIsExpensive = false
     private var pathUsesCellular = false
 
@@ -138,12 +139,23 @@ public class BackgroundSyncManager: @unchecked Sendable {
             self?.updatePath(isExpensive: expensive, usesCellular: cellular)
         }
         pathMonitor.start(queue: pathMonitorQueue)
+        let current = pathMonitor.currentPath
+        if current.status != .unsatisfied {
+            pathLock.lock()
+            if !pathReported {
+                pathIsExpensive = current.isExpensive
+                pathUsesCellular = current.usesInterfaceType(.cellular)
+                pathReported = true
+            }
+            pathLock.unlock()
+        }
     }
 
     func updatePath(isExpensive: Bool, usesCellular: Bool) {
         pathLock.lock()
         pathIsExpensive = isExpensive
         pathUsesCellular = usesCellular
+        pathReported = true
         pathLock.unlock()
 
         if !shouldAllowImmediateSync(isOnCellular: Self.isMobileData(isExpensive: isExpensive, usesCellular: usesCellular)) {
@@ -159,10 +171,12 @@ public class BackgroundSyncManager: @unchecked Sendable {
     }
 
     /// Whether the device is on mobile data right now, as last reported by
-    /// NWPathMonitor. Before the first report this is false.
+    /// NWPathMonitor. Before the first report this fails closed (returns true)
+    /// so a cold-launch sync cannot upload on cellular before the path is known.
     public var isOnCellular: Bool {
         pathLock.lock()
         defer { pathLock.unlock() }
+        guard pathReported else { return true }
         return Self.isMobileData(isExpensive: pathIsExpensive, usesCellular: pathUsesCellular)
     }
 

@@ -243,6 +243,9 @@ private struct SyncSettingsView: View {
                 Toggle("Sync on Mobile Data / Cellular", isOn: $syncOnMobileData)
                     .onChange(of: syncOnMobileData) { _, newValue in
                         BackgroundSyncManager.shared.syncOnMobileData = newValue
+                        if !newValue && BackgroundSyncManager.shared.isOnCellular {
+                            BackgroundSyncManager.shared.cancelSync()
+                        }
                     }
                 Text("Allow uploads over cellular connection.")
                     .font(.caption)
