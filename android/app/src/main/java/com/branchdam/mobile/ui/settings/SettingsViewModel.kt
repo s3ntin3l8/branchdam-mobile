@@ -340,6 +340,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         return started
     }
 
+    fun resumeBackfill(): Boolean {
+        val resumed = CameraRollBackfillScheduler.resume(getApplication())
+        _backfillUiState.value = readBackfillUiState()
+        return resumed
+    }
+
     fun cancelBackfill() {
         CameraRollBackfillScheduler.cancel(getApplication())
         _backfillUiState.value = readBackfillUiState()

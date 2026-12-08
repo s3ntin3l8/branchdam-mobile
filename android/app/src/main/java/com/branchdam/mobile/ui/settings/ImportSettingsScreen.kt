@@ -315,6 +315,12 @@ fun ImportSettingsScreen(
                                 ) {
                                     Text(stringResource(R.string.import_backfill_grant_permission))
                                 }
+                            } else if (backfillUiState.state == BackfillState.WAITING &&
+                                backfillUiState.waitReason == BackfillWaitReason.ENGINE_NOT_READY
+                            ) {
+                                Button(onClick = { viewModel.resumeBackfill() }) {
+                                    Text(stringResource(R.string.import_backfill_resume))
+                                }
                             }
                             OutlinedButton(onClick = { viewModel.cancelBackfill() }) {
                                 Text(stringResource(R.string.import_backfill_cancel))

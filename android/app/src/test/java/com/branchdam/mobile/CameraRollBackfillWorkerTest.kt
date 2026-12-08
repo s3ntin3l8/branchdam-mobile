@@ -450,6 +450,27 @@ class CameraRollBackfillWorkerTest {
     }
 
     @Test
+    fun totalCountFailureDoesNotPersistSnapshot() = runBlocking {
+        prepareRunningPrefs()
+        CameraRollBackfillWorker.maxImageIdProvider = { 5L }
+        CameraRollBackfillWorker.maxVideoIdProvider = { 3L }
+        CameraRollBackfillWorker.totalCountProvider = { _, _, _, _, _ -> null }
+
+        val result = buildWorker().doWork()
+        assertEquals(ListenableWorker.Result.retry(), result)
+
+        val prefs = testContext.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        assertEquals(-1L, prefs.getLong(BranchDamKeys.BACKFILL_IMAGE_MAX_ID, -99L))
+        assertEquals(-1L, prefs.getLong(BranchDamKeys.BACKFILL_VIDEO_MAX_ID, -99L))
+        assertEquals(0, prefs.getInt(BranchDamKeys.BACKFILL_TOTAL_COUNT, -1))
+        assertEquals(BackfillState.WAITING.name, prefs.getString(BranchDamKeys.BACKFILL_STATE, null))
+        assertEquals(
+            BackfillWaitReason.MEDIA_READ_FAILED.name,
+            prefs.getString(BranchDamKeys.BACKFILL_WAIT_REASON, null),
+        )
+    }
+
+    @Test
     fun mediaScannerDistinguishesDeniedOrNullCursorFromEmptyCursor() {
         val deniedResolver = mock<ContentResolver>()
         whenever(deniedResolver.query(any(), any(), anyOrNull(), anyOrNull()))
@@ -537,5 +558,40 @@ class CameraRollBackfillWorkerTest {
         assertEquals(WorkInfo.State.ENQUEUED, info.state)
         assertTrue(info.constraints.requiresBatteryNotLow())
         assertTrue(info.constraints.requiresStorageNotLow())
+    }
+
+    @Test
+    fun resumePreservesProgressAndEnqueuesContinuation() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(Manifest.permission.ACCESS_MEDIA_LOCATION)
+
+        val prefs = testContext.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(BranchDamKeys.BACKFILL_STATE, BackfillState.WAITING.name)
+            .putString(BranchDamKeys.BACKFILL_WAIT_REASON, BackfillWaitReason.ENGINE_NOT_READY.name)
+            .putLong(BranchDamKeys.BACKFILL_IMAGE_LAST_ID, 42L)
+            .putLong(BranchDamKeys.BACKFILL_IMAGE_MAX_ID, 100L)
+            .putLong(BranchDamKeys.BACKFILL_VIDEO_LAST_ID, 7L)
+            .putLong(BranchDamKeys.BACKFILL_VIDEO_MAX_ID, 20L)
+            .putInt(BranchDamKeys.BACKFILL_PROCESSED_COUNT, 49)
+            .putInt(BranchDamKeys.BACKFILL_TOTAL_COUNT, 120)
+            .commit()
+
+        val resumed = CameraRollBackfillScheduler.resume(testContext)
+        assertTrue(resumed)
+
+        assertEquals(BackfillState.RUNNING.name, prefs.getString(BranchDamKeys.BACKFILL_STATE, null))
+        assertEquals("", prefs.getString(BranchDamKeys.BACKFILL_WAIT_REASON, null))
+        assertEquals(42L, prefs.getLong(BranchDamKeys.BACKFILL_IMAGE_LAST_ID, -1L))
+        assertEquals(100L, prefs.getLong(BranchDamKeys.BACKFILL_IMAGE_MAX_ID, -1L))
+        assertEquals(7L, prefs.getLong(BranchDamKeys.BACKFILL_VIDEO_LAST_ID, -1L))
+        assertEquals(20L, prefs.getLong(BranchDamKeys.BACKFILL_VIDEO_MAX_ID, -1L))
+        assertEquals(49, prefs.getInt(BranchDamKeys.BACKFILL_PROCESSED_COUNT, -1))
+
+        val infos = WorkManager.getInstance(testContext)
+            .getWorkInfosForUniqueWork(CameraRollBackfillScheduler.UNIQUE_WORK_NAME)
+            .get()
+        assertEquals(1, infos.size)
+        assertEquals(WorkInfo.State.ENQUEUED, infos.single().state)
     }
 }
