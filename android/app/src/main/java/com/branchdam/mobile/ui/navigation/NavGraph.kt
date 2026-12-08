@@ -219,6 +219,7 @@ fun AppNavGraph(
                 onRequestPermissions = onRequestPermissions,
                 access = onboardingAccess,
                 onSelectMorePhotos = onSelectMorePhotos,
+                onAutoImportChoice = settingsViewModel::setAutoImportEnabled,
                 pairingResult = pairingResult,
                 onScanQr = {
                     navController.navigate(Screen.QrScan.route) { launchSingleTop = true }

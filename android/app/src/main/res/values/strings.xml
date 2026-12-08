@@ -169,6 +169,12 @@
     <string name="onboarding_select_photos">Select photos</string>
     <string name="onboarding_access_denied">Media access was not granted. You can allow it in Settings.</string>
     <string name="onboarding_open_settings">Open Settings</string>
+    <string name="onboarding_auto_import_title">Import new photos?</string>
+    <string name="onboarding_auto_import_body">Choose how branchDAM handles new photos and videos. You can change this anytime under Settings, Import &amp; Folders.</string>
+    <string name="onboarding_auto_import_automatic">Import automatically</string>
+    <string name="onboarding_auto_import_automatic_summary">Queue new photos and videos without asking.</string>
+    <string name="onboarding_auto_import_ask">Ask me each time</string>
+    <string name="onboarding_auto_import_ask_summary">Send a notification so you can choose when to import.</string>
     <string name="onboarding_pair_title">Pair with your server</string>
     <string name="onboarding_pair_body">Scan the pairing QR code from your branchDAM server, or enter the details yourself.</string>
     <string name="onboarding_pair_scan">Scan QR code</string>
