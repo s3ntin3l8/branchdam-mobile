@@ -318,7 +318,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     ) -> [DiscoveredAsset] {
         var out = [DiscoveredAsset]()
         fetchResult.enumerateObjects { asset, _, _ in
-            // Identifier fetches include hidden assets by default in PhotoKit.
+            // PHAsset.h documents that identifier fetches include hidden
+            // assets by default. Enforce the discovery setting on the result.
             guard includeHidden || !asset.isHidden else { return }
             out.append(Self.discoveredAsset(from: asset))
         }
