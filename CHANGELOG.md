@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.7.17](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.16...branchdam-mobile-v0.7.17) (2026-12-09)
+
+
+### Features
+
+* **android:** back up the existing camera roll ([b238e86](https://github.com/s3ntin3l8/branchdam-mobile/commit/b238e86d3a86255ebc0c6c085754a5a1afc174ea))
+* **android:** choose which folders are backed up ([711b225](https://github.com/s3ntin3l8/branchdam-mobile/commit/711b2251fc202bc5c61f4f63cc3e7e2dfd3182f8))
+* **android:** offer automatic import during setup ([9c33670](https://github.com/s3ntin3l8/branchdam-mobile/commit/9c33670accfb027896b0b5012ad2b0fa3f48f303))
+* **ios:** back up the existing camera roll ([7f3f6e1](https://github.com/s3ntin3l8/branchdam-mobile/commit/7f3f6e177aabc96da56ab3b5c0a3d88b90c3633b))
+* **ios:** upload burst frames and optionally hidden photos ([0473afb](https://github.com/s3ntin3l8/branchdam-mobile/commit/0473afb3b7b5fd71dc901ea5b6c0b430b12b9dd1))
+* **ios:** upload the edited version of a photo or video ([a86e810](https://github.com/s3ntin3l8/branchdam-mobile/commit/a86e8100d4fe8be95d45bf85b8727771c17fe0a1))
+
+
+### Bug Fixes
+
+* **android:** catch up on missed and undated media ([f4672f7](https://github.com/s3ntin3l8/branchdam-mobile/commit/f4672f78e92ed51f57d3a58671384fe99d8ce67c))
+* **android:** drain the whole upload queue in one run ([27928a9](https://github.com/s3ntin3l8/branchdam-mobile/commit/27928a91d3e469e4ad212d33d316d48a8671c7fe))
+* **core:** send the photo's camera model, not the pairing name ([ab146b2](https://github.com/s3ntin3l8/branchdam-mobile/commit/ab146b2c4b88deb65c1f392bb0346d49ebcc77b9))
+* **ios:** drain the whole upload queue ([7d11048](https://github.com/s3ntin3l8/branchdam-mobile/commit/7d11048855a18bcdb5933c4ec48c57a0daadf50b))
+* **ios:** keep an asset that changes between reclaim approval and delete ([744eabd](https://github.com/s3ntin3l8/branchdam-mobile/commit/744eabdb2e4e3c7ecbf1358469e93c6975ea7845))
+* **ios:** reclaim only when every resource of an asset has a verified copy ([6c9d655](https://github.com/s3ntin3l8/branchdam-mobile/commit/6c9d6557b088aa3de290e7e1c1bf9c96af3c9b1c))
+* **ios:** upload both halves of a RAW+JPEG asset ([b342950](https://github.com/s3ntin3l8/branchdam-mobile/commit/b34295011722f480d28699b0f3f91bd4a886563b))
+* **ios:** upload edits made after a photo was backed up ([e61b076](https://github.com/s3ntin3l8/branchdam-mobile/commit/e61b0769b33de539806489d40bbfc2f15d644430))
+* **ios:** use the generated gomobile framework in the Swift bridge ([0b2f659](https://github.com/s3ntin3l8/branchdam-mobile/commit/0b2f65905cad580020c3e41dc42a05c17fc3cdfb))
+
 ## [0.7.16](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.15...branchdam-mobile-v0.7.16) (2026-12-04)
 
 
