@@ -57,6 +57,37 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
         XCTAssertTrue(BranchDamCoreBridge.shared.isMediaOffloaded(localID: "ph://verified-1"))
     }
 
+    func testReclaimRequiresCurrentEditEvenWhenOlderEditIsVerified() {
+        let id = "P/L0/001"
+        let oldHash = String(repeating: "a", count: 64)
+        let currentHash = String(repeating: "b", count: 64)
+        let currentID = id + "/edit/" + currentHash
+        let edited = snapshot([.photo, .adjustmentData, .fullSizePhoto])
+        var verified = Set([id, id + "/edit/" + oldHash])
+        var recordedCurrentHash = currentHash
+
+        func decide(_ state: ReclaimAssetSnapshot) -> AssetReclaimDecision {
+            AppleSafeSpaceManager.decideReclaim(
+                localId: id,
+                engineReclaimHandler: { (verified.contains($0), "branchdam: VERIFIED_REQUIRED: missing") },
+                snapshotHandler: { _ in state },
+                editHashHandler: { _, _ in currentHash },
+                recordedHashHandler: { localID in
+                    if localID == currentID { return recordedCurrentHash }
+                    return localID == id + "/edit" ? oldHash : ""
+                }
+            )
+        }
+
+        guard case .keep = decide(edited) else { return XCTFail("Approved an unverified edit") }
+        guard case .delete = decide(original) else { return XCTFail("Kept a reverted original") }
+        verified.insert(currentID)
+        recordedCurrentHash = oldHash
+        guard case .keep = decide(edited) else { return XCTFail("Approved an edit ID mapped to different bytes") }
+        recordedCurrentHash = currentHash
+        guard case .delete = decide(edited) else { return XCTFail("Kept a verified edit") }
+    }
+
     func testReclaimKeepsAssetWithNewModificationDate() {
         assertAssetKept(afterApproval: ReclaimAssetSnapshot(
             modifiedAt: original.modifiedAt.addingTimeInterval(0.25), resourceTypes: original.resourceTypes
@@ -195,7 +226,9 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
                 deleteCalled = true
                 return deletes
             },
-            snapshotHandler: { _ in self.snapshot(types) }
+            snapshotHandler: { _ in self.snapshot(types) },
+            editHashHandler: { _, _ in "legacy-edit-hash" },
+            recordedHashHandler: { $0.hasSuffix("/edit") ? "legacy-edit-hash" : "" }
         )
         return (report, deleteCalled)
     }

@@ -1373,9 +1373,25 @@ func TestEnqueueLocalCaptureWithBaseline_RecordsBaseline(t *testing.T) {
 		t.Fatalf("recorded = %+v, want hash %s and baseline (14, 1700000000)", m, item.Blake3Hash)
 	}
 
-	if _, err := eng.EnqueueLocalCaptureWithBaseline(path, "IMG_0229.jpg", 1, localID, "cam", "", LocalFileState{SizeBytes: 14, ModifiedUnix: 1700000500}); err != nil {
+	newBaseline := LocalFileState{SizeBytes: 14, ModifiedUnix: 1700000500}
+	if _, err := q.DB().Exec(`CREATE TRIGGER refuse_baseline BEFORE INSERT ON local_media_state
+		BEGIN SELECT RAISE(FAIL, 'refuse baseline'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.EnqueueLocalCaptureWithBaseline(path, "IMG_0229.jpg", 1, localID, "cam", "", newBaseline); err == nil {
+		t.Fatal("re-enqueue reported success without recording the baseline")
+	}
+	if _, err := q.DB().Exec(`DROP TRIGGER refuse_baseline`); err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := eng.EnqueueLocalCaptureWithBaseline(path, "IMG_0229.jpg", 1, localID, "cam", "", newBaseline)
+	if err != nil {
 		t.Fatalf("re-enqueue: %v", err)
 	}
+	if replayed.ID != item.ID {
+		t.Fatalf("re-enqueue created upload %d, want existing upload %d", replayed.ID, item.ID)
+	}
+
 	if m, _ := q.GetMediaByLocalID(localID); m.ModifiedUnix != 1700000500 {
 		t.Fatalf("re-enqueue baseline mtime = %d, want 1700000500", m.ModifiedUnix)
 	}

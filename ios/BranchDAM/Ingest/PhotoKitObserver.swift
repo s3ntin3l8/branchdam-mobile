@@ -178,7 +178,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         // Captured before the fetch, so changes made during this scan
         // are seen again by the next token-based scan.
         let tokenBefore = PHPhotoLibrary.shared().currentChangeToken
-        processRemovals(sessionRemovals, statuses: queuedStatuses)
+        let removalsRecorded = recordRemovals(sessionRemovals)
 
         let since = cursor.lastScannedDate
         let options = PhotoKitAssetFetch.options(for: .discovery, includeHidden: includeHidden)
@@ -192,15 +192,15 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         if let advanced = result.advancedTo {
             cursor.advanceDate(to: advanced)
         }
-        if result.complete {
+        if result.complete && removalsRecorded {
             saveToken(tokenBefore)
         }
         finishScan(persisted: result.persisted)
     }
 
     /// Walks the persistent change history one change at a time. A
-    /// change's token is saved only after all of its inserted assets
-    /// were recorded and its deletions handled; the walk stops at the
+    /// change's token is saved only after its insertions, updated renditions
+    /// and deletions were recorded; the walk stops at the
     /// first change that could not be recorded, so it is retried.
     private func scanPersistentChanges(
         since token: PHPersistentChangeToken,
@@ -220,14 +220,165 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
                 )
             let result = CameraRollIntake.commit(assets: assets, startCursor: .distantPast, persist: persistIntent)
             persisted += result.persisted
-            guard result.complete else { break }
-            processRemovals(Array(details.deletedLocalIdentifiers), statuses: queuedStatuses)
-            if let newest = assets.map({ $0.effectiveCreationDate }).max() {
-                cursor.advanceDate(to: newest)
-            }
-            saveToken(change.changeToken)
+            guard Self.commitChange(
+                insertionsRecorded: result.complete,
+                updatedIDs: details.updatedLocalIdentifiers.subtracting(details.deletedLocalIdentifiers),
+                recordUpdate: recordUpdatedAsset,
+                recordRemovals: { recordRemovals(Array(details.deletedLocalIdentifiers)) },
+                advance: {
+                    if let newest = assets.map({ $0.effectiveCreationDate }).max() {
+                        cursor.advanceDate(to: newest)
+                    }
+                    saveToken(change.changeToken)
+                }
+            ) else { break }
         }
         return persisted
+    }
+
+    static func commitChange(
+        insertionsRecorded: Bool,
+        updatedIDs: Set<String>,
+        recordUpdate: (String) -> Bool,
+        recordRemovals: () -> Bool,
+        advance: () -> Void
+    ) -> Bool {
+        guard insertionsRecorded, updatedIDs.allSatisfy(recordUpdate), recordRemovals() else { return false }
+        advance()
+        return true
+    }
+
+    /// The original and its companions keep their IDs. Re-record matching
+    /// bytes to refresh the reclaim baseline after an edit or a revert.
+    /// The core deduplicates the upload by hash before updating that mapping.
+    private func recordUpdatedAsset(_ id: String) -> Bool {
+        guard let status = notifier.uploadStatus(localID: id) else { return false }
+        guard UploadStatus.isQueued(status) else { return true }
+        func fetch() -> PHAsset? {
+            PHAsset.fetchAssets(
+                withLocalIdentifiers: [id], options: PhotoKitAssetFetch.options(for: .lookupOrTracking)
+            ).firstObject
+        }
+        // A later deletion can already have removed the asset from the
+        // live fetch, even when replaying an earlier update in the history.
+        guard let asset = fetch() else { return true }
+        let resources = PHAssetResource.assetResources(for: asset)
+        let types = resources.map(\.type)
+        guard let primary = AssetResourcePlan.primaryIndex(of: types) else { return false }
+        let modifiedAt = asset.modificationDate ?? asset.creationDate
+        let modifiedUnix = Int64(modifiedAt?.timeIntervalSince1970 ?? 0)
+        let bridge = BranchDamCoreBridge.shared
+        guard let originalHash = bridge.recordedBlake3(localID: id), !originalHash.isEmpty else { return false }
+
+        func record(path: String, filename: String, localID: String, hash: String) -> Bool {
+            AppleSafeSpaceManager.deletionLock.withLock {
+                // If reclaim finished while staging, there is no longer an
+                // asset whose baseline may be recorded.
+                guard let current = fetch(),
+                      (current.modificationDate ?? current.creationDate) == modifiedAt else { return false }
+                let queued = bridge.enqueueMedia(
+                    localPath: path, filename: filename,
+                    capturedAtUnix: Int64(asset.creationDate?.timeIntervalSince1970 ?? 0),
+                    localID: localID, modifiedUnix: modifiedUnix
+                )
+                // Also check the mapping: the upload row and local state are
+                // separate writes in the core.
+                return queued > 0 && bridge.recordedBlake3(localID: localID) == hash
+            }
+        }
+
+        func withStagedResource(
+            _ index: Int, allowNetwork: Bool, _ use: (String, String) -> Bool
+        ) -> Bool {
+            let path: String
+            switch Self.stageFreshResource(resources[index], allowNetwork: allowNetwork) {
+            case .staged(let staged): path = staged
+            case .cloudOnly: return !allowNetwork
+            case .failed: return false
+            }
+            defer {
+                if bridge.loadMediaStatus(localID: path) == "NOT_ENQUEUED" {
+                    try? FileManager.default.removeItem(atPath: path)
+                }
+            }
+            let hash = bridge.computeHashes(localPath: path)
+            return !hash.isEmpty && use(path, hash)
+        }
+
+        if let index = AssetResourcePlan.editIndex(of: types) {
+            let resource = resources[index]
+            let filename = AssetResourcePlan.editFilename(
+                originalFilename: resources[primary].originalFilename,
+                renditionFilename: resource.originalFilename, renditionUTI: resource.uniformTypeIdentifier
+            )
+            guard withStagedResource(index, allowNetwork: true, { path, hash in
+                Self.recordEdit(
+                    assetID: id, hash: hash, originalHash: originalHash,
+                    lookup: bridge.recordedBlake3(localID:),
+                    record: { editID, alreadyRecorded in
+                        // A metadata change should not reset an exhausted upload.
+                        if alreadyRecorded {
+                            guard let status = notifier.uploadStatus(localID: editID) else { return false }
+                            if status == "FAILED" { return true }
+                        }
+                        let success = record(path: path, filename: filename, localID: editID, hash: hash)
+                        if success && !alreadyRecorded {
+                            BackgroundSyncManager.shared.scheduleBackgroundSync()
+                        }
+                        return success
+                    },
+                    link: { editID in
+                        let eventID = bridge.enqueueLineageEvent(
+                            parentUUID: id, childUUID: editID,
+                            relationshipType: "DERIVED_FROM", resolver: "ios_apple_edit", confidence: 1.00
+                        )
+                        return !eventID.isEmpty
+                    }
+                )
+            }) else { return false }
+        }
+
+        var originals = [(primary, id, originalHash)]
+        let companions = [
+            (types.firstIndex(of: .pairedVideo), AssetResourcePlan.pairedVideoSuffix),
+            (AssetResourcePlan.alternatePhotoIndex(of: types), AssetResourcePlan.alternatePhotoSuffix)
+        ]
+        for (index, suffix) in companions {
+            guard let index else { continue }
+            let localID = id + suffix
+            guard let status = notifier.uploadStatus(localID: localID) else { return false }
+            guard UploadStatus.isQueued(status), status != "OFFLOADED" else { continue }
+            guard let hash = bridge.recordedBlake3(localID: localID), !hash.isEmpty else { return false }
+            originals.append((index, localID, hash))
+        }
+        for (index, localID, recordedHash) in originals {
+            // A different original/companion cannot inherit a baseline
+            // from these bytes. Its existing backup stays as it was.
+            guard withStagedResource(index, allowNetwork: false, { path, hash in
+                hash != recordedHash || record(
+                    path: path, filename: resources[index].originalFilename, localID: localID, hash: hash
+                )
+            }) else { return false }
+        }
+
+        guard let current = fetch() else { return false }
+        return (current.modificationDate ?? current.creationDate) == modifiedAt
+            && PHAssetResource.assetResources(for: current).map(\.type) == types
+    }
+
+    static func recordEdit(
+        assetID: String, hash: String, originalHash: String,
+        lookup: (String) -> String?, record: (String, Bool) -> Bool, link: (String) -> Bool
+    ) -> Bool {
+        guard hash != originalHash else { return true }
+        guard let legacyHash = lookup(assetID + AssetResourcePlan.editSuffix) else { return false }
+        let id = AssetResourcePlan.editLocalID(assetID: assetID, hash: hash, legacyHash: legacyHash)
+        guard let recorded = hash == legacyHash ? legacyHash : lookup(id) else { return false }
+        let alreadyRecorded = recorded == hash
+        // Persist the edge before its version mapping: a replay seeing the
+        // mapping can rely on the edge already being queued. The core defers
+        // the edge until both endpoints have uploaded.
+        return (alreadyRecorded || link(id)) && record(id, alreadyRecorded)
     }
 
     /// Records one asset's import intent. An asset already in the upload
@@ -271,33 +422,62 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     }
 
     /// Enqueues delete events for assets removed from the library, keyed
-    /// by the local ID they were uploaded under (and any Live Photo or
-    /// RAW+JPEG companion child ID). The core drops events for media that
-    /// was never uploaded or was reclaimed.
+    /// by the IDs they were uploaded under, including companions and
+    /// historical edits. Reclaimed assets keep all their server copies.
     func processRemovals(
         _ localIdentifiers: [String],
         statuses: [String: String]? = nil,
         enqueueDelete: (String) -> Void = { _ = AppleTrashSyncObserver.processRemovedAsset(localId: $0) }
     ) {
-        for id in localIdentifiers {
+        for id in removalIDs(localIdentifiers, statuses: statuses) {
             enqueueDelete(id)
-            // The asset is gone, so whether it had a companion (Live Photo
-            // video or RAW+JPEG second still) is only known from the queue:
-            // companions were enqueued under these child IDs. An unreadable
-            // status (nil) emits the delete too: processRemovedAsset decides
-            // per asset, and reading it as "not enqueued" would drop a real
-            // removal.
-            for companionId in [
-                AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id),
-                AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: id),
-                AppleCameraRollImportNotifier.editLocalID(stillLocalID: id)
-            ] where CameraRollIntake.uploadStatus(
-                localID: companionId,
-                bulk: statuses,
-                single: notifier.uploadStatus(localID:)
-            ) != "NOT_ENQUEUED" {
-                enqueueDelete(companionId)
+        }
+    }
+
+    private func recordRemovals(_ localIdentifiers: [String]) -> Bool {
+        guard !localIdentifiers.isEmpty else { return true }
+        return AppleSafeSpaceManager.deletionLock.withLock {
+            let bridge = BranchDamCoreBridge.shared
+            guard let statuses = bridge.loadAllMediaStatuses() else { return false }
+            var removed = [String]()
+            for id in localIdentifiers {
+                // A failed bulk-state row can look absent. Read the parent
+                // directly before releasing deletes for its older versions.
+                guard let status = bridge.loadMediaStatus(localID: id) else { return false }
+                if status != "OFFLOADED" { removed.append(id) }
             }
+            var recorded = true
+            processRemovals(removed, statuses: statuses) { id in
+                if recorded { recorded = !bridge.enqueueDeleteEvent(localID: id).isEmpty }
+            }
+            return recorded
+        }
+    }
+
+    private func removalIDs(_ localIdentifiers: [String], statuses: [String: String]?) -> [String] {
+        let versionIDs = (statuses ?? [:]).keys.filter { id in
+            AssetResourcePlan.parentAssetID(of: id) != id && id.contains(AssetResourcePlan.editSuffix + "/")
+        }
+        return localIdentifiers.flatMap { id -> [String] in
+            // Reclaim marks the primary before removing the asset. This
+            // also protects historical edits no longer present on device.
+            guard CameraRollIntake.uploadStatus(
+                localID: id, bulk: statuses, single: notifier.uploadStatus(localID:)
+            ) != "OFFLOADED" else { return [] }
+            let companionIDs = [
+                id + AssetResourcePlan.pairedVideoSuffix,
+                id + AssetResourcePlan.alternatePhotoSuffix,
+                id + AssetResourcePlan.editSuffix
+            ].filter {
+                let status = CameraRollIntake.uploadStatus(
+                    localID: $0, bulk: statuses, single: notifier.uploadStatus(localID:)
+                )
+                return status != "NOT_ENQUEUED" && status != "OFFLOADED"
+            }
+            let versions = versionIDs.filter {
+                $0.hasPrefix(AssetResourcePlan.editVersionPrefix(assetID: id)) && statuses?[$0] != "OFFLOADED"
+            }
+            return [id] + companionIDs + versions
         }
     }
 
@@ -549,6 +729,28 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             .map { directory.appendingPathComponent($0).path }
     }
 
+    enum ResourceCopy {
+        case staged(String)
+        case cloudOnly
+        case failed
+    }
+
+    /// Reads a fresh copy on a background queue, without the import stager's
+    /// filename cache. Existing queue rows may still own earlier copies.
+    static func stageFreshResource(_ resource: PHAssetResource, allowNetwork: Bool) -> ResourceCopy {
+        let done = DispatchSemaphore(value: 0)
+        var copy = ResourceCopy.failed
+        copyResourceAtomically(
+            resource: resource, filename: "\(UUID().uuidString)_\(resource.originalFilename)",
+            directory: stagedMediaDirectory(), allowNetwork: allowNetwork
+        ) {
+            copy = $0
+            done.signal()
+        }
+        done.wait()
+        return copy
+    }
+
     /**
      * Stages a PhotoKit asset resource to a local POSIX path inside Application Support/staged_media/.
      * Writes to an atomic .part file first and renames upon completion to ensure
@@ -560,23 +762,37 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         directory: URL = stagedMediaDirectory(),
         completion: @escaping (String?) -> Void
     ) {
+        copyResourceAtomically(resource: resource, filename: filename, directory: directory, allowNetwork: true) {
+            if case .staged(let path) = $0 {
+                completion(path)
+            } else {
+                completion(nil)
+            }
+        }
+    }
+
+    private static func copyResourceAtomically(
+        resource: PHAssetResource, filename: String, directory: URL, allowNetwork: Bool,
+        completion: @escaping (ResourceCopy) -> Void
+    ) {
         let targetURL = directory.appendingPathComponent(filename)
         if FileManager.default.fileExists(atPath: targetURL.path),
            let attr = try? FileManager.default.attributesOfItem(atPath: targetURL.path),
            (attr[.size] as? Int64 ?? 0) > 0 {
-            completion(targetURL.path)
+            completion(.staged(targetURL.path))
             return
         }
 
         let partURL = directory.appendingPathComponent("\(filename).\(UUID().uuidString).part")
         let options = PHAssetResourceRequestOptions()
-        options.isNetworkAccessAllowed = true
+        options.isNetworkAccessAllowed = allowNetwork
 
         PHAssetResourceManager.default().writeData(for: resource, toFile: partURL, options: options) { error in
             if let error = error {
                 NSLog("stageResourceAtomically failed for %@: %@", filename, String(describing: error))
                 try? FileManager.default.removeItem(at: partURL)
-                completion(nil)
+                let cloudOnly = !allowNetwork && (error as? PHPhotosError)?.code == .networkAccessRequired
+                completion(cloudOnly ? .cloudOnly : .failed)
                 return
             }
 
@@ -585,7 +801,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
                   (attr[.size] as? Int64 ?? 0) > 0 else {
                 NSLog("stageResourceAtomically wrote zero bytes for %@", filename)
                 try? FileManager.default.removeItem(at: partURL)
-                completion(nil)
+                completion(.failed)
                 return
             }
 
@@ -594,11 +810,11 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
                     try? FileManager.default.removeItem(at: targetURL)
                 }
                 try FileManager.default.moveItem(at: partURL, to: targetURL)
-                completion(targetURL.path)
+                completion(.staged(targetURL.path))
             } catch {
                 NSLog("stageResourceAtomically moveItem failed: %@", String(describing: error))
                 try? FileManager.default.removeItem(at: partURL)
-                completion(nil)
+                completion(.failed)
             }
         }
     }

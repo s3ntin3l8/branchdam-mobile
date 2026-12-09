@@ -23,6 +23,12 @@ enum AssetResourcePlan {
     static let alternatePhotoSuffix = "/alternatePhoto"
     static let editSuffix = "/edit"
 
+    static func editVersionPrefix(assetID: String) -> String { assetID + editSuffix + "/" }
+
+    static func editLocalID(assetID: String, hash: String, legacyHash: String) -> String {
+        hash == legacyHash ? assetID + editSuffix : editVersionPrefix(assetID: assetID) + hash
+    }
+
     private static func isPrimaryType(_ type: PHAssetResourceType) -> Bool {
         type == .photo || type == .video || type == .alternatePhoto
     }
@@ -136,6 +142,10 @@ enum AssetResourcePlan {
     /// The library asset a local ID belongs to: itself, or the parent of a
     /// companion ID. (A localIdentifier contains slashes of its own.)
     static func parentAssetID(of localID: String) -> String {
+        if let version = localID.range(of: editSuffix + "/", options: .backwards),
+           localID[version.upperBound...].count == 64 {
+            return String(localID[..<version.lowerBound])
+        }
         for suffix in [pairedVideoSuffix, alternatePhotoSuffix, editSuffix] where localID.hasSuffix(suffix) {
             return String(localID.dropLast(suffix.count))
         }
@@ -152,9 +162,9 @@ public struct ReclaimAssetSnapshot: Equatable, Sendable {
         self.resourceTypes = resourceTypes
     }
 
-    fileprivate init?(asset: PHAsset) {
+    init?(asset: PHAsset, resourceTypes: [PHAssetResourceType]? = nil) {
         guard let modifiedAt = asset.modificationDate ?? asset.creationDate else { return nil }
-        self.init(modifiedAt: modifiedAt, resourceTypes: PHAssetResource.assetResources(for: asset).map(\.type))
+        self.init(modifiedAt: modifiedAt, resourceTypes: resourceTypes ?? PHAssetResource.assetResources(for: asset).map(\.type))
     }
 }
 
@@ -191,6 +201,10 @@ public struct AppleSafeSpaceReport: Equatable, Sendable {
 }
 
 public class AppleSafeSpaceManager {
+    // A baseline refresh can clear the core's offload flag. Keep it and
+    // removal recording out of the PhotoKit delete-and-finish window.
+    static let deletionLock = NSLock()
+
 
     /// The one reclaim decision every reclaim path takes before it deletes a
     /// PHAsset: the bare ID and every companion must pass the engine gate.
@@ -199,14 +213,36 @@ public class AppleSafeSpaceManager {
     public static func decideReclaim(
         localId: String,
         engineReclaimHandler: ((_ localId: String) -> (eligible: Bool, reason: String))? = nil,
-        snapshotHandler: ((_ localId: String) -> ReclaimAssetSnapshot?)? = nil
+        snapshotHandler: ((_ localId: String) -> ReclaimAssetSnapshot?)? = nil,
+        editHashHandler: ((String, ReclaimAssetSnapshot) -> String?)? = nil,
+        recordedHashHandler: ((String) -> String?)? = nil
     ) -> AssetReclaimDecision {
         guard let snapshot = snapshotHandler.map({ $0(localId) }) ?? readSnapshot(localId: localId),
               !snapshot.resourceTypes.isEmpty else {
             return .keep(reason: String(localized: "Its files could not be read"))
         }
-        guard let ids = AssetResourcePlan.localIDs(assetID: localId, types: snapshot.resourceTypes) else {
+        guard var ids = AssetResourcePlan.localIDs(assetID: localId, types: snapshot.resourceTypes) else {
             return .keep(reason: String(localized: "It has an edit or another file that is not backed up"))
+        }
+
+        let legacyID = localId + AssetResourcePlan.editSuffix
+        if let index = ids.firstIndex(of: legacyID) {
+            let hashReader = editHashHandler ?? readEditHash
+            let lookup = recordedHashHandler ?? BranchDamCoreBridge.shared.recordedBlake3(localID:)
+            guard let hash = hashReader(localId, snapshot), !hash.isEmpty,
+                  let legacyHash = lookup(legacyID) else {
+                return .keep(reason: assetChangedReason)
+            }
+            // An edit whose bytes equal the original needs no second copy.
+            if let originalHash = lookup(localId), hash == originalHash {
+                ids.remove(at: index)
+            } else {
+                let editID = AssetResourcePlan.editLocalID(assetID: localId, hash: hash, legacyHash: legacyHash)
+                guard editID == legacyID || lookup(editID) == hash else {
+                    return .keep(reason: String(localized: "Its edited version has no verified copy on the server"))
+                }
+                ids[index] = editID
+            }
         }
 
         var passed = [String]()
@@ -244,6 +280,9 @@ public class AppleSafeSpaceManager {
             // Transient (network, database, engine closed): no verdict.
             return String(localized: "It could not be checked. Try again later")
         }
+        if failedID.hasPrefix(AssetResourcePlan.editVersionPrefix(assetID: assetID)) {
+            return String(localized: "Its edited version has no verified copy on the server")
+        }
         switch failedID.dropFirst(assetID.count) {
         case AssetResourcePlan.pairedVideoSuffix[...]:
             return String(localized: "Its Live Photo video has no verified copy on the server")
@@ -264,6 +303,19 @@ public class AppleSafeSpaceManager {
         fetchAsset(localId: localId).flatMap { ReclaimAssetSnapshot(asset: $0) }
     }
 
+    private static func readEditHash(localId: String, snapshot: ReclaimAssetSnapshot) -> String? {
+        guard let asset = fetchAsset(localId: localId) else { return nil }
+        let resources = PHAssetResource.assetResources(for: asset)
+        guard ReclaimAssetSnapshot(asset: asset, resourceTypes: resources.map(\.type)) == snapshot,
+              let index = AssetResourcePlan.editIndex(of: snapshot.resourceTypes),
+              case .staged(let path) = PhotoKitObserver.stageFreshResource(resources[index], allowNetwork: false)
+        else { return nil }
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let hash = BranchDamCoreBridge.shared.computeHashes(localPath: path)
+        guard readSnapshot(localId: localId) == snapshot else { return nil }
+        return hash
+    }
+
     private static func fetchAsset(localId: String) -> PHAsset? {
         let cleanId = localId.hasPrefix("ph://") ? String(localId.dropFirst(5)) : localId
         return PHAsset.fetchAssets(
@@ -273,16 +325,18 @@ public class AppleSafeSpaceManager {
 
     /// Re-fetch each asset inside the PhotoKit change block. Run off the main actor.
     static func deleteApproved(_ approvals: [ReclaimAssetApproval]) -> (deleted: Int, kept: Int, failure: String?) {
-        deleteApproved(
-            approvals,
-            performChanges: { try PHPhotoLibrary.shared().performChangesAndWait($0) },
-            readAsset: { localId -> (PHAsset, ReclaimAssetSnapshot)? in
-                guard let asset = fetchAsset(localId: localId),
-                      let snapshot = ReclaimAssetSnapshot(asset: asset) else { return nil }
-                return (asset, snapshot)
-            },
-            deleteAssets: { PHAssetChangeRequest.deleteAssets($0 as NSArray) }
-        )
+        deletionLock.withLock {
+            deleteApproved(
+                approvals,
+                performChanges: { try PHPhotoLibrary.shared().performChangesAndWait($0) },
+                readAsset: { localId -> (PHAsset, ReclaimAssetSnapshot)? in
+                    guard let asset = fetchAsset(localId: localId),
+                          let snapshot = ReclaimAssetSnapshot(asset: asset) else { return nil }
+                    return (asset, snapshot)
+                },
+                deleteAssets: { PHAssetChangeRequest.deleteAssets($0 as NSArray) }
+            )
+        }
     }
 
     static func deleteApproved<Asset>(
@@ -326,7 +380,9 @@ public class AppleSafeSpaceManager {
         candidates: [SafeSpaceCandidate],
         engineReclaimHandler: ((_ localId: String) -> (eligible: Bool, reason: String))? = nil,
         deletionHandler: ((_ localId: String) -> Bool)? = nil,
-        snapshotHandler: ((_ localId: String) -> ReclaimAssetSnapshot?)? = nil
+        snapshotHandler: ((_ localId: String) -> ReclaimAssetSnapshot?)? = nil,
+        editHashHandler: ((String, ReclaimAssetSnapshot) -> String?)? = nil,
+        recordedHashHandler: ((String) -> String?)? = nil
     ) -> AppleSafeSpaceReport {
         var verifiedCount = 0
         var reclaimedCount = 0
@@ -341,7 +397,9 @@ public class AppleSafeSpaceManager {
             switch decideReclaim(
                 localId: candidate.localId,
                 engineReclaimHandler: engineReclaimHandler,
-                snapshotHandler: snapshotHandler
+                snapshotHandler: snapshotHandler,
+                editHashHandler: editHashHandler,
+                recordedHashHandler: recordedHashHandler
             ) {
             case .keep(let reason):
                 keptReasons.append(reason)
