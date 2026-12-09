@@ -534,6 +534,7 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         XCTAssertEqual(engine.enqueuedFilenames[edit1], "IMG_0001_edit.jpg")
         XCTAssertEqual(engine.enqueuedFilenames[edit2], "IMG_0002_edit.mov")
         XCTAssertEqual(Set(engine.enqueued.map(\.localPath)).count, 4)
+        XCTAssertEqual(links.entries.count, 2)
         XCTAssertEqual(Set(links.entries), [
             "E/L0/001 -> E/L0/001/edit (IMG_0001.HEIC, IMG_0001_edit.jpg)",
             "V/L0/002 -> V/L0/002/edit (IMG_0002.MOV, IMG_0002_edit.mov)",
@@ -569,6 +570,61 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         XCTAssertEqual(engine.enqueued.map(\.localID), ["E/L0/001", "E/L0/001/edit"])
         XCTAssertEqual(links.entries, ["E/L0/001 -> E/L0/001/edit"])
         XCTAssertTrue(working.getPendingAssets().isEmpty)
+    }
+
+    func testAlreadyQueuedEditStillEmitsLinkAndClearsPendingRow() {
+        let links = LinkRecorder()
+        _ = engine.stagePendingImport(PendingImportItem(localId: "E/L0/001", filename: "IMG_0001.HEIC", capturedAtUnix: 1, createdAtUnix: 0))
+        _ = engine.enqueueStagedMedia(localPath: "/staged/orig.heic", filename: "IMG_0001.HEIC", capturedAtUnix: 1, localID: "E/L0/001")
+        _ = engine.enqueueStagedMedia(localPath: "/staged/edit.jpg", filename: "IMG_0001_edit.jpg", capturedAtUnix: 1, localID: "E/L0/001/edit")
+
+        let notifier = AppleCameraRollImportNotifier(
+            engine: engine,
+            stager: FakeAssetStager(editedAssets: ["E/L0/001": "FullSizeRender.jpg"]),
+            afterImport: { _, _ in },
+            linkEdit: { parent, child, _, _ in links.record("\(parent) -> \(child)") }
+        )
+
+        XCTAssertTrue(run(notifier, .importNow))
+        XCTAssertEqual(links.entries, ["E/L0/001 -> E/L0/001/edit"])
+        XCTAssertTrue(notifier.getPendingAssets().isEmpty)
+    }
+
+    func testGalleryEffectiveBackupStatusFoldsEditAndAlternatePhoto() {
+        XCTAssertEqual(
+            GalleryViewModel.effectiveBackupStatus(
+                id: "E/L0/001",
+                hasAlternatePhoto: false,
+                hasEdit: true,
+                primaryStatus: "COMPLETED",
+                allStatuses: ["E/L0/001": "COMPLETED", "E/L0/001/edit": "PENDING"]
+            ),
+            "PENDING"
+        )
+        XCTAssertEqual(
+            GalleryViewModel.effectiveBackupStatus(
+                id: "E/L0/001",
+                hasAlternatePhoto: false,
+                hasEdit: true,
+                primaryStatus: "COMPLETED",
+                allStatuses: ["E/L0/001": "COMPLETED", "E/L0/001/edit": "FAILED"]
+            ),
+            "FAILED"
+        )
+        XCTAssertEqual(
+            GalleryViewModel.effectiveBackupStatus(
+                id: "E/L0/001",
+                hasAlternatePhoto: true,
+                hasEdit: true,
+                primaryStatus: "OFFLOADED",
+                allStatuses: [
+                    "E/L0/001": "OFFLOADED",
+                    "E/L0/001/alternatePhoto": "COMPLETED",
+                    "E/L0/001/edit": "OFFLOADED",
+                ]
+            ),
+            "COMPLETED"
+        )
     }
 
     func testRemovingUploadedEditedAssetQueuesDeletesForBothIDs() {

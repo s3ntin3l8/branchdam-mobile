@@ -728,6 +728,7 @@ extension AppleCameraRollImportNotifier {
         }
         let editID = Self.editLocalID(stillLocalID: item.localId)
         if UploadStatus.isQueued(engine.mediaStatus(localID: editID) ?? "") {
+            linkEdit(item.localId, editID, item.filename, "")
             finish(false)
             return
         }

@@ -171,7 +171,7 @@ public class GalleryViewModel: ObservableObject {
         imageResult.enumerateObjects { asset, _, _ in assets.append(asset) }
         videoResult.enumerateObjects { asset, _, _ in assets.append(asset) }
 
-        typealias AssetMeta = (id: String, filename: String, dateUnix: Int64, isRaw: Bool, hasAlternatePhoto: Bool, asset: PHAsset)
+        typealias AssetMeta = (id: String, filename: String, dateUnix: Int64, isRaw: Bool, hasAlternatePhoto: Bool, hasEdit: Bool, asset: PHAsset)
         let metas: [AssetMeta] = assets.map { asset in
             let resources = PHAssetResource.assetResources(for: asset)
             let types = resources.map(\.type)
@@ -179,8 +179,9 @@ public class GalleryViewModel: ObservableObject {
             let filename = primary?.originalFilename ?? "IMG_\(asset.localIdentifier.prefix(8)).JPG"
             let dateUnix = Int64(asset.creationDate?.timeIntervalSince1970 ?? 0)
             let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
+            let hasEdit = AssetResourcePlan.editIndex(of: types) != nil
             let isRaw = filename.uppercased().hasSuffix(".DNG") || resources.contains(where: { $0.originalFilename.uppercased().hasSuffix(".DNG") })
-            return (id: asset.localIdentifier, filename: filename, dateUnix: dateUnix, isRaw: isRaw, hasAlternatePhoto: hasAlternatePhoto, asset: asset)
+            return (id: asset.localIdentifier, filename: filename, dateUnix: dateUnix, isRaw: isRaw, hasAlternatePhoto: hasAlternatePhoto, hasEdit: hasEdit, asset: asset)
         }
 
         let raws = metas.filter { $0.isRaw && !$0.hasAlternatePhoto }.map { (id: $0.id, filename: $0.filename, dateUnix: $0.dateUnix) }
@@ -202,13 +203,20 @@ public class GalleryViewModel: ObservableObject {
 
         for meta in metas {
             let metaLocalId = "ph://\(meta.id)"
+            let primaryStatus = allStatuses[meta.id]
+                ?? allStatuses[metaLocalId]
+                ?? allStatuses[meta.filename]
+                ?? "NOT_ENQUEUED"
+            let backupStatus = Self.effectiveBackupStatus(
+                id: meta.id,
+                hasAlternatePhoto: meta.hasAlternatePhoto,
+                hasEdit: meta.hasEdit,
+                primaryStatus: primaryStatus,
+                allStatuses: allStatuses
+            )
+            let isOffloaded = backupStatus == "OFFLOADED"
             if pairedRawIds.contains(meta.id) || pairedRawIds.contains(metaLocalId) {
                 let derivativeId = rawToJpegMap[meta.id] ?? rawToJpegMap[metaLocalId]
-                let backupStatus = allStatuses[meta.id]
-                    ?? allStatuses[metaLocalId]
-                    ?? allStatuses[meta.filename]
-                    ?? "NOT_ENQUEUED"
-                let isOffloaded = backupStatus == "OFFLOADED"
                 galleryItems.append(
                     GalleryItem(
                         id: meta.id,
@@ -221,11 +229,6 @@ public class GalleryViewModel: ObservableObject {
                     )
                 )
             } else if pairedJpegIds.contains(meta.id) || pairedJpegIds.contains(metaLocalId) {
-                let backupStatus = allStatuses[meta.id]
-                    ?? allStatuses[metaLocalId]
-                    ?? allStatuses[meta.filename]
-                    ?? "NOT_ENQUEUED"
-                let isOffloaded = backupStatus == "OFFLOADED"
                 galleryItems.append(
                     GalleryItem(
                         id: meta.id,
@@ -238,21 +241,6 @@ public class GalleryViewModel: ObservableObject {
                 )
             } else {
                 let status: String = meta.hasAlternatePhoto ? "RAW+JPEG" : (meta.isRaw ? "RAW" : "Unpaired")
-                let primaryStatus = allStatuses[meta.id]
-                    ?? allStatuses[metaLocalId]
-                    ?? allStatuses[meta.filename]
-                    ?? "NOT_ENQUEUED"
-                let backupStatus: String
-                if meta.hasAlternatePhoto {
-                    let altId = AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: meta.id)
-                    let altStatus = allStatuses[altId]
-                        ?? allStatuses["ph://\(altId)"]
-                        ?? "NOT_ENQUEUED"
-                    backupStatus = Self.combinedBackupStatus(primary: primaryStatus, alternate: altStatus)
-                } else {
-                    backupStatus = primaryStatus
-                }
-                let isOffloaded = backupStatus == "OFFLOADED"
                 galleryItems.append(
                     GalleryItem(
                         id: meta.id,
@@ -266,6 +254,31 @@ public class GalleryViewModel: ObservableObject {
             }
         }
         return galleryItems
+    }
+
+    nonisolated static func effectiveBackupStatus(
+        id: String,
+        hasAlternatePhoto: Bool,
+        hasEdit: Bool,
+        primaryStatus: String,
+        allStatuses: [String: String]
+    ) -> String {
+        var status = primaryStatus
+        if hasAlternatePhoto {
+            let altId = AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: id)
+            let altStatus = allStatuses[altId]
+                ?? allStatuses["ph://\(altId)"]
+                ?? "NOT_ENQUEUED"
+            status = combinedBackupStatus(primary: status, alternate: altStatus)
+        }
+        if hasEdit {
+            let editId = AppleCameraRollImportNotifier.editLocalID(stillLocalID: id)
+            let editStatus = allStatuses[editId]
+                ?? allStatuses["ph://\(editId)"]
+                ?? "NOT_ENQUEUED"
+            status = combinedBackupStatus(primary: status, alternate: editStatus)
+        }
+        return status
     }
 
     nonisolated static func combinedBackupStatus(primary: String, alternate: String) -> String {
