@@ -22,8 +22,10 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
   which re-fetches each approved asset inside the PhotoKit change block and keeps it if the read fails or its ordered
   resource types or timestamp differ from approval. After the block, `finishReclaim` sets `is_offloaded` back to
   `false` for every ID of an asset that wasn't deleted. Deleting a `PHAsset` deletes every resource, so
-  `decideReclaim` approves it only if the bare ID **and** every companion (`<id>/pairedVideo`, `<id>/alternatePhoto`) pass `BranchDamCoreBridge.reclaimSafeSpace`
-  (skill §1); any other resource, or an unreadable list, keeps the asset. `AssetResourcePlan` is the only place that maps
+  `decideReclaim` approves it only if the bare ID **and** every companion (`<id>/pairedVideo`, `<id>/alternatePhoto`,
+  `<id>/edit`) pass `BranchDamCoreBridge.reclaimSafeSpace` (skill §1); `.adjustmentData` does not block reclaim once
+  the original and current edited rendition are verified, while any other resource (including `.fullSizePairedVideo`
+  or an unrendered `.adjustmentData`) or an unreadable list keeps the asset. `AssetResourcePlan` is the only place that maps
   resources to IDs, including the stager's choice for the bare ID. PhotoKit has no file size, so size is always passed
   as 0; the timestamp is `PHAsset.modificationDate`, or `creationDate` when that is nil (#232), read from the parent
   asset for a companion. Read the baseline before staging bytes for enqueue, or drop it if the asset changed after
@@ -50,7 +52,7 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
   holds. `BranchDAMApp.init` runs `migrateIfNeeded` once, so an install that already had a URL counts as paired. While unpaired, the Sync tab shows a "Pair this device" card and
   the Lineage tab a not-paired prompt, both observing the keys with `@AppStorage` and linking to Settings.
 - **Local IDs** are the bare `PHAsset.localIdentifier` (no `ph://`); a paired video child is `<id>/pairedVideo`, a
-  second still `<id>/alternatePhoto` (staged, queued, linked with `ios_apple_proraw_pair` RAW → JPEG/HEIC, checked by reclaim, and deleted on removal).
+  second still `<id>/alternatePhoto` (staged, queued, linked with `ios_apple_proraw_pair` RAW → JPEG/HEIC, checked by reclaim, and deleted on removal), and an edited rendition `<id>/edit` (staged with `<original_stem>_edit.<rendition_ext>`, queued, linked with `ios_apple_edit` original → edit, checked by reclaim, and deleted on removal).
 - **Background sync** is a `BGProcessingTask` (`com.branchdam.mobile.sync`) scheduled on entering the background and
   after pairing, and rescheduled on every exit of `runBackgroundSync` (without the interval delay on `earliestBeginDate`
   when work remains after expiry, #371); any new exit path must call `scheduleBackgroundSync()`. Both

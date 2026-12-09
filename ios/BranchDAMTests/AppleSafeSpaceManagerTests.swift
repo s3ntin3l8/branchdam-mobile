@@ -230,15 +230,27 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
         XCTAssertNil(AppleTrashSyncObserver.processRemovedAsset(localId: "live-ok/pairedVideo"))
     }
 
-    func testSecondStillOrEditedRenditionIsKept() {
+    func testSecondStillWithIneligibleCompanionIsKept() {
         let second = reclaim("raw-jpeg", types: [.photo, .alternatePhoto], failing: "raw-jpeg/alternatePhoto")
         XCTAssertFalse(second.deleteCalled)
         XCTAssertFalse(isOffloaded("raw-jpeg"))
+    }
 
-        let edited = reclaim("edited", types: [.photo, .adjustmentData, .fullSizePhoto])
-        XCTAssertFalse(edited.deleteCalled)
-        XCTAssertEqual(edited.report.keptReasons.count, 1)
-        XCTAssertFalse(isOffloaded("edited"))
+    func testEditedAssetIsKeptUntilBothPassAndFlagsBothWhenReclaimed() {
+        let kept = reclaim("edited-kept", types: [.photo, .adjustmentData, .fullSizePhoto], failing: "edited-kept/edit")
+        XCTAssertFalse(kept.deleteCalled)
+        XCTAssertEqual(kept.report.reclaimedCount, 0)
+        XCTAssertEqual(kept.report.keptReasons.count, 1)
+        XCTAssertFalse(isOffloaded("edited-kept"))
+        XCTAssertFalse(isOffloaded("edited-kept/edit"))
+
+        let ok = reclaim("edited-ok", types: [.photo, .adjustmentData, .fullSizePhoto])
+        XCTAssertTrue(ok.deleteCalled)
+        XCTAssertEqual(ok.report.reclaimedCount, 1)
+        XCTAssertTrue(isOffloaded("edited-ok"))
+        XCTAssertTrue(isOffloaded("edited-ok/edit"))
+        XCTAssertNil(AppleTrashSyncObserver.processRemovedAsset(localId: "edited-ok"))
+        XCTAssertNil(AppleTrashSyncObserver.processRemovedAsset(localId: "edited-ok/edit"))
     }
 
     func testDeletionFailureRollsBackEveryFlag() {
@@ -278,7 +290,7 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
                 deleted.append($0)
                 return true
             },
-            snapshotHandler: { self.snapshot($0 == "batch-kept" ? [.photo, .fullSizePhoto] : [.photo]) }
+            snapshotHandler: { self.snapshot($0 == "batch-kept" ? [.photo, .adjustmentData] : [.photo]) }
         )
         XCTAssertEqual(deleted, ["batch-ok"])
         XCTAssertEqual(report.reclaimedCount, 1)

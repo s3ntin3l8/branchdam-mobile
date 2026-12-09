@@ -130,6 +130,7 @@
 "The server rejected this device. Pair it again in Settings" = "The server rejected this device. Pair it again in Settings";
 "Its Live Photo video has no verified copy on the server" = "Its Live Photo video has no verified copy on the server";
 "Its second photo (RAW or JPEG) has no verified copy on the server" = "Its second photo (RAW or JPEG) has no verified copy on the server";
+"Its edited version has no verified copy on the server" = "Its edited version has no verified copy on the server";
 "It has no verified copy on the server, or changed since its backup" = "It has no verified copy on the server, or changed since its backup";
 "It could not be checked. Try again later" = "It could not be checked. Try again later";
 "Deletion was cancelled or failed" = "Deletion was cancelled or failed";

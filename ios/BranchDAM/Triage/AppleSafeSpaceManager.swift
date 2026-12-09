@@ -21,6 +21,7 @@ public struct SafeSpaceCandidate: Equatable, Sendable {
 enum AssetResourcePlan {
     static let pairedVideoSuffix = "/pairedVideo"
     static let alternatePhotoSuffix = "/alternatePhoto"
+    static let editSuffix = "/edit"
 
     private static func isPrimaryType(_ type: PHAssetResourceType) -> Bool {
         type == .photo || type == .video || type == .alternatePhoto
@@ -52,6 +53,26 @@ enum AssetResourcePlan {
     static func alternatePhotoIndex(of types: [PHAssetResourceType]) -> Int? {
         guard let primary = primaryIndex(of: types), isPrimaryType(types[primary]) else { return nil }
         return types.indices.first { $0 != primary && (types[$0] == .photo || types[$0] == .alternatePhoto) }
+    }
+
+    /// The index of the edited rendition (`.fullSizePhoto` for stills/Live
+    /// Photos, `.fullSizeVideo` for videos), uploaded under `<id>/edit`.
+    static func editIndex(of types: [PHAssetResourceType]) -> Int? {
+        guard let primary = primaryIndex(of: types), isPrimaryType(types[primary]) else { return nil }
+        let editType: PHAssetResourceType = types[primary] == .video ? .fullSizeVideo : .fullSizePhoto
+        return types.firstIndex(of: editType)
+    }
+
+    /// Filename for an edited rendition: the original's stem plus `_edit`
+    /// and the rendition's real extension.
+    static func editFilename(originalFilename: String, renditionFilename: String, renditionUTI: String = "") -> String {
+        let stem = (originalFilename as NSString).deletingPathExtension
+        let base = stem.isEmpty ? originalFilename : stem
+        let rawExt = (renditionFilename as NSString).pathExtension
+        let ext = rawExt.isEmpty
+            ? (UTType(renditionUTI)?.preferredFilenameExtension ?? "")
+            : rawExt
+        return ext.isEmpty ? "\(base)_edit" : "\(base)_edit.\(ext)"
     }
 
     static func isRawUniformType(_ uniformTypeIdentifier: String) -> Bool {
@@ -88,12 +109,21 @@ enum AssetResourcePlan {
     /// resource that no local ID stands for, or none at all.
     static func localIDs(assetID: String, types: [PHAssetResourceType]) -> [String]? {
         guard let primary = primaryIndex(of: types), isPrimaryType(types[primary]) else { return nil }
+        let editIdx = editIndex(of: types)
         var ids = [assetID]
         for (index, type) in types.enumerated() where index != primary {
             let id: String
             switch type {
             case .pairedVideo: id = assetID + pairedVideoSuffix
             case .photo, .alternatePhoto: id = assetID + alternatePhotoSuffix
+            case .fullSizePhoto, .fullSizeVideo:
+                guard index == editIdx else { return nil }
+                id = assetID + editSuffix
+            case .adjustmentData:
+                // Once the original and current rendition are verified,
+                // adjustment data no longer blocks reclaim.
+                guard editIdx != nil else { return nil }
+                continue
             default: return nil
             }
             // One ID vouches for one file only.
@@ -106,7 +136,7 @@ enum AssetResourcePlan {
     /// The library asset a local ID belongs to: itself, or the parent of a
     /// companion ID. (A localIdentifier contains slashes of its own.)
     static func parentAssetID(of localID: String) -> String {
-        for suffix in [pairedVideoSuffix, alternatePhotoSuffix] where localID.hasSuffix(suffix) {
+        for suffix in [pairedVideoSuffix, alternatePhotoSuffix, editSuffix] where localID.hasSuffix(suffix) {
             return String(localID.dropLast(suffix.count))
         }
         return localID
@@ -219,6 +249,8 @@ public class AppleSafeSpaceManager {
             return String(localized: "Its Live Photo video has no verified copy on the server")
         case AssetResourcePlan.alternatePhotoSuffix[...]:
             return String(localized: "Its second photo (RAW or JPEG) has no verified copy on the server")
+        case AssetResourcePlan.editSuffix[...]:
+            return String(localized: "Its edited version has no verified copy on the server")
         default:
             return String(localized: "It has no verified copy on the server, or changed since its backup")
         }

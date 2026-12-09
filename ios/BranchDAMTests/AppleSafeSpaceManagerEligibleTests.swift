@@ -87,8 +87,12 @@ final class AppleSafeSpaceManagerEligibleTests: XCTestCase {
         XCTAssertNil(ids([.pairedVideo]))
         XCTAssertNil(ids([.audio]))
         XCTAssertNil(ids([.photo, .adjustmentData]))
-        XCTAssertNil(ids([.photo, .fullSizePhoto]))
-        XCTAssertNil(ids([.video, .fullSizeVideo]))
+        XCTAssertEqual(ids([.photo, .fullSizePhoto]), ["A/L0/001", "A/L0/001/edit"])
+        XCTAssertEqual(ids([.video, .fullSizeVideo]), ["A/L0/001", "A/L0/001/edit"])
+        XCTAssertEqual(ids([.photo, .adjustmentData, .fullSizePhoto]), ["A/L0/001", "A/L0/001/edit"])
+        XCTAssertEqual(ids([.video, .adjustmentData, .fullSizeVideo]), ["A/L0/001", "A/L0/001/edit"])
+        XCTAssertNil(ids([.photo, .fullSizeVideo]))
+        XCTAssertNil(ids([.photo, .pairedVideo, .adjustmentData, .fullSizePhoto, .fullSizePairedVideo]))
         XCTAssertNil(ids([.photo, .alternatePhoto, .alternatePhoto]))
         XCTAssertNil(ids([.photo, .pairedVideo, .pairedVideo]))
     }
@@ -102,6 +106,7 @@ final class AppleSafeSpaceManagerEligibleTests: XCTestCase {
     func testCompanionIDsResolveToParentAsset() {
         XCTAssertEqual(AssetResourcePlan.parentAssetID(of: "A/L0/001/pairedVideo"), "A/L0/001")
         XCTAssertEqual(AssetResourcePlan.parentAssetID(of: "A/L0/001/alternatePhoto"), "A/L0/001")
+        XCTAssertEqual(AssetResourcePlan.parentAssetID(of: "A/L0/001/edit"), "A/L0/001")
         XCTAssertEqual(AssetResourcePlan.parentAssetID(of: "A/L0/001"), "A/L0/001")
     }
 

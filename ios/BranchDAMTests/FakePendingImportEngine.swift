@@ -8,6 +8,7 @@ final class FakePendingImportEngine: PendingImportEngine, @unchecked Sendable {
     private var pending = [String: PendingImportItem]()
     private var suppressed = Set<String>()
     private(set) var enqueued = [(localPath: String, localID: String)]()
+    private(set) var enqueuedFilenames = [String: String]()
     private(set) var log = [String]()
 
     var isReady = true
@@ -76,6 +77,7 @@ final class FakePendingImportEngine: PendingImportEngine, @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         log.append("enqueue:\(localID)")
         enqueued.append((localPath, localID))
+        enqueuedFilenames[localID] = filename
         if enqueueResult > 0 {
             statusOverrides.removeValue(forKey: localID)
             statusOverrides.removeValue(forKey: localPath)
@@ -127,6 +129,10 @@ struct FakeAssetStager: AssetStager {
     var alternatePhotos: [String: (filename: String, alternateIsRaw: Bool, shouldLinkAsProRawPair: Bool)] = [:]
     /// RAW+JPEG assets whose second still fails to stage.
     var failingAlternates: Set<String> = []
+    /// Edited assets whose current rendition should stage (maps localID -> rendition filename).
+    var editedAssets: [String: String] = [:]
+    /// Edited assets whose edited rendition fails to stage.
+    var failingEdits: Set<String> = []
     /// When set, staging writes a real file here instead of faking a path.
     var directory: URL? = nil
     var fileBytes = 16
@@ -166,6 +172,26 @@ struct FakeAssetStager: AssetStager {
             filename: alt.filename,
             alternateIsRaw: alt.alternateIsRaw,
             shouldLinkAsProRawPair: alt.shouldLinkAsProRawPair
+        )))
+    }
+
+    func stageEdit(localIdentifier: String, originalFilename: String, completion: @escaping @Sendable (EditStaging) -> Void) {
+        guard let renditionFilename = editedAssets[localIdentifier] else {
+            completion(.none)
+            return
+        }
+        if failingEdits.contains(localIdentifier) {
+            completion(.failed)
+            return
+        }
+        let editFilename = AssetResourcePlan.editFilename(
+            originalFilename: originalFilename,
+            renditionFilename: renditionFilename
+        )
+        let safe = localIdentifier.replacingOccurrences(of: "/", with: "_")
+        completion(.staged(StagedResource(
+            path: staged("\(safe)_edit_\(editFilename)"),
+            filename: editFilename
         )))
     }
 

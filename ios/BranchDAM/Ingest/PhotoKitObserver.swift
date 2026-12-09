@@ -9,6 +9,7 @@ public struct DiscoveredAsset: Equatable, Sendable {
     public let isVideo: Bool?
     public let isLivePhoto: Bool?
     public let hasAlternatePhoto: Bool
+    public let hasEdit: Bool
     public let pixelWidth: Int
     public let pixelHeight: Int
     /// The exact PhotoKit creation date, when known (the scan cursor
@@ -23,6 +24,7 @@ public struct DiscoveredAsset: Equatable, Sendable {
         isVideo: Bool = false,
         isLivePhoto: Bool = false,
         hasAlternatePhoto: Bool = false,
+        hasEdit: Bool = false,
         pixelWidth: Int = 0,
         pixelHeight: Int = 0,
         creationDate: Date? = nil
@@ -34,6 +36,7 @@ public struct DiscoveredAsset: Equatable, Sendable {
         self.isVideo = isVideo
         self.isLivePhoto = isLivePhoto
         self.hasAlternatePhoto = hasAlternatePhoto
+        self.hasEdit = hasEdit
         self.pixelWidth = pixelWidth
         self.pixelHeight = pixelHeight
         self.creationDate = creationDate
@@ -253,7 +256,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             // removal.
             for companionId in [
                 AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id),
-                AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: id)
+                AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: id),
+                AppleCameraRollImportNotifier.editLocalID(stillLocalID: id)
             ] where CameraRollIntake.uploadStatus(
                 localID: companionId,
                 bulk: statuses,
@@ -295,6 +299,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         let creationUnix = Int64(asset.creationDate?.timeIntervalSince1970 ?? 0)
         let isRaw = filename.uppercased().hasSuffix(".DNG") || resources.contains(where: { $0.originalFilename.uppercased().hasSuffix(".DNG") })
         let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
+        let hasEdit = AssetResourcePlan.editIndex(of: types) != nil
         return DiscoveredAsset(
             localIdentifier: asset.localIdentifier,
             filename: filename,
@@ -303,6 +308,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             isVideo: asset.mediaType == .video,
             isLivePhoto: asset.mediaSubtypes.contains(.photoLive),
             hasAlternatePhoto: hasAlternatePhoto,
+            hasEdit: hasEdit,
             pixelWidth: asset.pixelWidth,
             pixelHeight: asset.pixelHeight,
             creationDate: asset.creationDate

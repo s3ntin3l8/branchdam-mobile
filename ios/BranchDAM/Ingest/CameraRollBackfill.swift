@@ -495,6 +495,9 @@ public final class CameraRollBackfill: @unchecked Sendable {
         if asset.hasAlternatePhoto {
             ids.append(AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: id))
         }
+        if asset.hasEdit {
+            ids.append(AppleCameraRollImportNotifier.editLocalID(stillLocalID: id))
+        }
 
         if pass.failed.contains(id) || ids.allSatisfy({ UploadStatus.isQueued(statuses[$0] ?? "") }) {
             return .next
