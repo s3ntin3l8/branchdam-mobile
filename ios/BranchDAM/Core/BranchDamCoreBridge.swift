@@ -2,7 +2,7 @@ import Foundation
 import Combine
 import ImageIO
 import Photos
-#if canImport(BranchdamCore)
+#if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
 import BranchdamCore
 #elseif !BRANCHDAM_ALLOW_MOCK_CORE
 #error("Missing BranchdamCore native framework. Run 'make mobile-build-ios' before building (or define BRANCHDAM_ALLOW_MOCK_CORE to use mocks).")
@@ -79,7 +79,7 @@ public struct ActiveUploadProgress: Codable, Equatable, Sendable {
     }
 }
 
-#if canImport(BranchdamCore)
+#if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
 /// The engine's key store (`BindingSetKeyStore` in the Go binding): stores
 /// a rotated API key the server delivered on a handshake (branchDAM S13)
 /// in the Keychain through [PairingCredentialStore] before the engine
@@ -178,7 +178,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     /// True when the native `Branchdam` gomobile framework is linked into
     /// this build, false only when compiled with `BRANCHDAM_ALLOW_MOCK_CORE`.
     public static var isNativeCoreLinked: Bool {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         return true
         #else
         return false
@@ -233,7 +233,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
 
     /// The version of the engine bundled with this build.
     public static var engineVersion: String {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         let version = BranchdamVersion()
         if !version.isEmpty {
             return version
@@ -254,7 +254,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         clientVersion: String = BranchDamCoreBridge.clientVersion,
         devCleartextHosts: String = ""
     ) -> Bool {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         // Re-pairing while a batch is uploading: ask it to stop at its next
         // checkpoint rather than wait out the whole batch timeout.
         if isInitialized {
@@ -288,7 +288,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func shutdown() {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         withEngineExclusive {
             try? Self.callBinding { BranchdamBindingClose($0) }
             self.setInitialized(false)
@@ -325,7 +325,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func fetchNamingTemplate() -> String? {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return nil }
         var tpl: String? = nil
         queryQueue.sync {
@@ -400,7 +400,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         cameraModel: String = "",
         sizeBytes: Int64 = 0
     ) -> Int64 {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return 0 }
         let baseline = Self.enqueueBaseline(localID: localID, stagedPath: localPath)
         var uploadId: Int64 = 0
@@ -454,7 +454,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         resolver: String,
         confidence: Double
     ) -> String {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return "" }
         var eventUuid: String = ""
         queryQueue.sync {
@@ -484,7 +484,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     /// sends it as the uploaded node's UUID and drops it for media that was
     /// never uploaded or was reclaimed.
     public func enqueueDeleteEvent(localID: String) -> String {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return "" }
         var eventUuid: String = ""
         queryQueue.sync {
@@ -503,7 +503,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func syncBatchOutcome(timeoutSecs: Int32 = 120, batchSize: Int32 = 10) -> SyncBatchOutcome {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return .failed(code: nil) }
         var outcome: SyncBatchOutcome = .failed(code: nil)
         syncQueue.sync {
@@ -533,7 +533,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func isMediaOffloaded(localID: String) -> Bool {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return false }
         var out: Bool = false
         queryQueue.sync {
@@ -552,7 +552,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func setMediaOffloaded(localID: String, isOffloaded: Bool) -> Bool {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return false }
         var success = false
         queryQueue.sync {
@@ -577,7 +577,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func reclaimSafeSpace(localID: String, modifiedUnix: Int64? = nil) -> (eligible: Bool, reason: String) {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return (false, "Engine not initialized") }
         // The core keeps the asset unless this date matches the enqueue baseline.
         let current = modifiedUnix ?? Self.photoLibraryFileState(localID: localID).modifiedUnix
@@ -606,7 +606,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     /// (engine not open, query failure) -- unlike getMediaStatus, a
     /// failure is not "NOT_ENQUEUED".
     public func loadMediaStatus(localID: String) -> String? {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return nil }
         var status: String?
         queryQueue.sync {
@@ -631,7 +631,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     /// getAllMediaStatuses, a failure is not an empty map, so a caller can
     /// tell "nothing queued" from "unknown".
     public func loadAllMediaStatuses() -> [String: String]? {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return nil }
         var map: [String: String]?
         queryQueue.sync {
@@ -655,7 +655,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func countPendingUploads() -> Int64? {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return nil }
         var count: Int64? = nil
         queryQueue.sync {
@@ -677,7 +677,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     /// pending, or nil when the engine is not open. The engine learns it
     /// on a handshake.
     public func repairDeadlineUnix() -> Int64? {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return nil }
         var deadline: Int64? = nil
         queryQueue.sync {
@@ -694,7 +694,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func resetFailedUploads() -> Int64? {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return nil }
         var count: Int64? = nil
         queryQueue.sync {
@@ -711,7 +711,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func getActiveUploadProgress() -> ActiveUploadProgress? {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return nil }
         var progress: ActiveUploadProgress? = nil
         do {
@@ -731,7 +731,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func testConnectionDetailed() -> String? {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         var errorMsg: String? = nil
         queryQueue.sync {
             guard self.isInitialized else {
@@ -751,7 +751,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func checkContent(fastHash: String, fullHash: String) -> String? {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return nil }
         var resultJson: String? = nil
         queryQueue.sync {
@@ -771,7 +771,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func lookupBlake3ForLocalID(localID: String) -> String {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return "" }
         var hash = ""
         queryQueue.sync {
@@ -788,7 +788,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func computeHashes(localPath: String) -> String {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return "" }
         var hash = ""
         queryQueue.sync {
@@ -805,7 +805,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func setCancelFlag() {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return }
         do {
             try Self.callBinding { BranchdamBindingSetCancelFlag($0) }

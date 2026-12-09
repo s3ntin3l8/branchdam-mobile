@@ -1,4 +1,4 @@
-.PHONY: all check test lint check-libc-overlay contract-sync android android-test ios-test mobile-build mobile-build-android mobile-build-ios screenshots screenshots-landing clean
+.PHONY: all check test lint check-libc-overlay contract-sync android android-test ios-test ios-compile-mock mobile-build mobile-build-android mobile-build-ios screenshots screenshots-landing clean
 
 UNAME_S := $(shell uname -s)
 
@@ -114,6 +114,17 @@ ios-test:
 ifeq ($(UNAME_S),Darwin)
 	$(BUILD_IOS_XCFRAMEWORK)
 	$(IOS_XCTEST)
+else
+	@echo "==> Linux detected: xcodebuild is unavailable on Linux."
+endif
+
+ios-compile-mock:
+ifeq ($(UNAME_S),Darwin)
+	$(BUILD_IOS_XCFRAMEWORK)
+	@dest='$(IOS_DEST)'; \
+	if [ -z "$$dest" ]; then dest=$$(./scripts/ios-sim-dest.sh) || exit 1; fi; \
+	echo "==> iOS simulator destination (mock compile): $$dest"; \
+	xcodebuild build-for-testing -project ios/BranchDamApp.xcodeproj -scheme BranchDamApp -destination "$$dest" CODE_SIGNING_ALLOWED=NO SWIFT_ACTIVE_COMPILATION_CONDITIONS='$$(inherited) BRANCHDAM_ALLOW_MOCK_CORE'
 else
 	@echo "==> Linux detected: xcodebuild is unavailable on Linux."
 endif

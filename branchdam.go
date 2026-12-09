@@ -3,12 +3,15 @@
 // this package and produces:
 //
 //	android/app/libs/branchdam.aar      (Kotlin/Java consumer: io.branchdam.core.Engine)
-//	ios/Frameworks/branchdam.xcframework (Swift consumer: import branchdam)
+//	ios/Frameworks/branchdam.xcframework (Swift consumer: import BranchdamCore)
 //
-// The Swift xcframework is named branchdam (lowercase) so its Swift module
-// name matches the Obj-C class prefix that gomobile emits for the Go package
-// "branchdam"; that match is what lets Swift's Obj-C import see the types
-// as `branchdam.Engine`, `branchdam.EngineOptions`, etc.
+// scripts/build-mobile.sh builds the xcframework as BranchdamCore.xcframework
+// and moves it to ios/Frameworks/branchdam.xcframework. That gives the inner
+// framework and Swift/Clang module the name `BranchdamCore` (avoiding a
+// case-insensitive collision on macOS with the `BranchDAM` app module that
+// `Branchdam` would trigger), while keeping the output path unchanged; Swift's
+// Obj-C import sees the types as `BranchdamCore.BranchdamEngine`,
+// `BranchdamCore.BranchdamBindingOpen`, etc.
 //
 // The actual implementation lives in github.com/s3ntin3l8/branchdam-mobile/core
 // (subpackages client, engine, hasher, queue). Sub-issue A shipped a stub

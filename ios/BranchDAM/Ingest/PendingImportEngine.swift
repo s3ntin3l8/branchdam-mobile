@@ -1,5 +1,5 @@
 import Foundation
-#if canImport(BranchdamCore)
+#if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
 import BranchdamCore
 #elseif !BRANCHDAM_ALLOW_MOCK_CORE
 #error("Missing BranchdamCore native framework. Run 'make mobile-build-ios' before building (or define BRANCHDAM_ALLOW_MOCK_CORE to use mocks).")
@@ -130,7 +130,7 @@ extension BranchDamCoreBridge: PendingImportEngine {
 
     public func stagePendingImport(_ item: PendingImportItem) -> PendingImportStageResult {
         guard !item.localId.isEmpty else { return .failed }
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return .failed }
         return onQueryQueue {
             do {
@@ -158,7 +158,7 @@ extension BranchDamCoreBridge: PendingImportEngine {
     }
 
     public func listPendingImports() -> [PendingImportItem]? {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return nil }
         return onQueryQueue {
             do {
@@ -177,7 +177,7 @@ extension BranchDamCoreBridge: PendingImportEngine {
     @discardableResult
     public func deletePendingImport(localID: String) -> Bool {
         guard !localID.isEmpty else { return false }
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return false }
         return onQueryQueue {
             do {
@@ -195,7 +195,7 @@ extension BranchDamCoreBridge: PendingImportEngine {
     @discardableResult
     public func suppressPendingImport(localID: String) -> Bool {
         guard !localID.isEmpty else { return false }
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return false }
         return onQueryQueue {
             do {
@@ -214,7 +214,7 @@ extension BranchDamCoreBridge: PendingImportEngine {
 
     public func isImportSuppressed(localID: String) -> Bool {
         guard !localID.isEmpty else { return false }
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return false }
         return onQueryQueue {
             do {
@@ -242,7 +242,7 @@ extension BranchDamCoreBridge: PendingImportEngine {
     }
 }
 
-#if !canImport(BranchdamCore)
+#if !canImport(BranchdamCore) || BRANCHDAM_ALLOW_MOCK_CORE
 /// In-memory stand-in for pending_import when the Go framework is not
 /// linked, mirroring the core's semantics.
 final class MockPendingImports: @unchecked Sendable {

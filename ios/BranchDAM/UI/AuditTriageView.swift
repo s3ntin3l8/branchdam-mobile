@@ -1,6 +1,6 @@
 import SwiftUI
 import Photos
-#if canImport(BranchdamCore)
+#if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
 import BranchdamCore
 #elseif !BRANCHDAM_ALLOW_MOCK_CORE
 #error("Missing BranchdamCore native framework. Run 'make mobile-build-ios' before building (or define BRANCHDAM_ALLOW_MOCK_CORE to use mocks).")
@@ -57,7 +57,7 @@ public struct CoreLineageReviewEngine: LineageReviewEngine {
 
     public func confirm(parentLocalId: String, childLocalId: String, relationshipType: String,
                         resolver: String, confidence: Double) -> String? {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard BranchDamCoreBridge.shared.isInitialized else { return nil }
         do {
             let id = try BranchDamCoreBridge.callBindingString {
@@ -76,7 +76,7 @@ public struct CoreLineageReviewEngine: LineageReviewEngine {
 
     public func reject(parentLocalId: String, childLocalId: String, relationshipType: String,
                        resolver: String, confidence: Double) -> Bool {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard BranchDamCoreBridge.shared.isInitialized else { return false }
         do {
             try BranchDamCoreBridge.callBinding {
@@ -94,7 +94,7 @@ public struct CoreLineageReviewEngine: LineageReviewEngine {
     }
 
     public func decidedPairKeys() -> Set<String>? {
-        #if canImport(BranchdamCore)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard BranchDamCoreBridge.shared.isInitialized else { return nil }
         do {
             let json = try BranchDamCoreBridge.callBindingString { BranchdamBindingListLineageReviews($0) }
