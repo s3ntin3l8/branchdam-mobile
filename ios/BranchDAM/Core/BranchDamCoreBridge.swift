@@ -353,8 +353,9 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     /// modificationDate that differs from the baseline and is kept
     /// (local-changed). PhotoKit exposes no public file size, so sizeBytes
     /// is always 0 (the core then compares the modification time only).
-    /// A "<id>/pairedVideo" or "<id>/alternatePhoto" companion reports its
-    /// parent asset's date. Anything that is not (part of) a PHAsset in the
+    /// Companions ("<id>/pairedVideo", "<id>/alternatePhoto", "<id>/edit",
+    /// and "<id>/edit/<64-hex BLAKE3>") report their parent's date.
+    /// Anything that is not (part of) a PHAsset in the
     /// library (an OTG card file, no photo access) or has neither date
     /// yields (0, 0), which the core never reclaims.
     static func photoLibraryFileState(localID: String) -> (sizeBytes: Int64, modifiedUnix: Int64) {
@@ -400,9 +401,20 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         cameraModel: String = "",
         sizeBytes: Int64 = 0
     ) -> Int64 {
+        let baseline = Self.enqueueBaseline(localID: localID, stagedPath: localPath)
+        return enqueueMedia(
+            localPath: localPath, filename: filename, capturedAtUnix: capturedAtUnix,
+            localID: localID, cameraModel: cameraModel, modifiedUnix: baseline.modifiedUnix
+        )
+    }
+
+    /// The caller captured the PhotoKit baseline before copying the resource.
+    func enqueueMedia(
+        localPath: String, filename: String, capturedAtUnix: Int64, localID: String,
+        cameraModel: String = "", modifiedUnix: Int64
+    ) -> Int64 {
         #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return 0 }
-        let baseline = Self.enqueueBaseline(localID: localID, stagedPath: localPath)
         var uploadId: Int64 = 0
         let resolvedCameraModel = cameraModel.isEmpty ? Self.readCameraModel(localPath: localPath) : cameraModel
         queryQueue.sync {
@@ -415,8 +427,8 @@ public class BranchDamCoreBridge: @unchecked Sendable {
                         resolvedCameraModel,
                         "",
                         capturedAtUnix,
-                        baseline.sizeBytes,
-                        baseline.modifiedUnix,
+                        0,
+                        modifiedUnix,
                         ret,
                         err
                     )
@@ -771,19 +783,23 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func lookupBlake3ForLocalID(localID: String) -> String {
+        recordedBlake3(localID: localID) ?? ""
+    }
+
+    /// nil means the read failed. An empty hash means the local ID is unknown.
+    func recordedBlake3(localID: String) -> String? {
         #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
-        guard isInitialized else { return "" }
-        var hash = ""
-        queryQueue.sync {
+        guard isInitialized else { return nil }
+        return onQueryQueue {
             do {
-                hash = try Self.callBindingString { BranchdamBindingLookupBlake3ForLocalID(localID, $0) }
+                return try Self.callBindingString { BranchdamBindingLookupBlake3ForLocalID(localID, $0) }
             } catch {
                 NSLog("lookupBlake3ForLocalID failed: %@", String(describing: error))
+                return nil
             }
         }
-        return hash
         #else
-        return ""
+        return nil
         #endif
     }
 

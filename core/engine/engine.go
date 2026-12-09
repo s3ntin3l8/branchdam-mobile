@@ -68,6 +68,10 @@ type Engine struct {
 	// while one runs every IN_PROGRESS row it did not claim is an orphan.
 	syncMu sync.Mutex
 
+	// uploadRecordMu keeps dedup lookup, upload insertion and local media
+	// recording together with completion, which publishes the node UUID.
+	uploadRecordMu sync.Mutex
+
 	// inflightCancel cancels the upload currently streaming, so
 	// RequestCancel stops it mid-body rather than after it finishes.
 	inflightMu     sync.Mutex
@@ -405,13 +409,18 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 		}
 	}
 
+	e.uploadRecordMu.Lock()
+	defer e.uploadRecordMu.Unlock()
+
 	// Reset any previous FAILED entry for this file so re-enqueueing recovers it
 	_ = e.q.ResetUploadByBlake3Hash(fullHash, localPath, sizeBytes, mtime)
 
 	// Dedup gate: check if this blake3Hash is already queued or uploaded
 	if existing, err := e.q.GetUploadItemByBlake3Hash(fullHash); err == nil && existing != nil {
 		if localID != "" {
-			_ = e.q.RecordLocalMediaWithBaseline(localID, existing.NodeUUID, fullHash, "ACTIVE", baseline.SizeBytes, baseline.ModifiedUnix)
+			if err := e.q.RecordLocalMediaWithBaseline(localID, existing.NodeUUID, fullHash, "ACTIVE", baseline.SizeBytes, baseline.ModifiedUnix); err != nil {
+				return nil, fmt.Errorf("record local media: %w", err)
+			}
 		}
 		return existing, nil
 	}
@@ -448,7 +457,9 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 	item.ID = id
 
 	if localID != "" {
-		_ = e.q.RecordLocalMediaWithBaseline(localID, "", fullHash, "ACTIVE", baseline.SizeBytes, baseline.ModifiedUnix)
+		if err := e.q.RecordLocalMediaWithBaseline(localID, "", fullHash, "ACTIVE", baseline.SizeBytes, baseline.ModifiedUnix); err != nil {
+			return nil, fmt.Errorf("record local media: %w", err)
+		}
 	}
 
 	return item, nil
@@ -1044,6 +1055,9 @@ func (e *Engine) handleUploadError(ctx context.Context, item *queue.UploadItem, 
 // marked, it is handed back to PENDING rather than stranded IN_PROGRESS,
 // and the error is returned.
 func (e *Engine) completeUpload(item *queue.UploadItem, nodeUUID string) error {
+	e.uploadRecordMu.Lock()
+	defer e.uploadRecordMu.Unlock()
+
 	markComplete := e.q.MarkUploadComplete
 	if e.markUploadComplete != nil {
 		markComplete = e.markUploadComplete

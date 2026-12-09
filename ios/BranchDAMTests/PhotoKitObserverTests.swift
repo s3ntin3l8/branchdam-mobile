@@ -4,6 +4,82 @@ import XCTest
 
 final class PhotoKitObserverTests: XCTestCase {
 
+    func testUpdatedRenditionIsQueuedOnceAcrossRepeatedChanges() {
+        let original = String(repeating: "a", count: 64)
+        let hash = String(repeating: "b", count: 64)
+        let localID = "P/L0/001"
+        let versionID = localID + "/edit/" + hash
+        var recorded = [localID: original]
+        var uploads = [String]()
+        var links = [String]()
+        var tokens = 0
+
+        for _ in 0..<2 {
+            XCTAssertTrue(PhotoKitObserver.commitChange(
+                insertionsRecorded: true,
+                updatedIDs: [localID],
+                recordUpdate: { id in
+                    PhotoKitObserver.recordEdit(
+                        assetID: id, hash: hash, originalHash: original,
+                        lookup: { recorded[$0] ?? "" },
+                        record: { editID, alreadyRecorded in
+                            XCTAssertEqual(alreadyRecorded, recorded[editID] == hash)
+                            // Same-content enqueue in Go refreshes the baseline
+                            // while retaining the existing upload row.
+                            if recorded[editID] == nil { uploads.append(editID) }
+                            recorded[editID] = hash
+                            return true
+                        },
+                        link: { links.append($0); return true }
+                    )
+                },
+                recordRemovals: { true },
+                advance: { tokens += 1 }
+            ))
+        }
+
+        XCTAssertEqual(uploads, [versionID])
+        XCTAssertEqual(links, [versionID])
+        XCTAssertEqual(tokens, 2)
+    }
+
+    func testMetadataOnlyUpdateAndRevertDoNotQueueNewRenditions() {
+        let original = String(repeating: "a", count: 64)
+        let legacy = String(repeating: "b", count: 64)
+        var refreshedIDs = [String]()
+
+        for hash in [original, legacy] {
+            XCTAssertTrue(PhotoKitObserver.recordEdit(
+                assetID: "P/L0/001", hash: hash, originalHash: original,
+                lookup: { _ in legacy },
+                record: { id, alreadyRecorded in
+                    XCTAssertTrue(alreadyRecorded)
+                    refreshedIDs.append(id)
+                    return true
+                },
+                link: { _ in XCTFail("Unchanged bytes need no new edge"); return false }
+            ))
+        }
+        XCTAssertEqual(refreshedIDs, ["P/L0/001/edit"])
+    }
+
+    func testFailedUpdateDoesNotAdvanceToken() {
+        var advanced = false
+        XCTAssertFalse(PhotoKitObserver.commitChange(
+            insertionsRecorded: true,
+            updatedIDs: ["failed"],
+            recordUpdate: { id in
+                PhotoKitObserver.recordEdit(
+                    assetID: id, hash: String(repeating: "b", count: 64), originalHash: "original",
+                    lookup: { _ in "" }, record: { _, _ in false }, link: { _ in true }
+                )
+            },
+            recordRemovals: { XCTFail("Stop at the failed update"); return true },
+            advance: { advanced = true }
+        ))
+        XCTAssertFalse(advanced)
+    }
+
     func testLookupAndTrackingAlwaysIncludeHiddenPhotosAndAllBurstFrames() {
         for includeHidden in [false, true] {
             let options = PhotoKitAssetFetch.options(for: .lookupOrTracking, includeHidden: includeHidden)
