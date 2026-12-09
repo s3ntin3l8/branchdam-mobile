@@ -1,7 +1,34 @@
+import Photos
 import XCTest
 @testable import BranchDAM
 
 final class PhotoKitObserverTests: XCTestCase {
+
+    func testLookupAndTrackingAlwaysIncludeHiddenPhotosAndAllBurstFrames() {
+        for includeHidden in [false, true] {
+            let options = PhotoKitAssetFetch.options(for: .lookupOrTracking, includeHidden: includeHidden)
+            XCTAssertTrue(options.includeAllBurstAssets)
+            XCTAssertTrue(options.includeHiddenAssets)
+        }
+    }
+
+    func testDiscoveryIncludesAllBurstFramesAndHonorsHiddenPhotosSetting() {
+        for includeHidden in [false, true] {
+            let options = PhotoKitAssetFetch.options(for: .discovery, includeHidden: includeHidden)
+            XCTAssertTrue(options.includeAllBurstAssets)
+            XCTAssertEqual(options.includeHiddenAssets, includeHidden)
+        }
+    }
+
+    func testHiddenPhotosSettingDefaultsToOff() {
+        let suite = "PhotoKitObserverTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertFalse(PhotoKitAssetFetch.includesHiddenPhotos(defaults: defaults))
+        defaults.set(true, forKey: BranchDamKeys.includeHiddenPhotos.rawValue)
+        XCTAssertTrue(PhotoKitAssetFetch.includesHiddenPhotos(defaults: defaults))
+    }
 
     func testDiscoveredAssetModel() {
         let asset = DiscoveredAsset(

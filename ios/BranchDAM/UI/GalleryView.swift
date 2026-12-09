@@ -160,7 +160,7 @@ public class GalleryViewModel: ObservableObject {
     }
 
     nonisolated private static func fetchItems() async throws -> [GalleryItem] {
-        let fetchOptions = PHFetchOptions()
+        let fetchOptions = PhotoKitAssetFetch.options(for: .discovery)
         fetchOptions.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         fetchOptions.fetchLimit = 500
 

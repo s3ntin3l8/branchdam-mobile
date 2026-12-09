@@ -266,7 +266,9 @@ public class AppleSafeSpaceManager {
 
     private static func fetchAsset(localId: String) -> PHAsset? {
         let cleanId = localId.hasPrefix("ph://") ? String(localId.dropFirst(5)) : localId
-        return PHAsset.fetchAssets(withLocalIdentifiers: [cleanId], options: nil).firstObject
+        return PHAsset.fetchAssets(
+            withLocalIdentifiers: [cleanId], options: PhotoKitAssetFetch.options(for: .lookupOrTracking)
+        ).firstObject
     }
 
     /// Re-fetch each asset inside the PhotoKit change block. Run off the main actor.

@@ -225,7 +225,7 @@ public class LineageViewModel: ObservableObject {
 
     nonisolated private static func fetchCandidates() async throws
         -> (pairs: [AppleLineagePair], edits: [AppleInPhoneEdit], filenames: [String: String]) {
-        let options = PHFetchOptions()
+        let options = PhotoKitAssetFetch.options(for: .discovery)
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         options.fetchLimit = 200
 

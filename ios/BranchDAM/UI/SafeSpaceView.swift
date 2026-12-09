@@ -97,7 +97,7 @@ public struct SafeSpaceView: View {
 
     nonisolated private static func fetchCandidates() -> (candidates: [SafeSpaceCandidate], verifiedNum: Int, resultMB: Int) {
         var foundCandidates = [SafeSpaceCandidate]()
-        let fetchResult = PHAsset.fetchAssets(with: nil)
+        let fetchResult = PHAsset.fetchAssets(with: PhotoKitAssetFetch.options(for: .discovery))
         var totalBytes: Int64 = 0
         var verifiedNum = 0
 

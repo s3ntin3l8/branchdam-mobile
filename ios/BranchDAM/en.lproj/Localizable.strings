@@ -165,6 +165,8 @@
 "Allow background sync even when battery is low." = "Allow background sync even when battery is low.";
 "Auto-import Camera Roll" = "Auto-import Camera Roll";
 "Automatically enqueue new photos for upload." = "Automatically enqueue new photos for upload.";
+"Include Hidden Photos" = "Include Hidden Photos";
+"iOS may withhold photos in a locked Hidden album." = "iOS may withhold photos in a locked Hidden album.";
 "Theme" = "Theme";
 "Color Scheme" = "Color Scheme";
 "Follow System" = "Follow System";

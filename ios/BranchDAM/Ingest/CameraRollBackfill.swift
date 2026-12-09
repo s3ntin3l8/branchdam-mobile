@@ -63,9 +63,9 @@ public struct PhotoKitBackfillSource: BackfillAssetSource {
     public func assets(from: Date?) -> BackfillAssetList? {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard status == .authorized || status == .limited else { return nil }
-        // The automatic scan's options (hidden assets and burst frames
-        // excluded by default, oldest first), with no fetch limit.
-        let options = PHFetchOptions()
+        let options = PhotoKitAssetFetch.options(
+            for: .discovery, includeHidden: PhotoKitAssetFetch.includesHiddenPhotos()
+        )
         if let from {
             options.predicate = NSPredicate(format: "creationDate >= %@", from as NSDate)
         }

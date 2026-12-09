@@ -16,21 +16,21 @@ public protocol AssetStager: Sendable {
 
 /// What staging a Live Photo's motion track produced.
 public enum PairedVideoStaging: Equatable, Sendable {
-    /// The asset has no motion track (not a Live Photo, or gone).
+    /// The asset has no motion track.
     case none
     /// Staged to a local file.
     case staged(StagedResource)
-    /// It has one, but the copy failed; worth retrying later.
+    /// The asset could not be read for import, or the copy failed.
     case failed
 }
 
 /// What staging a second still resource produced.
 public enum AlternatePhotoStaging: Equatable, Sendable {
-    /// The asset has no second still (or is gone).
+    /// The asset has no second still.
     case none
     /// Staged to a local file.
     case staged(StagedAlternatePhoto)
-    /// It has one, but the copy failed; worth retrying later.
+    /// The asset could not be read for import, or the copy failed.
     case failed
 }
 
@@ -97,10 +97,21 @@ extension AssetStager {
 public struct PhotoKitAssetStager: AssetStager {
     public init() {}
 
+    private static func fetchImportableAsset(cleanId: String) -> PHAsset? {
+        let assets = PHAsset.fetchAssets(
+            withLocalIdentifiers: [cleanId], options: PhotoKitAssetFetch.options(for: .lookupOrTracking)
+        )
+        // The asset may have been hidden, or the setting turned off,
+        // between discovery and staging a pending import.
+        guard let asset = assets.firstObject,
+              !asset.isHidden || PhotoKitAssetFetch.includesHiddenPhotos() else { return nil }
+        return asset
+    }
+
     public func stage(localIdentifier: String, filename: String, completion: @escaping @Sendable (String?) -> Void) {
         let cleanId = localIdentifier.hasPrefix("ph://") ? String(localIdentifier.dropFirst(5)) : localIdentifier
-        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [cleanId], options: nil).firstObject else {
-            NSLog("PhotoKitAssetStager: asset %@ no longer exists", cleanId)
+        guard let asset = Self.fetchImportableAsset(cleanId: cleanId) else {
+            NSLog("PhotoKitAssetStager: asset %@ unavailable for import", cleanId)
             completion(nil)
             return
         }
@@ -119,8 +130,11 @@ public struct PhotoKitAssetStager: AssetStager {
 
     public func stagePairedVideo(localIdentifier: String, completion: @escaping @Sendable (PairedVideoStaging) -> Void) {
         let cleanId = localIdentifier.hasPrefix("ph://") ? String(localIdentifier.dropFirst(5)) : localIdentifier
-        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [cleanId], options: nil).firstObject,
-              let video = PHAssetResource.assetResources(for: asset).first(where: { $0.type == .pairedVideo }) else {
+        guard let asset = Self.fetchImportableAsset(cleanId: cleanId) else {
+            completion(.failed)
+            return
+        }
+        guard let video = PHAssetResource.assetResources(for: asset).first(where: { $0.type == .pairedVideo }) else {
             completion(.none)
             return
         }
@@ -137,8 +151,8 @@ public struct PhotoKitAssetStager: AssetStager {
 
     public func stageAlternatePhoto(localIdentifier: String, completion: @escaping @Sendable (AlternatePhotoStaging) -> Void) {
         let cleanId = localIdentifier.hasPrefix("ph://") ? String(localIdentifier.dropFirst(5)) : localIdentifier
-        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [cleanId], options: nil).firstObject else {
-            completion(.none)
+        guard let asset = Self.fetchImportableAsset(cleanId: cleanId) else {
+            completion(.failed)
             return
         }
         let resources = PHAssetResource.assetResources(for: asset)

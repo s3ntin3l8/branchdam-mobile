@@ -298,7 +298,9 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         let bareId = localID.hasPrefix("ph://") ? String(localID.dropFirst(5)) : localID
         let cleanId = AssetResourcePlan.parentAssetID(of: bareId)
         guard !cleanId.isEmpty else { return (0, 0) }
-        let assets = PHAsset.fetchAssets(withLocalIdentifiers: [cleanId], options: nil)
+        let assets = PHAsset.fetchAssets(
+            withLocalIdentifiers: [cleanId], options: PhotoKitAssetFetch.options(for: .lookupOrTracking)
+        )
         guard let asset = assets.firstObject,
               let modified = asset.modificationDate ?? asset.creationDate else { return (0, 0) }
         return (0, Int64(modified.timeIntervalSince1970))
