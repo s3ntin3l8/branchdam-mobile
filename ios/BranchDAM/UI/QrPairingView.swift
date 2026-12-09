@@ -281,6 +281,7 @@ private struct SyncSettingsView: View {
 // MARK: - Import Settings
 
 private struct ImportSettingsView: View {
+    @AppStorage(BranchDamKeys.includeHiddenPhotos.rawValue) private var includeHiddenPhotos = false
     @State private var autoImportEnabled = AppleCameraRollImportNotifier.shared.autoImportEnabled
 
     var body: some View {
@@ -291,6 +292,12 @@ private struct ImportSettingsView: View {
                         AppleCameraRollImportNotifier.shared.autoImportEnabled = newValue
                     }
                 Text("Automatically enqueue new photos for upload.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Section {
+                Toggle("Include Hidden Photos", isOn: $includeHiddenPhotos)
+                Text("iOS may withhold photos in a locked Hidden album.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }

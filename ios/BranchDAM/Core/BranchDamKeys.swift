@@ -35,6 +35,9 @@ public enum BranchDamKeys: String {
     /// when deciding whether to show a confirmation notification.
     case autoImportCameraRoll = "branchdam_auto_import_camera_roll"
 
+    /// Whether camera-roll imports may include hidden photos. Defaults to off.
+    case includeHiddenPhotos = "branchdam_include_hidden_photos"
+
     /// Keychain service identifier for production storage of the
     /// branchDAM API key. The companion keychain account identifier
     /// lives at `apiKeyAccount`.

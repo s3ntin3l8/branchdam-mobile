@@ -1,6 +1,24 @@
 import Foundation
 import Photos
 
+enum PhotoKitAssetFetch {
+    enum Purpose {
+        case discovery
+        case lookupOrTracking
+    }
+
+    static func options(for purpose: Purpose, includeHidden: Bool = false) -> PHFetchOptions {
+        let options = PHFetchOptions()
+        options.includeAllBurstAssets = true
+        options.includeHiddenAssets = purpose == .lookupOrTracking || includeHidden
+        return options
+    }
+
+    static func includesHiddenPhotos(defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: BranchDamKeys.includeHiddenPhotos.rawValue)
+    }
+}
+
 public struct DiscoveredAsset: Equatable, Sendable {
     public let localIdentifier: String
     public let filename: String
@@ -79,7 +97,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         isObserving = true
         scanQueue.async {
             guard Self.libraryReadable else { return }
-            self.allAssets = PHAsset.fetchAssets(with: nil)
+            self.allAssets = PHAsset.fetchAssets(with: PhotoKitAssetFetch.options(for: .lookupOrTracking))
             // Catch up on everything since the last scan, including what
             // was captured or deleted while the app was not running.
             self.scan(sessionRemovals: [])
@@ -100,7 +118,12 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             var removed = [String]()
             if let fetch = self.allAssets, let details = changeInstance.changeDetails(for: fetch) {
                 self.allAssets = details.fetchResultAfterChanges
-                removed = details.removedObjects.map { $0.localIdentifier }
+                // Leaving a fetch result is not proof of deletion. PhotoKit
+                // can also stop exposing an asset, for example on an access change.
+                removed = details.removedObjects.compactMap { asset in
+                    guard changeInstance.changeDetails(for: asset)?.objectWasDeleted == true else { return nil }
+                    return asset.localIdentifier
+                }
             }
             self.scan(sessionRemovals: removed)
         }
@@ -135,9 +158,10 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         // asks per asset rather than re-staging the whole library.
         queuedStatuses = BranchDamCoreBridge.shared.loadAllMediaStatuses()
 
+        let includeHidden = PhotoKitAssetFetch.includesHiddenPhotos()
         if let token = loadToken() {
             do {
-                let persisted = try scanPersistentChanges(since: token)
+                let persisted = try scanPersistentChanges(since: token, includeHidden: includeHidden)
                 finishScan(persisted: persisted)
                 return
             } catch {
@@ -154,10 +178,12 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         processRemovals(sessionRemovals, statuses: queuedStatuses)
 
         let since = cursor.lastScannedDate
-        let options = PHFetchOptions()
+        let options = PhotoKitAssetFetch.options(for: .discovery, includeHidden: includeHidden)
         options.predicate = NSPredicate(format: "creationDate > %@", since as NSDate)
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
-        let assets = Self.discoveredAssets(in: PHAsset.fetchAssets(with: options))
+        let assets = Self.discoveredAssets(
+            in: PHAsset.fetchAssets(with: options), includeHidden: includeHidden
+        )
 
         let result = CameraRollIntake.commit(assets: assets, startCursor: since, persist: persistIntent)
         if let advanced = result.advancedTo {
@@ -173,7 +199,11 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     /// change's token is saved only after all of its inserted assets
     /// were recorded and its deletions handled; the walk stops at the
     /// first change that could not be recorded, so it is retried.
-    private func scanPersistentChanges(since token: PHPersistentChangeToken) throws -> [DiscoveredAsset] {
+    private func scanPersistentChanges(
+        since token: PHPersistentChangeToken,
+        includeHidden: Bool
+    ) throws -> [DiscoveredAsset] {
+        let options = PhotoKitAssetFetch.options(for: .discovery, includeHidden: includeHidden)
         let changes = try PHPhotoLibrary.shared().fetchPersistentChanges(since: token)
         var persisted = [DiscoveredAsset]()
         for change in changes {
@@ -181,7 +211,10 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             let inserted = Array(details.insertedLocalIdentifiers)
             let assets = inserted.isEmpty
                 ? []
-                : Self.discoveredAssets(in: PHAsset.fetchAssets(withLocalIdentifiers: inserted, options: nil))
+                : Self.discoveredAssets(
+                    in: PHAsset.fetchAssets(withLocalIdentifiers: inserted, options: options),
+                    includeHidden: includeHidden
+                )
             let result = CameraRollIntake.commit(assets: assets, startCursor: .distantPast, persist: persistIntent)
             persisted += result.persisted
             guard result.complete else { break }
@@ -279,9 +312,14 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         cursor.saveChangeTokenData(data)
     }
 
-    private static func discoveredAssets(in fetchResult: PHFetchResult<PHAsset>) -> [DiscoveredAsset] {
+    private static func discoveredAssets(
+        in fetchResult: PHFetchResult<PHAsset>,
+        includeHidden: Bool
+    ) -> [DiscoveredAsset] {
         var out = [DiscoveredAsset]()
         fetchResult.enumerateObjects { asset, _, _ in
+            // Identifier fetches include hidden assets by default in PhotoKit.
+            guard includeHidden || !asset.isHidden else { return }
             out.append(Self.discoveredAsset(from: asset))
         }
         return out
@@ -310,17 +348,12 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     }
 
     private func fetchRecentContextAssets() -> [DiscoveredAsset] {
-        let options = PHFetchOptions()
+        let includeHidden = PhotoKitAssetFetch.includesHiddenPhotos()
+        let options = PhotoKitAssetFetch.options(for: .discovery, includeHidden: includeHidden)
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         options.fetchLimit = 100
 
-        let fetchResult = PHAsset.fetchAssets(with: options)
-        var contextAssets = [DiscoveredAsset]()
-
-        fetchResult.enumerateObjects { asset, _, _ in
-            contextAssets.append(Self.discoveredAsset(from: asset))
-        }
-        return contextAssets
+        return Self.discoveredAssets(in: PHAsset.fetchAssets(with: options), includeHidden: includeHidden)
     }
 
     /// Filters cross-asset ProRAW pairing candidates. A single asset holding
