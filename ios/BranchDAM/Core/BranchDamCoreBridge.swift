@@ -2,8 +2,10 @@ import Foundation
 import Combine
 import ImageIO
 import Photos
-#if canImport(branchdam)
-import branchdam
+#if canImport(BranchdamCore)
+import BranchdamCore
+#elseif !BRANCHDAM_ALLOW_MOCK_CORE
+#error("Missing BranchdamCore native framework. Run 'make mobile-build-ios' before building (or define BRANCHDAM_ALLOW_MOCK_CORE to use mocks).")
 #endif
 
 private let coreErrorCodePattern = try! NSRegularExpression(pattern: "branchdam: ([A-Z][A-Z0-9_]*):")
@@ -77,7 +79,7 @@ public struct ActiveUploadProgress: Codable, Equatable, Sendable {
     }
 }
 
-#if canImport(branchdam)
+#if canImport(BranchdamCore)
 /// The engine's key store (`BindingSetKeyStore` in the Go binding): stores
 /// a rotated API key the server delivered on a handshake (branchDAM S13)
 /// in the Keychain through [PairingCredentialStore] before the engine
@@ -85,7 +87,7 @@ public struct ActiveUploadProgress: Codable, Equatable, Sendable {
 /// new one. Throwing keeps the engine on its current key. The engine calls
 /// it on a Go thread while one of the bridge's own calls is waiting on Go,
 /// so it touches only the Keychain, never the bridge's queues.
-final class KeychainRotatedKeyStore: NSObject, branchdam.KeyStoreProtocol {
+final class KeychainRotatedKeyStore: NSObject, BranchdamKeyStoreProtocol {
     private let credentials: PairingCredentialStore
 
     init(credentials: PairingCredentialStore = PairingCredentialStore(store: AppleKeychain.shared)) {
@@ -173,10 +175,69 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
     }
 
-    /// The version of the engine bundled with this build. The Go engine
-    /// ships inside the app, so this is the app's version.
+    /// True when the native `Branchdam` gomobile framework is linked into
+    /// this build, false only when compiled with `BRANCHDAM_ALLOW_MOCK_CORE`.
+    public static var isNativeCoreLinked: Bool {
+        #if canImport(BranchdamCore)
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    static func callBinding(_ body: (NSErrorPointer) -> Bool) throws {
+        var err: NSError?
+        guard body(&err) else {
+            throw err ?? NSError(
+                domain: "Branchdam",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Native core call failed"]
+            )
+        }
+    }
+
+    static func callBindingValue<T>(_ initial: T, _ body: (UnsafeMutablePointer<T>, NSErrorPointer) -> Bool) throws -> T {
+        var value = initial
+        var err: NSError?
+        guard body(&value, &err) else {
+            throw err ?? NSError(
+                domain: "Branchdam",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Native core call failed"]
+            )
+        }
+        return value
+    }
+
+    static func callBindingBool(_ body: (UnsafeMutablePointer<ObjCBool>, NSErrorPointer) -> Bool) throws -> Bool {
+        var value: ObjCBool = false
+        var err: NSError?
+        guard body(&value, &err) else {
+            throw err ?? NSError(
+                domain: "Branchdam",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Native core call failed"]
+            )
+        }
+        return value.boolValue
+    }
+
+    static func callBindingString(_ body: (NSErrorPointer) -> String) throws -> String {
+        var err: NSError?
+        let result = body(&err)
+        if let err {
+            throw err
+        }
+        return result
+    }
+
+    /// The version of the engine bundled with this build.
     public static var engineVersion: String {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
+        let version = BranchdamVersion()
+        if !version.isEmpty {
+            return version
+        }
         return clientVersion.isEmpty ? "unknown" : clientVersion
         #else
         return "unavailable"
@@ -193,7 +254,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         clientVersion: String = BranchDamCoreBridge.clientVersion,
         devCleartextHosts: String = ""
     ) -> Bool {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         // Re-pairing while a batch is uploading: ask it to stop at its next
         // checkpoint rather than wait out the whole batch timeout.
         if isInitialized {
@@ -202,14 +263,16 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         var success = false
         withEngineExclusive {
             if self.isInitialized {
-                _ = try? branchdam.bindingClose()
+                try? Self.callBinding { BranchdamBindingClose($0) }
                 self.setInitialized(false)
             }
             let keyToUse = apiKey.isEmpty ? AppleKeychain.shared.apiKey ?? "" : apiKey
             // Before the engine opens, so it can store a rotated API key.
-            branchdam.bindingSetKeyStore(KeychainRotatedKeyStore())
+            BranchdamBindingSetKeyStore(KeychainRotatedKeyStore())
             do {
-                try branchdam.bindingOpen(dbPath, baseURL, keyToUse, agentID, clientVersion, devCleartextHosts)
+                try Self.callBinding {
+                    BranchdamBindingOpen(dbPath, baseURL, keyToUse, agentID, clientVersion, devCleartextHosts, $0)
+                }
                 self.setInitialized(true, baseURL: baseURL)
                 success = true
             } catch {
@@ -225,9 +288,9 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func shutdown() {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         withEngineExclusive {
-            _ = try? branchdam.bindingClose()
+            try? Self.callBinding { BranchdamBindingClose($0) }
             self.setInitialized(false)
         }
         #else
@@ -262,12 +325,12 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func fetchNamingTemplate() -> String? {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         guard isInitialized else { return nil }
         var tpl: String? = nil
         queryQueue.sync {
             do {
-                let res = try branchdam.bindingFetchNamingTemplate()
+                let res = try Self.callBindingString { BranchdamBindingFetchNamingTemplate($0) }
                 if !res.isEmpty {
                     tpl = res
                 }
@@ -337,22 +400,27 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         cameraModel: String = "",
         sizeBytes: Int64 = 0
     ) -> Int64 {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         guard isInitialized else { return 0 }
         let baseline = Self.enqueueBaseline(localID: localID, stagedPath: localPath)
         var uploadId: Int64 = 0
+        let resolvedCameraModel = cameraModel.isEmpty ? Self.readCameraModel(localPath: localPath) : cameraModel
         queryQueue.sync {
             do {
-                uploadId = try branchdam.bindingEnqueueMediaWithBaseline(
-                    localPath,
-                    filename,
-                    localID,
-                    cameraModel.isEmpty ? Self.readCameraModel(localPath: localPath) : cameraModel,
-                    "",
-                    capturedAtUnix,
-                    baseline.sizeBytes,
-                    baseline.modifiedUnix
-                )
+                uploadId = try Self.callBindingValue(Int64(0)) { ret, err in
+                    BranchdamBindingEnqueueMediaWithBaseline(
+                        localPath,
+                        filename,
+                        localID,
+                        resolvedCameraModel,
+                        "",
+                        capturedAtUnix,
+                        baseline.sizeBytes,
+                        baseline.modifiedUnix,
+                        ret,
+                        err
+                    )
+                }
             } catch {
                 NSLog("enqueueMedia failed: %@", String(describing: error))
             }
@@ -386,18 +454,21 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         resolver: String,
         confidence: Double
     ) -> String {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         guard isInitialized else { return "" }
         var eventUuid: String = ""
         queryQueue.sync {
             do {
-                eventUuid = try branchdam.bindingEnqueueLineageEvent(
-                    parentUUID,
-                    childUUID,
-                    relationshipType,
-                    resolver,
-                    confidence
-                )
+                eventUuid = try Self.callBindingString {
+                    BranchdamBindingEnqueueLineageEvent(
+                        parentUUID,
+                        childUUID,
+                        relationshipType,
+                        resolver,
+                        confidence,
+                        $0
+                    )
+                }
             } catch {
                 NSLog("enqueueLineageEvent failed: %@", String(describing: error))
             }
@@ -413,12 +484,14 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     /// sends it as the uploaded node's UUID and drops it for media that was
     /// never uploaded or was reclaimed.
     public func enqueueDeleteEvent(localID: String) -> String {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         guard isInitialized else { return "" }
         var eventUuid: String = ""
         queryQueue.sync {
             do {
-                eventUuid = try branchdam.bindingEnqueueDeleteEvent(localID)
+                eventUuid = try Self.callBindingString {
+                    BranchdamBindingEnqueueDeleteEvent(localID, $0)
+                }
             } catch {
                 NSLog("enqueueDeleteEvent failed: %@", String(describing: error))
             }
@@ -430,12 +503,14 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func syncBatchOutcome(timeoutSecs: Int32 = 120, batchSize: Int32 = 10) -> SyncBatchOutcome {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         guard isInitialized else { return .failed(code: nil) }
         var outcome: SyncBatchOutcome = .failed(code: nil)
         syncQueue.sync {
             do {
-                let resStr = try branchdam.bindingSyncBatch(Int64(timeoutSecs), Int64(batchSize))
+                let resStr = try Self.callBindingString {
+                    BranchdamBindingSyncBatch(Int64(timeoutSecs), Int64(batchSize), $0)
+                }
                 let parts = resStr.split(separator: ",")
                 if parts.count == 2,
                    let u = Int32(parts[0]),
@@ -458,12 +533,12 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func isMediaOffloaded(localID: String) -> Bool {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         guard isInitialized else { return false }
         var out: Bool = false
         queryQueue.sync {
             do {
-                out = try branchdam.bindingIsMediaOffloaded(localID)
+                out = try Self.callBindingBool { BranchdamBindingIsMediaOffloaded(localID, $0, $1) }
             } catch {
                 NSLog("isMediaOffloaded failed: %@", String(describing: error))
             }
@@ -477,12 +552,12 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func setMediaOffloaded(localID: String, isOffloaded: Bool) -> Bool {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         guard isInitialized else { return false }
         var success = false
         queryQueue.sync {
             do {
-                try branchdam.bindingSetMediaOffloaded(localID, isOffloaded)
+                try Self.callBinding { BranchdamBindingSetMediaOffloaded(localID, isOffloaded, $0) }
                 success = true
             } catch {
                 NSLog("setMediaOffloaded failed: %@", String(describing: error))
@@ -502,7 +577,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func reclaimSafeSpace(localID: String, modifiedUnix: Int64? = nil) -> (eligible: Bool, reason: String) {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         guard isInitialized else { return (false, "Engine not initialized") }
         // The core keeps the asset unless this date matches the enqueue baseline.
         let current = modifiedUnix ?? Self.photoLibraryFileState(localID: localID).modifiedUnix
@@ -510,7 +585,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         var reason = ""
         queryQueue.sync {
             do {
-                try branchdam.bindingReclaimSafeSpace(localID, 0, current)
+                try Self.callBinding { BranchdamBindingReclaimSafeSpace(localID, 0, current, $0) }
                 eligible = true
             } catch {
                 reason = String(describing: error)
@@ -531,12 +606,12 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     /// (engine not open, query failure) -- unlike getMediaStatus, a
     /// failure is not "NOT_ENQUEUED".
     public func loadMediaStatus(localID: String) -> String? {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         guard isInitialized else { return nil }
         var status: String?
         queryQueue.sync {
             do {
-                status = try branchdam.bindingGetMediaStatus(localID)
+                status = try Self.callBindingString { BranchdamBindingGetMediaStatus(localID, $0) }
             } catch {
                 NSLog("getMediaStatus failed: %@", String(describing: error))
             }
@@ -556,12 +631,12 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     /// getAllMediaStatuses, a failure is not an empty map, so a caller can
     /// tell "nothing queued" from "unknown".
     public func loadAllMediaStatuses() -> [String: String]? {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         guard isInitialized else { return nil }
         var map: [String: String]?
         queryQueue.sync {
             do {
-                let jsonStr = try branchdam.bindingGetAllMediaStatuses()
+                let jsonStr = try Self.callBindingString { BranchdamBindingGetAllMediaStatuses($0) }
                 if let data = jsonStr.data(using: .utf8) {
                     do {
                         map = try JSONDecoder().decode([String: String].self, from: data)
@@ -580,12 +655,12 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func countPendingUploads() -> Int64? {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         guard isInitialized else { return nil }
         var count: Int64? = nil
         queryQueue.sync {
             do {
-                count = try branchdam.bindingCountPendingUploads()
+                count = try Self.callBindingValue(Int64(0)) { BranchdamBindingCountPendingUploads($0, $1) }
             } catch {
                 NSLog("countPendingUploads failed: %@", String(describing: error))
             }
@@ -602,12 +677,12 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     /// pending, or nil when the engine is not open. The engine learns it
     /// on a handshake.
     public func repairDeadlineUnix() -> Int64? {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         guard isInitialized else { return nil }
         var deadline: Int64? = nil
         queryQueue.sync {
             do {
-                deadline = try branchdam.bindingRepairDeadlineUnix()
+                deadline = try Self.callBindingValue(Int64(0)) { BranchdamBindingRepairDeadlineUnix($0, $1) }
             } catch {
                 NSLog("repairDeadlineUnix failed: %@", String(describing: error))
             }
@@ -619,12 +694,12 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func resetFailedUploads() -> Int64? {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         guard isInitialized else { return nil }
         var count: Int64? = nil
         queryQueue.sync {
             do {
-                count = try branchdam.bindingResetFailedUploads()
+                count = try Self.callBindingValue(Int64(0)) { BranchdamBindingResetFailedUploads($0, $1) }
             } catch {
                 NSLog("resetFailedUploads failed: %@", String(describing: error))
             }
@@ -636,11 +711,11 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func getActiveUploadProgress() -> ActiveUploadProgress? {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         guard isInitialized else { return nil }
         var progress: ActiveUploadProgress? = nil
         do {
-            let jsonStr = try branchdam.bindingGetActiveUploadProgress()
+            let jsonStr = try Self.callBindingString { BranchdamBindingGetActiveUploadProgress($0) }
             if !jsonStr.isEmpty,
                let data = jsonStr.data(using: .utf8),
                let decoded = try? JSONDecoder().decode(ActiveUploadProgress.self, from: data) {
@@ -656,7 +731,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func testConnectionDetailed() -> String? {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         var errorMsg: String? = nil
         queryQueue.sync {
             guard self.isInitialized else {
@@ -664,7 +739,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
                 return
             }
             do {
-                _ = try branchdam.bindingFetchNamingTemplate()
+                _ = try Self.callBindingString { BranchdamBindingFetchNamingTemplate($0) }
             } catch {
                 errorMsg = String(describing: error)
             }
@@ -676,12 +751,12 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func checkContent(fastHash: String, fullHash: String) -> String? {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         guard isInitialized else { return nil }
         var resultJson: String? = nil
         queryQueue.sync {
             do {
-                let res = try branchdam.bindingCheckContent(fastHash, fullHash)
+                let res = try Self.callBindingString { BranchdamBindingCheckContent(fastHash, fullHash, $0) }
                 if !res.isEmpty {
                     resultJson = res
                 }
@@ -696,12 +771,12 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func lookupBlake3ForLocalID(localID: String) -> String {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         guard isInitialized else { return "" }
         var hash = ""
         queryQueue.sync {
             do {
-                hash = try branchdam.bindingLookupBlake3ForLocalID(localID)
+                hash = try Self.callBindingString { BranchdamBindingLookupBlake3ForLocalID(localID, $0) }
             } catch {
                 NSLog("lookupBlake3ForLocalID failed: %@", String(describing: error))
             }
@@ -713,12 +788,12 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func computeHashes(localPath: String) -> String {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         guard isInitialized else { return "" }
         var hash = ""
         queryQueue.sync {
             do {
-                hash = try branchdam.bindingComputeHashes(localPath)
+                hash = try Self.callBindingString { BranchdamBindingComputeHashes(localPath, $0) }
             } catch {
                 NSLog("computeHashes failed: %@", String(describing: error))
             }
@@ -730,10 +805,10 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     public func setCancelFlag() {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore)
         guard isInitialized else { return }
         do {
-            try branchdam.bindingSetCancelFlag()
+            try Self.callBinding { BranchdamBindingSetCancelFlag($0) }
         } catch {
             NSLog("setCancelFlag failed: %@", String(describing: error))
         }

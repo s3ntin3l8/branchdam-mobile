@@ -3,12 +3,22 @@ import XCTest
 
 final class AppleTrashSyncObserverTests: XCTestCase {
 
+    private var dbPath: String!
+
     override func setUp() {
         super.setUp()
+        dbPath = NSTemporaryDirectory() + "trash_sync_test_\(UUID().uuidString).db"
         _ = BranchDamCoreBridge.shared.initialize(
-            dbPath: NSTemporaryDirectory() + "trash_sync_test.db",
-            baseURL: "http://localhost:8080"
+            dbPath: dbPath,
+            baseURL: "http://localhost:8080",
+            devCleartextHosts: "localhost"
         )
+    }
+
+    override func tearDown() {
+        BranchDamCoreBridge.shared.shutdown()
+        try? FileManager.default.removeItem(atPath: dbPath)
+        super.tearDown()
     }
 
     func testOffloadedDeletionSuppression() {
