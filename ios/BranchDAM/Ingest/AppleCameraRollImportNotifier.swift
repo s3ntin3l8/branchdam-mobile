@@ -10,6 +10,8 @@ public protocol AssetStager: Sendable {
     func stagePairedVideo(localIdentifier: String, completion: @escaping @Sendable (PairedVideoStaging) -> Void)
     /// Stages a RAW+JPEG asset's second still.
     func stageAlternatePhoto(localIdentifier: String, completion: @escaping @Sendable (AlternatePhotoStaging) -> Void)
+    /// Stages an edited asset's current rendition.
+    func stageEdit(localIdentifier: String, originalFilename: String, completion: @escaping @Sendable (EditStaging) -> Void)
 }
 
 /// What staging a Live Photo's motion track produced.
@@ -28,6 +30,16 @@ public enum AlternatePhotoStaging: Equatable, Sendable {
     case none
     /// Staged to a local file.
     case staged(StagedAlternatePhoto)
+    /// It has one, but the copy failed; worth retrying later.
+    case failed
+}
+
+/// What staging an asset's edited rendition produced.
+public enum EditStaging: Equatable, Sendable {
+    /// The asset has no edited rendition (unedited, or gone).
+    case none
+    /// Staged to a local file.
+    case staged(StagedResource)
     /// It has one, but the copy failed; worth retrying later.
     case failed
 }
@@ -71,6 +83,10 @@ extension AssetStager {
     }
 
     public func stageAlternatePhoto(localIdentifier: String, completion: @escaping @Sendable (AlternatePhotoStaging) -> Void) {
+        completion(.none)
+    }
+
+    public func stageEdit(localIdentifier: String, originalFilename: String, completion: @escaping @Sendable (EditStaging) -> Void) {
         completion(.none)
     }
 }
@@ -150,6 +166,33 @@ public struct PhotoKitAssetStager: AssetStager {
             }
         }
     }
+
+    public func stageEdit(localIdentifier: String, originalFilename: String, completion: @escaping @Sendable (EditStaging) -> Void) {
+        let cleanId = localIdentifier.hasPrefix("ph://") ? String(localIdentifier.dropFirst(5)) : localIdentifier
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [cleanId], options: nil).firstObject else {
+            completion(.none)
+            return
+        }
+        let resources = PHAssetResource.assetResources(for: asset)
+        guard let editIndex = AssetResourcePlan.editIndex(of: resources.map(\.type)) else {
+            completion(.none)
+            return
+        }
+        let editResource = resources[editIndex]
+        let editFilename = AssetResourcePlan.editFilename(
+            originalFilename: originalFilename,
+            renditionFilename: editResource.originalFilename,
+            renditionUTI: editResource.uniformTypeIdentifier
+        )
+        let safeFilename = "\(cleanId.replacingOccurrences(of: "/", with: "_"))_edit_\(editFilename)"
+        PhotoKitObserver.stageResourceAtomically(resource: editResource, filename: safeFilename) { path in
+            if let path = path {
+                completion(.staged(StagedResource(path: path, filename: editFilename)))
+            } else {
+                completion(.failed)
+            }
+        }
+    }
 }
 
 /// The camera-roll import flow: the "New Photos Detected" notification
@@ -219,6 +262,9 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
     /// Records the RAW -> JPEG/HEIC lineage edge (parent ID, child ID,
     /// parent name, child name).
     private let linkAlternatePhoto: @Sendable (String, String, String, String) -> Void
+    /// Records the original -> edited rendition lineage edge (parent ID,
+    /// child ID, parent name, child name).
+    private let linkEdit: @Sendable (String, String, String, String) -> Void
     private let queue = DispatchQueue(label: "com.branchdam.mobile.import", qos: .userInitiated)
     /// Auto-import pass state; `queue` only.
     private var autoImportRunning = false
@@ -233,7 +279,8 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
         stager: AssetStager = PhotoKitAssetStager(),
         afterImport: (@Sendable (Action, Int) -> Void)? = nil,
         linkPairedVideo: (@Sendable (String, String, String, String) -> Void)? = nil,
-        linkAlternatePhoto: (@Sendable (String, String, String, String) -> Void)? = nil
+        linkAlternatePhoto: (@Sendable (String, String, String, String) -> Void)? = nil,
+        linkEdit: (@Sendable (String, String, String, String) -> Void)? = nil
     ) {
         self.engine = engine
         self.stager = stager
@@ -246,6 +293,15 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
                 childUUID: childID,
                 relationshipType: "DERIVED_FROM",
                 resolver: "ios_apple_proraw_pair",
+                confidence: 1.00
+            )
+        }
+        self.linkEdit = linkEdit ?? { parentID, childID, _, _ in
+            _ = BranchDamCoreBridge.shared.enqueueLineageEvent(
+                parentUUID: parentID,
+                childUUID: childID,
+                relationshipType: "DERIVED_FROM",
+                resolver: "ios_apple_edit",
                 confidence: 1.00
             )
         }
@@ -563,6 +619,12 @@ extension AppleCameraRollImportNotifier {
         stillLocalID + AssetResourcePlan.alternatePhotoSuffix
     }
 
+    /// The local ID of an asset's edited rendition: the original's ID
+    /// plus "/edit" (what reclaim and removal handling look up).
+    public static func editLocalID(stillLocalID: String) -> String {
+        stillLocalID + AssetResourcePlan.editSuffix
+    }
+
     /// Queues a Live Photo's motion track once its still is queued, then
     /// continues to `importAlternatePhoto` so the pending row is forgotten
     /// only once all companion resources are queued (or absent). Runs for
@@ -603,33 +665,26 @@ extension AppleCameraRollImportNotifier {
     }
 
     /// Queues a RAW+JPEG asset's second still once the primary still is
-    /// queued, links RAW -> JPEG/HEIC, and forgets the pending row only when
-    /// every companion resource succeeded (or was absent).
+    /// queued, links RAW -> JPEG/HEIC, and then continues to `importEdit`
+    /// so the pending row is forgotten only when every companion resource
+    /// succeeded (or was absent).
     private func importAlternatePhoto(
         of item: PendingImportItem,
         pairedVideoFailed: Bool,
         done: @escaping @Sendable (AssetImportResult) -> Void
     ) {
-        let finish: @Sendable () -> Void = { [engine] in
-            if pairedVideoFailed {
-                done(.companionFailed)
-            } else {
-                engine.deletePendingImport(localID: item.localId)
-                done(.queued)
-            }
-        }
         let altID = Self.alternatePhotoLocalID(stillLocalID: item.localId)
         if UploadStatus.isQueued(engine.mediaStatus(localID: altID) ?? "") {
-            finish()
+            importEdit(of: item, companionFailed: pairedVideoFailed, done: done)
             return
         }
         stager.stageAlternatePhoto(localIdentifier: item.localId) { [engine, linkAlternatePhoto] result in
             switch result {
             case .none:
-                finish()
+                self.importEdit(of: item, companionFailed: pairedVideoFailed, done: done)
             case .failed:
                 NSLog("AppleCameraRollImportNotifier: staging the second still of %@ failed; left pending", item.localId)
-                done(.companionFailed)
+                self.importEdit(of: item, companionFailed: true, done: done)
             case .staged(let staged):
                 let queueId = engine.enqueueStagedMedia(
                     localPath: staged.path,
@@ -639,7 +694,7 @@ extension AppleCameraRollImportNotifier {
                 )
                 guard queueId > 0 else {
                     NSLog("AppleCameraRollImportNotifier: enqueue of the second still of %@ failed; left pending", item.localId)
-                    done(.companionFailed)
+                    self.importEdit(of: item, companionFailed: true, done: done)
                     return
                 }
                 self.discardIfDeduplicated(stagedPath: staged.path)
@@ -650,7 +705,55 @@ extension AppleCameraRollImportNotifier {
                     let childName = staged.alternateIsRaw ? item.filename : staged.filename
                     linkAlternatePhoto(parentID, childID, parentName, childName)
                 }
-                finish()
+                self.importEdit(of: item, companionFailed: pairedVideoFailed, done: done)
+            }
+        }
+    }
+
+    /// Queues an asset's edited rendition once the original is queued,
+    /// links original -> edit, and forgets the pending row only when every
+    /// companion resource succeeded (or was absent).
+    private func importEdit(
+        of item: PendingImportItem,
+        companionFailed: Bool,
+        done: @escaping @Sendable (AssetImportResult) -> Void
+    ) {
+        let finish: @Sendable (Bool) -> Void = { [engine] editFailed in
+            if companionFailed || editFailed {
+                done(.companionFailed)
+            } else {
+                engine.deletePendingImport(localID: item.localId)
+                done(.queued)
+            }
+        }
+        let editID = Self.editLocalID(stillLocalID: item.localId)
+        if UploadStatus.isQueued(engine.mediaStatus(localID: editID) ?? "") {
+            linkEdit(item.localId, editID, item.filename, "")
+            finish(false)
+            return
+        }
+        stager.stageEdit(localIdentifier: item.localId, originalFilename: item.filename) { [engine, linkEdit] result in
+            switch result {
+            case .none:
+                finish(false)
+            case .failed:
+                NSLog("AppleCameraRollImportNotifier: staging the edited rendition of %@ failed; left pending", item.localId)
+                finish(true)
+            case .staged(let staged):
+                let queueId = engine.enqueueStagedMedia(
+                    localPath: staged.path,
+                    filename: staged.filename,
+                    capturedAtUnix: item.capturedAtUnix,
+                    localID: editID
+                )
+                guard queueId > 0 else {
+                    NSLog("AppleCameraRollImportNotifier: enqueue of the edited rendition of %@ failed; left pending", item.localId)
+                    finish(true)
+                    return
+                }
+                self.discardIfDeduplicated(stagedPath: staged.path)
+                linkEdit(item.localId, editID, item.filename, staged.filename)
+                finish(false)
             }
         }
     }
