@@ -44,7 +44,10 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
                 deletedIDs.append(id)
                 return true
             },
-            snapshotHandler: { _ in self.original }
+            snapshotHandler: { id in
+                XCTAssertEqual(id, "verified-1")
+                return id == "verified-1" ? self.original : nil
+            }
         )
         XCTAssertEqual(deletedIDs, ["ph://verified-1"])
         XCTAssertTrue(report.keptReasons.isEmpty)

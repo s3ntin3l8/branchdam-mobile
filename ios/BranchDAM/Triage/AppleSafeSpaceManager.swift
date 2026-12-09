@@ -217,8 +217,8 @@ public class AppleSafeSpaceManager {
         editHashHandler: ((String, ReclaimAssetSnapshot) -> String?)? = nil,
         recordedHashHandler: ((String) -> String?)? = nil
     ) -> AssetReclaimDecision {
-        let bareID = localId.hasPrefix("ph://") ? String(localId.dropFirst(5)) : localId
-        guard let snapshot = snapshotHandler.map({ $0(localId) }) ?? readSnapshot(localId: bareID),
+        let bareID = bareLocalID(localId)
+        guard let snapshot = snapshotHandler.map({ $0(bareID) }) ?? readSnapshot(localId: bareID),
               !snapshot.resourceTypes.isEmpty else {
             return .keep(reason: String(localized: "Its files could not be read"))
         }
@@ -317,10 +317,13 @@ public class AppleSafeSpaceManager {
         return hash
     }
 
+    private static func bareLocalID(_ localId: String) -> String {
+        localId.hasPrefix("ph://") ? String(localId.dropFirst(5)) : localId
+    }
+
     private static func fetchAsset(localId: String) -> PHAsset? {
-        let cleanId = localId.hasPrefix("ph://") ? String(localId.dropFirst(5)) : localId
-        return PHAsset.fetchAssets(
-            withLocalIdentifiers: [cleanId], options: PhotoKitAssetFetch.options(for: .lookupOrTracking)
+        PHAsset.fetchAssets(
+            withLocalIdentifiers: [bareLocalID(localId)], options: PhotoKitAssetFetch.options(for: .lookupOrTracking)
         ).firstObject
     }
 
@@ -412,7 +415,8 @@ public class AppleSafeSpaceManager {
             let deleted: Bool
             let changed: Bool
             if let customDelete = deletionHandler {
-                let current = snapshotHandler.map { $0(approval.localId) } ?? readSnapshot(localId: approval.localId)
+                let bareID = bareLocalID(approval.localId)
+                let current = snapshotHandler.map { $0(bareID) } ?? readSnapshot(localId: bareID)
                 changed = current != approval.snapshot
                 deleted = !changed && customDelete(approval.localId)
                 finishReclaim(ids: approval.ids, deleted: deleted)

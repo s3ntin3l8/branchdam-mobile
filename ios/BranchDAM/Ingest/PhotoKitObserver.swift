@@ -762,7 +762,10 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             }
             done.signal()
         }
-        if done.wait(timeout: .now() + 60) == .timedOut {
+        // A cloud-only edited video may take several minutes to download.
+        // Local baseline and reclaim reads still use the short deadline.
+        let timeoutSeconds = allowNetwork ? 15 * 60 : 60
+        if done.wait(timeout: .now() + .seconds(timeoutSeconds)) == .timedOut {
             NSLog("PhotoKitObserver: timed out staging an asset resource")
         }
         return lock.withLock {
