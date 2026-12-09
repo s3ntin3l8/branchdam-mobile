@@ -217,27 +217,28 @@ public class AppleSafeSpaceManager {
         editHashHandler: ((String, ReclaimAssetSnapshot) -> String?)? = nil,
         recordedHashHandler: ((String) -> String?)? = nil
     ) -> AssetReclaimDecision {
-        guard let snapshot = snapshotHandler.map({ $0(localId) }) ?? readSnapshot(localId: localId),
+        let bareID = localId.hasPrefix("ph://") ? String(localId.dropFirst(5)) : localId
+        guard let snapshot = snapshotHandler.map({ $0(localId) }) ?? readSnapshot(localId: bareID),
               !snapshot.resourceTypes.isEmpty else {
             return .keep(reason: String(localized: "Its files could not be read"))
         }
-        guard var ids = AssetResourcePlan.localIDs(assetID: localId, types: snapshot.resourceTypes) else {
+        guard var ids = AssetResourcePlan.localIDs(assetID: bareID, types: snapshot.resourceTypes) else {
             return .keep(reason: String(localized: "It has an edit or another file that is not backed up"))
         }
 
-        let legacyID = localId + AssetResourcePlan.editSuffix
+        let legacyID = bareID + AssetResourcePlan.editSuffix
         if let index = ids.firstIndex(of: legacyID) {
             let hashReader = editHashHandler ?? readEditHash
             let lookup = recordedHashHandler ?? BranchDamCoreBridge.shared.recordedBlake3(localID:)
-            guard let hash = hashReader(localId, snapshot), !hash.isEmpty,
+            guard let hash = hashReader(bareID, snapshot), !hash.isEmpty,
                   let legacyHash = lookup(legacyID) else {
                 return .keep(reason: assetChangedReason)
             }
             // An edit whose bytes equal the original needs no second copy.
-            if let originalHash = lookup(localId), hash == originalHash {
+            if let originalHash = lookup(bareID), hash == originalHash {
                 ids.remove(at: index)
             } else {
-                let editID = AssetResourcePlan.editLocalID(assetID: localId, hash: hash, legacyHash: legacyHash)
+                let editID = AssetResourcePlan.editLocalID(assetID: bareID, hash: hash, legacyHash: legacyHash)
                 guard editID == legacyID || lookup(editID) == hash else {
                     return .keep(reason: String(localized: "Its edited version has no verified copy on the server"))
                 }
@@ -252,7 +253,7 @@ public class AppleSafeSpaceManager {
             )
             guard verdict.eligible else {
                 finishReclaim(ids: passed, deleted: false)
-                return .keep(reason: keptReason(failedID: id, assetID: localId, engineReason: verdict.reason))
+                return .keep(reason: keptReason(failedID: id, assetID: bareID, engineReason: verdict.reason))
             }
             passed.append(id)
         }

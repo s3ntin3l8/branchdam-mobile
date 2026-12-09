@@ -54,7 +54,7 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
         XCTAssertEqual(report.estimatedBytesFreed, 45_000_000)
 
         // Verify offloaded flag was set on successful deletion
-        XCTAssertTrue(BranchDamCoreBridge.shared.isMediaOffloaded(localID: "ph://verified-1"))
+        XCTAssertTrue(BranchDamCoreBridge.shared.isMediaOffloaded(localID: "verified-1"))
     }
 
     func testReclaimRequiresCurrentEditEvenWhenOlderEditIsVerified() {
@@ -68,7 +68,7 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
 
         func decide(_ state: ReclaimAssetSnapshot) -> AssetReclaimDecision {
             AppleSafeSpaceManager.decideReclaim(
-                localId: id,
+                localId: "ph://" + id,
                 engineReclaimHandler: { (verified.contains($0), "branchdam: VERIFIED_REQUIRED: missing") },
                 snapshotHandler: { _ in state },
                 editHashHandler: { _, _ in currentHash },

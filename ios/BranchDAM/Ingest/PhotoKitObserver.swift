@@ -293,7 +293,11 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             let path: String
             switch Self.stageFreshResource(resources[index], allowNetwork: allowNetwork) {
             case .staged(let staged): path = staged
-            case .cloudOnly: return !allowNetwork
+            case .cloudOnly:
+                // Original and companion refresh stays local-only. Until
+                // those bytes are available, a stale reclaim baseline can
+                // keep the asset even after an edit or revert.
+                return !allowNetwork
             case .failed: return false
             }
             defer {
@@ -465,9 +469,9 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
                 localID: id, bulk: statuses, single: notifier.uploadStatus(localID:)
             ) != "OFFLOADED" else { return [] }
             let companionIDs = [
-                id + AssetResourcePlan.pairedVideoSuffix,
-                id + AssetResourcePlan.alternatePhotoSuffix,
-                id + AssetResourcePlan.editSuffix
+                AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id),
+                AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: id),
+                AppleCameraRollImportNotifier.editLocalID(stillLocalID: id)
             ].filter {
                 let status = CameraRollIntake.uploadStatus(
                     localID: $0, bulk: statuses, single: notifier.uploadStatus(localID:)
@@ -739,16 +743,32 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     /// filename cache. Existing queue rows may still own earlier copies.
     static func stageFreshResource(_ resource: PHAssetResource, allowNetwork: Bool) -> ResourceCopy {
         let done = DispatchSemaphore(value: 0)
-        var copy = ResourceCopy.failed
+        let lock = NSLock()
+        var copy: ResourceCopy?
+        var expired = false
         copyResourceAtomically(
             resource: resource, filename: "\(UUID().uuidString)_\(resource.originalFilename)",
             directory: stagedMediaDirectory(), allowNetwork: allowNetwork
-        ) {
-            copy = $0
+        ) { result in
+            let accepted = lock.withLock {
+                guard !expired else { return false }
+                copy = result
+                return true
+            }
+            // PhotoKit may finish after the caller has moved on. This
+            // unique staged file was never handed to the queue.
+            if !accepted, case .staged(let path) = result {
+                try? FileManager.default.removeItem(atPath: path)
+            }
             done.signal()
         }
-        done.wait()
-        return copy
+        if done.wait(timeout: .now() + 60) == .timedOut {
+            NSLog("PhotoKitObserver: timed out staging an asset resource")
+        }
+        return lock.withLock {
+            expired = true
+            return copy ?? .failed
+        }
     }
 
     /**

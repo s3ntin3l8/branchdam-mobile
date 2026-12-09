@@ -353,8 +353,9 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     /// modificationDate that differs from the baseline and is kept
     /// (local-changed). PhotoKit exposes no public file size, so sizeBytes
     /// is always 0 (the core then compares the modification time only).
-    /// A "<id>/pairedVideo" or "<id>/alternatePhoto" companion reports its
-    /// parent asset's date. Anything that is not (part of) a PHAsset in the
+    /// Companions ("<id>/pairedVideo", "<id>/alternatePhoto", "<id>/edit",
+    /// and "<id>/edit/<64-hex BLAKE3>") report their parent's date.
+    /// Anything that is not (part of) a PHAsset in the
     /// library (an OTG card file, no photo access) or has neither date
     /// yields (0, 0), which the core never reclaims.
     static func photoLibraryFileState(localID: String) -> (sizeBytes: Int64, modifiedUnix: Int64) {

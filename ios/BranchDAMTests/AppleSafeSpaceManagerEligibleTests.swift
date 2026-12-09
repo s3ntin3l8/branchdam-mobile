@@ -107,6 +107,9 @@ final class AppleSafeSpaceManagerEligibleTests: XCTestCase {
         XCTAssertEqual(AssetResourcePlan.parentAssetID(of: "A/L0/001/pairedVideo"), "A/L0/001")
         XCTAssertEqual(AssetResourcePlan.parentAssetID(of: "A/L0/001/alternatePhoto"), "A/L0/001")
         XCTAssertEqual(AssetResourcePlan.parentAssetID(of: "A/L0/001/edit"), "A/L0/001")
+        let editHash = String(repeating: "a", count: 64)
+        XCTAssertEqual(AssetResourcePlan.parentAssetID(of: "A/L0/001/edit/" + editHash), "A/L0/001")
+        XCTAssertEqual(AssetResourcePlan.parentAssetID(of: "A/L0/001/edit/short"), "A/L0/001/edit/short")
         XCTAssertEqual(AssetResourcePlan.parentAssetID(of: "A/L0/001"), "A/L0/001")
     }
 
