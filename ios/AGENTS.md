@@ -11,6 +11,10 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
   CI's "Mobile CI (iOS)" check and `mobile-bind.yml`'s macOS xcframework job. On a PR, that check
   is skipped unless the paths in `ci.yml`'s `changes` job were touched; add a new iOS build input to that list.
 - `make ios-test` picks an available iPhone simulator via `scripts/ios-sim-dest.sh`; `IOS_DEST=id=<udid>` overrides it.
+- Missing `BranchdamCore` fails the Swift build with `#error` unless `BRANCHDAM_ALLOW_MOCK_CORE` is defined in
+  `SWIFT_ACTIVE_COMPILATION_CONDITIONS`. `make ios-compile-mock` compiles the app and test targets with
+  `BRANCHDAM_ALLOW_MOCK_CORE` so the `#else` mock branches stay build-verified (runtime tests in
+  `BranchDamCoreBridgeTests` assert `isNativeCoreLinked` and require a native build).
 - `make check` on Linux still runs the root Go tests that read `ios/`: `Info.plist` version
   (`TestIOSBundleVersionMatchesReleaseManifest`), `Localizable.strings` and `.stringsdict` well-formedness.
 - Never bump `CFBundleShortVersionString` by hand; release-please owns it.

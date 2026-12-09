@@ -10,12 +10,22 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
         ReclaimAssetSnapshot(modifiedAt: Date(timeIntervalSince1970: 1_000), resourceTypes: types)
     }
 
+    private var dbPath: String!
+
     override func setUp() {
         super.setUp()
+        dbPath = NSTemporaryDirectory() + "safe_space_test_\(UUID().uuidString).db"
         _ = BranchDamCoreBridge.shared.initialize(
-            dbPath: NSTemporaryDirectory() + "safe_space_test_\(UUID().uuidString).db",
-            baseURL: "http://localhost:8080"
+            dbPath: dbPath,
+            baseURL: "http://localhost:8080",
+            devCleartextHosts: "localhost"
         )
+    }
+
+    override func tearDown() {
+        BranchDamCoreBridge.shared.shutdown()
+        try? FileManager.default.removeItem(atPath: dbPath)
+        super.tearDown()
     }
 
     func testReclaimSafeSpace() {
@@ -213,11 +223,10 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
             },
             snapshotHandler: { _ in self.snapshot([.photo, .pairedVideo]) }
         )
-        #if canImport(branchdam)
+        XCTAssertTrue(BranchDamCoreBridge.isNativeCoreLinked)
         XCTAssertFalse(deleteCalled)
         XCTAssertFalse(isOffloaded("live-unqueued"))
         XCTAssertFalse(isOffloaded("live-unqueued/pairedVideo"))
-        #endif
     }
 
     func testReclaimedLivePhotoFlagsBothIDsAndQueuesNoDelete() {

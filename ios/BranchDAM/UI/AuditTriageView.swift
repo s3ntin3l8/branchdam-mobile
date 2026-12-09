@@ -1,7 +1,9 @@
 import SwiftUI
 import Photos
-#if canImport(branchdam)
-import branchdam
+#if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+import BranchdamCore
+#elseif !BRANCHDAM_ALLOW_MOCK_CORE
+#error("Missing BranchdamCore native framework. Run 'make mobile-build-ios' before building (or define BRANCHDAM_ALLOW_MOCK_CORE to use mocks).")
 #endif
 
 public struct AppleAuditCandidate: Identifiable, Equatable, Sendable {
@@ -55,11 +57,13 @@ public struct CoreLineageReviewEngine: LineageReviewEngine {
 
     public func confirm(parentLocalId: String, childLocalId: String, relationshipType: String,
                         resolver: String, confidence: Double) -> String? {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard BranchDamCoreBridge.shared.isInitialized else { return nil }
         do {
-            let id = try branchdam.bindingConfirmLineageEdge(
-                parentLocalId, childLocalId, relationshipType, resolver, confidence)
+            let id = try BranchDamCoreBridge.callBindingString {
+                BranchdamBindingConfirmLineageEdge(
+                    parentLocalId, childLocalId, relationshipType, resolver, confidence, $0)
+            }
             return id.isEmpty ? nil : id
         } catch {
             NSLog("confirmLineageEdge failed: %@", String(describing: error))
@@ -72,11 +76,13 @@ public struct CoreLineageReviewEngine: LineageReviewEngine {
 
     public func reject(parentLocalId: String, childLocalId: String, relationshipType: String,
                        resolver: String, confidence: Double) -> Bool {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard BranchDamCoreBridge.shared.isInitialized else { return false }
         do {
-            try branchdam.bindingRejectLineageEdge(
-                parentLocalId, childLocalId, relationshipType, resolver, confidence)
+            try BranchDamCoreBridge.callBinding {
+                BranchdamBindingRejectLineageEdge(
+                    parentLocalId, childLocalId, relationshipType, resolver, confidence, $0)
+            }
             return true
         } catch {
             NSLog("rejectLineageEdge failed: %@", String(describing: error))
@@ -88,10 +94,11 @@ public struct CoreLineageReviewEngine: LineageReviewEngine {
     }
 
     public func decidedPairKeys() -> Set<String>? {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard BranchDamCoreBridge.shared.isInitialized else { return nil }
         do {
-            return LineageReviewPolicy.parseDecidedKeys(try branchdam.bindingListLineageReviews())
+            let json = try BranchDamCoreBridge.callBindingString { BranchdamBindingListLineageReviews($0) }
+            return LineageReviewPolicy.parseDecidedKeys(json)
         } catch {
             NSLog("listLineageReviews failed: %@", String(describing: error))
             return nil

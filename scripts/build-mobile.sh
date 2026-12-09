@@ -113,22 +113,23 @@ if [[ "${BUILD_IOS}" -eq 1 ]]; then
 
     echo "=== Building iOS xcframework (${IOS_TARGETS}) ==="
     mkdir -p ios/Frameworks
-    # The Swift module name is taken from the .xcframework directory
-    # basename; Obj-C class names are built as <Prefix><Title(pkgName)>.
-    # With pkgName="branchdam", the natural Obj-C class prefix is
-    # "Branchdam" (Title of the lowercase package name). We use a
-    # lowercase .xcframework directory so the Swift module name
-    # "branchdam" matches the Obj-C class prefix "Branchdam" —
-    # Swift's import is case-insensitive but its Obj-C prefix-stripping
-    # logic is case-sensitive, so the names must match exactly.
+    # gomobile derives the inner .framework and Swift/Clang module name
+    # from the -o xcframework basename via strings.Title. Building as
+    # "branchdam.xcframework" emits module "Branchdam", which collides
+    # case-insensitively on macOS with the app target's "BranchDAM" module
+    # ("Cannot load module 'BranchDAM' as 'Branchdam'"). Building as
+    # BranchdamCore.xcframework emits module "BranchdamCore" (distinct from
+    # BranchDAM) while keeping the outer path ios/Frameworks/branchdam.xcframework.
     #
     # macos slice: required so Xcode can build the "My Mac (Designed for iPad)"
     # destination. maccatalyst is avoided because Xcode 26+ clang rejects the
     # ios13.0-macabi deployment target that gomobile hardcodes.
+    rm -rf ios/Frameworks/BranchdamCore.xcframework ios/Frameworks/branchdam.xcframework
     gomobile bind \
         -target "${IOS_TARGETS}" \
-        -o ios/Frameworks/branchdam.xcframework \
+        -o ios/Frameworks/BranchdamCore.xcframework \
         "${PUBLIC_PKG}"
+    mv ios/Frameworks/BranchdamCore.xcframework ios/Frameworks/branchdam.xcframework
     echo "xcframework: $(ls -la ios/Frameworks/branchdam.xcframework)"
 fi
 

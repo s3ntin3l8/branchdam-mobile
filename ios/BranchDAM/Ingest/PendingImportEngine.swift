@@ -1,6 +1,8 @@
 import Foundation
-#if canImport(branchdam)
-import branchdam
+#if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+import BranchdamCore
+#elseif !BRANCHDAM_ALLOW_MOCK_CORE
+#error("Missing BranchdamCore native framework. Run 'make mobile-build-ios' before building (or define BRANCHDAM_ALLOW_MOCK_CORE to use mocks).")
 #endif
 
 /// A camera-roll asset awaiting the user's import decision, as persisted
@@ -128,18 +130,22 @@ extension BranchDamCoreBridge: PendingImportEngine {
 
     public func stagePendingImport(_ item: PendingImportItem) -> PendingImportStageResult {
         guard !item.localId.isEmpty else { return .failed }
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return .failed }
         return onQueryQueue {
             do {
-                let staged = try branchdam.bindingStagePendingImport(
-                    item.localId,
-                    item.localPath,
-                    item.filename,
-                    item.mimeType,
-                    item.sizeBytes,
-                    item.capturedAtUnix
-                )
+                let staged = try Self.callBindingBool {
+                    BranchdamBindingStagePendingImport(
+                        item.localId,
+                        item.localPath,
+                        item.filename,
+                        item.mimeType,
+                        item.sizeBytes,
+                        item.capturedAtUnix,
+                        $0,
+                        $1
+                    )
+                }
                 return staged ? .staged : .suppressed
             } catch {
                 NSLog("stagePendingImport failed: %@", String(describing: error))
@@ -152,11 +158,11 @@ extension BranchDamCoreBridge: PendingImportEngine {
     }
 
     public func listPendingImports() -> [PendingImportItem]? {
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return nil }
         return onQueryQueue {
             do {
-                let json = try branchdam.bindingListPendingImports(0)
+                let json = try Self.callBindingString { BranchdamBindingListPendingImports(0, $0) }
                 return PendingImportItem.decodeList(json)
             } catch {
                 NSLog("listPendingImports failed: %@", String(describing: error))
@@ -171,11 +177,11 @@ extension BranchDamCoreBridge: PendingImportEngine {
     @discardableResult
     public func deletePendingImport(localID: String) -> Bool {
         guard !localID.isEmpty else { return false }
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return false }
         return onQueryQueue {
             do {
-                return try branchdam.bindingDeletePendingImport(localID)
+                return try Self.callBindingBool { BranchdamBindingDeletePendingImport(localID, $0, $1) }
             } catch {
                 NSLog("deletePendingImport failed: %@", String(describing: error))
                 return false
@@ -189,11 +195,11 @@ extension BranchDamCoreBridge: PendingImportEngine {
     @discardableResult
     public func suppressPendingImport(localID: String) -> Bool {
         guard !localID.isEmpty else { return false }
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return false }
         return onQueryQueue {
             do {
-                try branchdam.bindingSuppressPendingImport(localID)
+                try Self.callBinding { BranchdamBindingSuppressPendingImport(localID, $0) }
                 return true
             } catch {
                 NSLog("suppressPendingImport failed: %@", String(describing: error))
@@ -208,11 +214,11 @@ extension BranchDamCoreBridge: PendingImportEngine {
 
     public func isImportSuppressed(localID: String) -> Bool {
         guard !localID.isEmpty else { return false }
-        #if canImport(branchdam)
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return false }
         return onQueryQueue {
             do {
-                return try branchdam.bindingIsImportSuppressed(localID)
+                return try Self.callBindingBool { BranchdamBindingIsImportSuppressed(localID, $0, $1) }
             } catch {
                 NSLog("isImportSuppressed failed: %@", String(describing: error))
                 return false
@@ -236,7 +242,7 @@ extension BranchDamCoreBridge: PendingImportEngine {
     }
 }
 
-#if !canImport(branchdam)
+#if !canImport(BranchdamCore) || BRANCHDAM_ALLOW_MOCK_CORE
 /// In-memory stand-in for pending_import when the Go framework is not
 /// linked, mirroring the core's semantics.
 final class MockPendingImports: @unchecked Sendable {

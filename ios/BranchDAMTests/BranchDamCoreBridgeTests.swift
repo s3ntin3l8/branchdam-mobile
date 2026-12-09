@@ -2,9 +2,6 @@ import ImageIO
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
-#if canImport(branchdam)
-import branchdam
-#endif
 @testable import BranchDAM
 
 final class BranchDamCoreBridgeTests: XCTestCase {
@@ -117,13 +114,13 @@ final class BranchDamCoreBridgeTests: XCTestCase {
     }
 
     func testEngineVersionLoads() {
-        #if canImport(branchdam)
+        XCTAssertTrue(
+            BranchDamCoreBridge.isNativeCoreLinked,
+            "BranchDAM tests must link the native Branchdam framework, not the mock fallback"
+        )
         let version = BranchDamCoreBridge.engineVersion
         XCTAssertFalse(version.isEmpty, "engine version should be non-empty when framework loads")
         XCTAssertNotEqual(version, "unavailable", "engine version should be reachable through the framework")
-        #else
-        XCTAssertEqual(BranchDamCoreBridge.engineVersion, "unavailable")
-        #endif
     }
 
     func testIsMediaOffloaded_NotInitialized_ReturnsFalse() {
@@ -205,7 +202,10 @@ final class BranchDamCoreBridgeTests: XCTestCase {
             devCleartextHosts: "localhost,127.0.0.1"
         )
         let connErr = bridge.testConnectionDetailed()
-        XCTAssertTrue(connErr == nil || connErr!.contains("refused") || connErr!.contains("connection") || connErr!.contains("dial"), "initialized diagnostic should return nil or connection error")
+        XCTAssertTrue(
+            connErr == nil || connErr!.contains("refused") || connErr!.contains("connection") || connErr!.contains("dial") || connErr!.contains("NETWORK_ERROR"),
+            "initialized diagnostic should return nil or connection error, got: \(connErr ?? "nil")"
+        )
     }
 
     func testNewBridgeMethods() {
@@ -232,7 +232,10 @@ final class BranchDamCoreBridgeTests: XCTestCase {
         XCTAssertNil(activeProgress, "no active upload should be in progress initially")
 
         let connErr = bridge.testConnectionDetailed()
-        XCTAssertTrue(connErr == nil || connErr!.contains("refused") || connErr!.contains("connection") || connErr!.contains("dial"), "connection diagnostic should return nil or connection error when initialized")
+        XCTAssertTrue(
+            connErr == nil || connErr!.contains("refused") || connErr!.contains("connection") || connErr!.contains("dial") || connErr!.contains("NETWORK_ERROR"),
+            "connection diagnostic should return nil or connection error when initialized, got: \(connErr ?? "nil")"
+        )
 
         let contentCheck = bridge.checkContent(fastHash: "abc", fullHash: "xyz")
         XCTAssertNil(contentCheck)
@@ -291,5 +294,48 @@ final class BranchDamCoreBridgeTests: XCTestCase {
         XCTAssertNil(coreErrorCode("connection refused"))
         XCTAssertNil(coreErrorCode("unauthorized 401"))
         XCTAssertNil(coreErrorCode(""))
+    }
+
+    func testNativeBridgeHashesEnqueuesAndPersistsLocalIDAndBlake3() throws {
+        XCTAssertTrue(
+            BranchDamCoreBridge.isNativeCoreLinked,
+            "BranchDamCoreBridgeTests must link the native BranchdamCore framework, not the mock fallback"
+        )
+
+        let bridge = BranchDamCoreBridge.shared
+        let initialized = bridge.initialize(
+            dbPath: dbPath,
+            baseURL: "http://localhost:8080",
+            apiKey: "test_key", // pragma: allowlist secret
+            agentID: "iphone-16-pro",
+            devCleartextHosts: "localhost,127.0.0.1"
+        )
+        XCTAssertTrue(initialized, "real Go engine must open temporary queue")
+
+        let payload = Data("branchdam-ios-gomobile-regression-bytes".utf8)
+        let tempFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("regression_\(UUID().uuidString).bin")
+        try payload.write(to: tempFile)
+        defer { try? FileManager.default.removeItem(at: tempFile) }
+
+        let expectedHash = bridge.computeHashes(localPath: tempFile.path)
+        XCTAssertEqual(expectedHash.count, 64, "computeHashes must return a 64-char BLAKE3-256 hex digest")
+
+        let localID = "IOS-REGRESSION-\(UUID().uuidString)"
+        let uploadID = bridge.enqueueMedia(
+            localPath: tempFile.path,
+            filename: "regression.bin",
+            capturedAtUnix: 1_724_000_000,
+            localID: localID,
+            cameraModel: "iPhone16,1"
+        )
+        XCTAssertGreaterThan(uploadID, 0, "enqueueMedia must persist a row and return its positive upload ID")
+
+        let persistedHash = bridge.lookupBlake3ForLocalID(localID: localID)
+        XCTAssertEqual(persistedHash, expectedHash, "persisted BLAKE3 hash for localID must match computed hash")
+
+        let persistedStatus = bridge.loadMediaStatus(localID: localID)
+        XCTAssertEqual(persistedStatus, "PENDING", "persisted local ID status must be PENDING in queue.db")
+        XCTAssertEqual(bridge.getAllMediaStatuses()[localID], "PENDING")
     }
 }

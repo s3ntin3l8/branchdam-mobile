@@ -163,6 +163,31 @@ jobs:
       ios-scheme: 'BranchDamApp'
       ios-project: 'ios/BranchDamApp.xcodeproj'
 
+  compile-ios-mock:
+    name: Mobile CI (iOS mock compile)
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.outputs.ios != 'false' }}
+    runs-on: macos-15
+    env:
+      GOTOOLCHAIN: auto
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+
+      - name: Select Xcode 16.4
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+
+      - name: Build simulator xcframework
+        run: ./scripts/build-mobile.sh --ios-sim-only
+
+      - name: Compile app and tests with BRANCHDAM_ALLOW_MOCK_CORE
+        run: make ios-compile-mock
+
   verify-elf-alignment:
     name: Verify 16KB ELF Alignment
     needs: [test-android]
