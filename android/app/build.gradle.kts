@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.branchdam.mobile"
-    // Compose 1.13 (BOM 2026.11.01) declares minCompileMinorSdk = 1, so the
+    // Compose 1.13 (BOM 2026.12.00) declares minCompileMinorSdk = 1, so the
     // app compiles against android-37.1 rather than 37.0.
     compileSdk {
         version = release(37) {
