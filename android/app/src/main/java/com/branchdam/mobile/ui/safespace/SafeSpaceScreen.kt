@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.branchdam.mobile.R
+import com.branchdam.mobile.rememberIsPaired
 import com.branchdam.mobile.ui.components.MediaDeleteConsentEffect
 import com.branchdam.mobile.ui.components.quantityStringResource
 import com.branchdam.mobile.ui.theme.BranchDamTheme
@@ -30,6 +31,7 @@ fun SafeSpaceScreen(
     modifier: Modifier = Modifier,
     viewModel: SafeSpaceViewModel = viewModel(),
 ) {
+    val paired by rememberIsPaired()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val pendingDeleteConsent by viewModel.pendingDeleteConsent.collectAsStateWithLifecycle()
 
@@ -133,7 +135,7 @@ fun SafeSpaceScreen(
                                 onClick = onPairDevice,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text(stringResource(R.string.unpaired_action))
+                                Text(stringResource(if (paired) R.string.repair_notification_title else R.string.unpaired_action))
                             }
                         }
                     }

@@ -266,6 +266,19 @@ class SyncStatusViewModelTest {
     }
 
     @Test
+    fun testTransientOfflineDoesNotRequireRepair() {
+        val snapshot = SyncStatusViewModel.workerSnapshot(
+            resources = resources(),
+            state = androidx.work.WorkInfo.State.FAILED,
+            runAttemptCount = 1,
+            lastSyncTime = 0L,
+            authFailedAt = 0L,
+            engineReady = true,
+        )
+        assertFalse("transient failure without authFailedAt must not mark needsRepair", snapshot.needsRepair)
+    }
+
+    @Test
     fun testSyncNowIsWifiOnlyByDefault() = runTest(testDispatcher) {
         prefs().edit().clear().putBoolean(BranchDamKeys.SYNC_ON_MOBILE_DATA, false).commit()
         assertEquals(androidx.work.NetworkType.UNMETERED, triggerSyncAndReadNetworkType())

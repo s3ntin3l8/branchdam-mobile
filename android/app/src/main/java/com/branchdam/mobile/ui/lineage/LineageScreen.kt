@@ -178,6 +178,8 @@ private fun LineageContent(
             }
         }
         loadError != null -> {
+            val engineUnavailable = loadError.contains("engine is not open", ignoreCase = true) ||
+                loadError.contains("not initialized", ignoreCase = true)
             Box(
                 modifier = modifier.fillMaxSize().padding(16.dp),
                 contentAlignment = Alignment.Center,
@@ -192,8 +194,10 @@ private fun LineageContent(
                         color = MaterialTheme.colorScheme.error,
                         textAlign = TextAlign.Center,
                     )
-                    FilledTonalButton(onClick = onPairDevice) {
-                        Text(stringResource(R.string.unpaired_action))
+                    if (engineUnavailable) {
+                        FilledTonalButton(onClick = onPairDevice) {
+                            Text(stringResource(R.string.repair_notification_title))
+                        }
                     }
                 }
             }
