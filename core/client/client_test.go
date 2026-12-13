@@ -769,6 +769,57 @@ func TestUploadStream_HashCaseInsensitive(t *testing.T) {
 	}
 }
 
+// TestUploadStream_DeduplicatedHashMismatchOrEmpty: a DEDUPLICATED upload answer
+// whose BLAKE3 differs from the client hash or is empty (e.g. metadata inheritance
+// after in-place rewrite, issue #401) is accepted as already present.
+func TestUploadStream_DeduplicatedHashMismatchOrEmpty(t *testing.T) {
+	cases := map[string]struct {
+		status   string
+		header   string
+		serverB3 string
+	}{
+		"status DEDUPLICATED with different hash": {status: "DEDUPLICATED", serverB3: "different_hash"},
+		"status DEDUPLICATED with empty hash":     {status: "DEDUPLICATED", serverB3: ""},
+		"header X-Dedup with different hash":      {header: "true", serverB3: "different_hash"},
+		"header X-Dedup with empty hash":          {header: "1", serverB3: ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.header != "" {
+					w.Header().Set("X-Dedup", tc.header)
+				}
+				w.WriteHeader(http.StatusOK)
+				_ = json.NewEncoder(w).Encode(UploadResponse{
+					OK:         true,
+					NodeUUID:   "dedup-node-uuid",
+					Status:     tc.status,
+					Blake3Hash: tc.serverB3,
+				})
+			}))
+			defer server.Close()
+
+			c := New(Config{BaseURL: server.URL, APIKey: "key", AgentID: "agent"})
+			res, err := c.UploadStream(
+				context.Background(),
+				bytes.NewReader([]byte("payload")),
+				7,
+				"dedup.dng",
+				UploadOptions{Blake3Hash: "b3_client_hash"},
+			)
+			if err != nil {
+				t.Fatalf("UploadStream unexpected error: %v", err)
+			}
+			if !res.IsDedup {
+				t.Fatal("expected IsDedup to be true")
+			}
+			if res.NodeUUID != "dedup-node-uuid" {
+				t.Fatalf("NodeUUID = %q, want %q", res.NodeUUID, "dedup-node-uuid")
+			}
+		})
+	}
+}
+
 func TestRequestHeaders_SignaturePresent(t *testing.T) {
 	var sawTimestamp, sawNonce, sawSignature bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

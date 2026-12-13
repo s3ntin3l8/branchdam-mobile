@@ -304,6 +304,117 @@ func TestSyncUploads_DedupResponse(t *testing.T) {
 	}
 }
 
+// TestSyncUploads_DeduplicatedHashMismatch_NotEligibleForReclaim (issue #401):
+// A DEDUPLICATED upload response carrying a different BLAKE3 hash (or an empty one)
+// is accepted by SyncUploads and completes the upload item with the server's node UUID.
+// However, because the server's stored hash differs from the local BLAKE3 recorded at ingest,
+// a subsequent SafeSpaceReclaim check must consider the local file ineligible for deletion.
+func TestSyncUploads_DeduplicatedHashMismatch_NotEligibleForReclaim(t *testing.T) {
+	cases := map[string]struct {
+		uploadStatus string
+		serverHash   string
+	}{
+		"different hash": {uploadStatus: "DEDUPLICATED", serverHash: "0000000000000000000000000000000000000000000000000000000000000000"},
+		"empty hash":     {uploadStatus: "DEDUPLICATED", serverHash: ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			tempDir := t.TempDir()
+			dbPath := filepath.Join(tempDir, "engine_dedup_mismatch.db")
+			q, err := queue.Open(dbPath)
+			if err != nil {
+				t.Fatalf("failed to open queue: %v", err)
+			}
+			defer q.Close()
+
+			const nodeUUID = "dedup-node-uuid-401"
+			const localID = "local_uri_dedup_401"
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/agent/upload":
+					w.WriteHeader(http.StatusOK)
+					_ = json.NewEncoder(w).Encode(client.UploadResponse{
+						OK:         true,
+						NodeUUID:   nodeUUID,
+						Status:     tc.uploadStatus,
+						Blake3Hash: tc.serverHash,
+					})
+				case "/api/v1/agent/node-status":
+					_ = json.NewEncoder(w).Encode(client.NodeStatusResponse{
+						Statuses: []client.NodeStatusItem{{
+							NodeUUID:       nodeUUID,
+							Found:          true,
+							Verified:       true,
+							Tier:           ReclaimTier,
+							LifecycleState: "ACTIVE",
+							FullHash:       tc.serverHash,
+						}},
+					})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			c := client.New(client.Config{BaseURL: server.URL, APIKey: "test", AgentID: "pixel"})
+			eng := New(q, c)
+
+			testFilePath := filepath.Join(tempDir, "PXL_DEDUP_MISMATCH.dng")
+			if err := os.WriteFile(testFilePath, []byte("dedup mismatch bytes"), 0644); err != nil {
+				t.Fatalf("failed to write test file: %v", err)
+			}
+			info, err := os.Stat(testFilePath)
+			if err != nil {
+				t.Fatalf("stat test file: %v", err)
+			}
+
+			item, err := eng.EnqueueLocalCaptureWithBaseline(
+				testFilePath, "PXL_DEDUP_MISMATCH.dng", 1724000000, localID, "", "",
+				LocalFileState{SizeBytes: info.Size(), ModifiedUnix: info.ModTime().Unix()},
+			)
+			if err != nil {
+				t.Fatalf("EnqueueLocalCaptureWithBaseline failed: %v", err)
+			}
+
+			// 1. SyncUploads accepts the DEDUPLICATED answer despite the hash mismatch
+			completedCount, err := eng.SyncUploads(context.Background(), 10)
+			if err != nil {
+				t.Fatalf("SyncUploads failed: %v", err)
+			}
+			if completedCount != 1 {
+				t.Fatalf("expected 1 completed upload, got %d", completedCount)
+			}
+
+			// Verify upload completed with nodeUUID
+			state, err := q.GetUploadItemByBlake3Hash(item.Blake3Hash)
+			if err != nil || state == nil {
+				t.Fatalf("failed to get upload item: %v", err)
+			}
+			if state.Status != queue.UploadCompleted || state.NodeUUID != nodeUUID {
+				t.Fatalf("unexpected upload state: %+v", state)
+			}
+
+			// 2. SafeSpaceReclaim checks node-status and rejects local deletion due to hash mismatch or missing server hash
+			verdict, err := eng.SafeSpaceReclaim(context.Background(), localID, LocalFileState{SizeBytes: info.Size(), ModifiedUnix: info.ModTime().Unix()})
+			if verdict.Eligible {
+				t.Fatalf("expected SafeSpaceReclaim to be ineligible, got eligible = true")
+			}
+			if err == nil {
+				t.Fatalf("expected error from SafeSpaceReclaim, got nil")
+			}
+
+			offloaded, err := q.IsMediaOffloaded(localID)
+			if err != nil {
+				t.Fatalf("IsMediaOffloaded failed: %v", err)
+			}
+			if offloaded {
+				t.Fatalf("offloaded flag is true, expected false (file must not be marked safe to delete)")
+			}
+		})
+	}
+}
+
 // TestEnqueueLocalCapture_FileMissing_SurfacesIOError: B.2.5 — a
 // non-existent local file must produce a *client.ClientError with
 // CodeIOError so the shell can map it to branchdam.Error{Code:
