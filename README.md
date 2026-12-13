@@ -61,7 +61,7 @@ Native mobile companion application for [branchDAM](https://github.com/s3ntin3l8
 5. When prompted by Android, enable **Install unknown apps** for your browser or file manager, then tap **Install**.
 
 #### Method C: Build from Source via Gradle
-Prerequisites: JDK 21, Android SDK Platform 35, Android NDK (for native Go JNI library), and Go 1.25+.
+Prerequisites: JDK 21, Android SDK Platform 35, Android NDK (for native Go JNI library), and Go 1.27+.
 
 ```bash
 # Clone repository
