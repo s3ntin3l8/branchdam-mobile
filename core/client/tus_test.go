@@ -410,6 +410,40 @@ func TestTusPatch_UnverifiedCompletion(t *testing.T) {
 	}
 }
 
+// TestTusPatch_DeduplicatedHashMismatchOrEmpty: a DEDUPLICATED tus completion answer
+// whose BLAKE3 differs from the client hash or is empty (issue #401) is accepted as already present.
+func TestTusPatch_DeduplicatedHashMismatchOrEmpty(t *testing.T) {
+	cases := map[string]struct {
+		status string
+		blake3 string
+	}{
+		"status DEDUPLICATED with different hash": {status: "DEDUPLICATED", blake3: "different_hash"},
+		"status DEDUPLICATED with empty hash":     {status: "DEDUPLICATED", blake3: ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			ts, srv := newTusServer(t)
+			ts.nodeUUID, ts.blake3, ts.status = "dedup-node-uuid", tc.blake3, tc.status
+			c := newTusClient(srv.URL)
+			ctx := context.Background()
+			uploadURL, err := c.TusCreate(ctx, 4, "a.jpg", UploadOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := c.TusPatch(ctx, uploadURL, strings.NewReader("data"), 0, 4, UploadOptions{Blake3Hash: tusTestHash})
+			if err != nil {
+				t.Fatalf("TusPatch unexpected error: %v", err)
+			}
+			if !res.IsDedup {
+				t.Fatal("expected IsDedup to be true")
+			}
+			if res.NodeUUID != "dedup-node-uuid" {
+				t.Fatalf("NodeUUID = %q, want %q", res.NodeUUID, "dedup-node-uuid")
+			}
+		})
+	}
+}
+
 func TestTusStatusErrors(t *testing.T) {
 	longBody := strings.Repeat("x", 2*MaxErrorBodyBytes)
 	cases := []struct {

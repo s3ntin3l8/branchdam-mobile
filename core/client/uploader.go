@@ -157,20 +157,30 @@ func (c *Client) UploadStream(ctx context.Context, r io.Reader, sizeBytes int64,
 		return nil, fmt.Errorf("failed to decode upload response: %w", err)
 	}
 
+	if uploadResp.NodeUUID == "" {
+		return nil, &ClientError{
+			Code:    CodeDedupNoNodeUUID,
+			Message: "server upload response carried no nodeUuid",
+		}
+	}
+
+	if resp.Header.Get("X-Dedup") == "true" || resp.Header.Get("X-Dedup") == "1" || strings.EqualFold(uploadResp.Status, "DEDUPLICATED") {
+		uploadResp.IsDedup = true
+	}
+
 	// B.2.6: server-claimed BLAKE3 verification. The server returns the
 	// hash it computed over the bytes it stored -- agent_upload.go returns
 	// it on both the UPLOADED and the DEDUPLICATED path -- so an ABSENT
 	// hash means the server confirmed nothing, and it must not read as a
-	// pass. (The reclaim path independently re-checks the server's fullHash
-	// against the locally recorded BLAKE3, so this is not the only thing
-	// standing between a bad response and a local delete -- but it is what
-	// decides whether the CLIENT believes the upload was verified.)
+	// pass on UPLOADED responses. On a DEDUPLICATED answer, blake3Hash may carry
+	// the node's current hash or be empty if rewritten in place (issue #401),
+	// so hash verification is skipped for DEDUPLICATED responses.
 	//
 	// The comparison is case-insensitive: the server emits lowercase hex
 	// today, but a case difference is not a different digest, and refusing
 	// an upload over one would break ingestion against a server that
 	// uppercases.
-	if opts.Blake3Hash != "" {
+	if opts.Blake3Hash != "" && !uploadResp.IsDedup {
 		if uploadResp.Blake3Hash == "" {
 			return nil, &ClientError{
 				Code:    CodeHashMismatch,
@@ -183,10 +193,6 @@ func (c *Client) UploadStream(ctx context.Context, r io.Reader, sizeBytes int64,
 				Message: fmt.Sprintf("server returned blake3 %q, expected %q", uploadResp.Blake3Hash, opts.Blake3Hash),
 			}
 		}
-	}
-
-	if resp.Header.Get("X-Dedup") == "true" || resp.Header.Get("X-Dedup") == "1" || uploadResp.Status == "DEDUPLICATED" {
-		uploadResp.IsDedup = true
 	}
 
 	return &uploadResp, nil

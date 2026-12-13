@@ -179,10 +179,13 @@ func (c *Client) TusPatch(ctx context.Context, uploadURL string, r io.Reader, of
 		RelativePath: unescapeRelativePath(resp.Header.Get("X-Relative-Path")),
 		SizeBytes:    sizeBytes,
 	}
-	out.IsDedup = strings.EqualFold(out.Status, "DEDUPLICATED")
+	out.IsDedup = strings.EqualFold(out.Status, "DEDUPLICATED") || resp.Header.Get("X-Dedup") == "true" || resp.Header.Get("X-Dedup") == "1"
 
-	// Same rule as UploadStream: an absent server hash confirms nothing.
-	if opts.Blake3Hash != "" {
+	// Same rule as UploadStream: an absent server hash confirms nothing on
+	// UPLOADED completions. On a DEDUPLICATED answer, X-Blake3-Hash may carry
+	// the node's current hash or be empty if rewritten in place (issue #401),
+	// so hash verification is skipped for DEDUPLICATED responses.
+	if opts.Blake3Hash != "" && !out.IsDedup {
 		if out.Blake3Hash == "" {
 			return nil, &ClientError{
 				Code:    CodeHashMismatch,
