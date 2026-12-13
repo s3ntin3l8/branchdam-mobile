@@ -122,22 +122,13 @@ fun SafeSpaceScreen(
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(
+                        com.branchdam.mobile.ui.components.ConnectionActionPrompt(
+                            message = error,
+                            onPairDevice = onPairDevice,
+                            paired = paired,
+                            outlined = true,
                             modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = error,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                            )
-                            OutlinedButton(
-                                onClick = onPairDevice,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(stringResource(if (paired) R.string.repair_notification_title else R.string.unpaired_action))
-                            }
-                        }
+                        )
                     }
                 }
 

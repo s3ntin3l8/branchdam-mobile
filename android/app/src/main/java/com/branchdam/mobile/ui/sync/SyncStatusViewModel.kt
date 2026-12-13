@@ -166,10 +166,17 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                 null
             }
 
+            val isAuthError = !isReachable && formattedError != null && (
+                formattedError == app.getString(R.string.sync_repair_required) ||
+                formattedError == app.getString(R.string.sync_error_http_401) ||
+                formattedError == app.getString(R.string.sync_error_http_403)
+            )
+
             _uiState.update { current ->
                 current.copy(
                     isServerReachable = isReachable,
-                    connectionError = formattedError
+                    connectionError = formattedError,
+                    needsRepair = current.needsRepair || isAuthError,
                 )
             }
         }

@@ -45,6 +45,9 @@ class LineageViewModel @JvmOverloads constructor(
     private val _loadError = MutableStateFlow<String?>(null)
     val loadError: StateFlow<String?> = _loadError.asStateFlow()
 
+    private val _isEngineUnavailable = MutableStateFlow(false)
+    val isEngineUnavailable: StateFlow<Boolean> = _isEngineUnavailable.asStateFlow()
+
     /** The last confirm or reject that could not be saved, for the screen to show. */
     private val _actionError = MutableStateFlow<String?>(null)
     val actionError: StateFlow<String?> = _actionError.asStateFlow()
@@ -68,6 +71,7 @@ class LineageViewModel @JvmOverloads constructor(
                 _candidates.value = initialCandidates
                 _isLoading.value = false
                 _loadError.value = null
+                _isEngineUnavailable.value = false
 
                 // Phase 2: Full background scan
                 withContext(Dispatchers.IO) {
@@ -97,9 +101,13 @@ class LineageViewModel @JvmOverloads constructor(
         // Without the stored decisions a rejected pair would be offered
         // again, so a failed read is an error, not an empty set.
         val decided = review.decidedPairKeys()
-            ?: throw IllegalStateException(
+        if (decided == null) {
+            _isEngineUnavailable.value = true
+            throw IllegalStateException(
                 getApplication<Application>().getString(R.string.lineage_review_unavailable),
             )
+        }
+        _isEngineUnavailable.value = false
         return pendingReview(pairs, edits, decided)
     }
 
