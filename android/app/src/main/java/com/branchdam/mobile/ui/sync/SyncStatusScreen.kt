@@ -134,6 +134,12 @@ fun SyncStatusScreen(
                             else MaterialTheme.colorScheme.onErrorContainer
                         )
                     }
+                    if (!uiState.isServerReachable) {
+                        FilledTonalButton(
+                            onClick = onPairDevice,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp).fillMaxWidth(),
+                        ) { Text(stringResource(R.string.unpaired_action)) }
+                    }
                 }
 
                 // Active Upload Card (Option 1 - Real-time progress & speed)

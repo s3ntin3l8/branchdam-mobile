@@ -26,6 +26,7 @@ import com.branchdam.mobile.ui.theme.BranchDamTheme
 @Composable
 fun SafeSpaceScreen(
     onNavigateBack: () -> Unit,
+    onPairDevice: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SafeSpaceViewModel = viewModel(),
 ) {
@@ -119,12 +120,22 @@ fun SafeSpaceScreen(
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = error,
+                        Column(
                             modifier = Modifier.padding(14.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = error,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            OutlinedButton(
+                                onClick = onPairDevice,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(stringResource(R.string.unpaired_action))
+                            }
+                        }
                     }
                 }
 

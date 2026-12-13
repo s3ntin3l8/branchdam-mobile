@@ -156,19 +156,7 @@ private fun LineageContent(
                 CircularProgressIndicator()
             }
         }
-        loadError != null -> {
-            Box(
-                modifier = modifier.fillMaxSize().padding(16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    loadError,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-        }
-        candidates.isEmpty() -> {
+        !paired -> {
             Box(
                 modifier = modifier.fillMaxSize().padding(16.dp),
                 contentAlignment = Alignment.Center,
@@ -178,17 +166,49 @@ private fun LineageContent(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Text(
-                        stringResource(if (paired) R.string.lineage_empty else R.string.unpaired_lineage_body),
+                        stringResource(R.string.unpaired_lineage_body),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
-                    if (!paired) {
-                        FilledTonalButton(onClick = onPairDevice) {
-                            Text(stringResource(R.string.unpaired_action))
-                        }
+                    FilledTonalButton(onClick = onPairDevice) {
+                        Text(stringResource(R.string.unpaired_action))
                     }
                 }
+            }
+        }
+        loadError != null -> {
+            Box(
+                modifier = modifier.fillMaxSize().padding(16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Text(
+                        loadError,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                    )
+                    FilledTonalButton(onClick = onPairDevice) {
+                        Text(stringResource(R.string.unpaired_action))
+                    }
+                }
+            }
+        }
+        candidates.isEmpty() -> {
+            Box(
+                modifier = modifier.fillMaxSize().padding(16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    stringResource(R.string.lineage_empty),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
         else -> {
