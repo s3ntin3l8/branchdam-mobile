@@ -78,6 +78,8 @@ var contractNotUsed = map[string]string{
 	"telemetry_response":         "SendTelemetry reads the response as map[string]any and consumes nothing",
 	"check_content_query":        "checked by TestContractCheckContentQuery",
 	"upload_request_headers":     "checked by TestContractUploadHeaders",
+	"frame_set_paths":            "phone media is not a camera frame set; the app never reads frame_set_paths.json",
+	"imports_request":            "the app registers nodes by upload, not bulk imports request",
 }
 
 func TestContractFixturesRoundTripThroughClientDTOs(t *testing.T) {
@@ -158,6 +160,7 @@ func TestContractUploadHeaders(t *testing.T) {
 	}
 	notSent := map[string]string{
 		"X-Storage-Location-Id": "optional target; the app uploads to the server's default location",
+		"X-Source-Folder":       "camera card folder name; phone media is not a camera card frame set",
 	}
 	transport := map[string]bool{"X-Api-Key": true, "X-Timestamp": true, "X-Nonce": true, "X-Signature": true}
 
