@@ -1,8 +1,8 @@
 module github.com/s3ntin3l8/branchdam-mobile
 
-go 1.26.0
+go 1.27.0
 
-toolchain go1.26.11
+toolchain go1.27.5
 
 require github.com/s3ntin3l8/branchdam-mobile/core v0.0.0-00010101000000-000000000000
 
