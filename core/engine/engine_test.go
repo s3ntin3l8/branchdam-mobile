@@ -313,9 +313,10 @@ func TestSyncUploads_DeduplicatedHashMismatch_NotEligibleForReclaim(t *testing.T
 	cases := map[string]struct {
 		uploadStatus string
 		serverHash   string
+		wantReason   string
 	}{
-		"different hash": {uploadStatus: "DEDUPLICATED", serverHash: "0000000000000000000000000000000000000000000000000000000000000000"},
-		"empty hash":     {uploadStatus: "DEDUPLICATED", serverHash: ""},
+		"different hash": {uploadStatus: "DEDUPLICATED", serverHash: "0000000000000000000000000000000000000000000000000000000000000000", wantReason: ReasonHashMismatch},
+		"empty hash":     {uploadStatus: "DEDUPLICATED", serverHash: "", wantReason: ReasonNoServerHash},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -402,6 +403,9 @@ func TestSyncUploads_DeduplicatedHashMismatch_NotEligibleForReclaim(t *testing.T
 			}
 			if err == nil {
 				t.Fatalf("expected error from SafeSpaceReclaim, got nil")
+			}
+			if !strings.HasPrefix(verdict.Reason, tc.wantReason) {
+				t.Fatalf("verdict.Reason = %q, want prefix %q", verdict.Reason, tc.wantReason)
 			}
 
 			offloaded, err := q.IsMediaOffloaded(localID)

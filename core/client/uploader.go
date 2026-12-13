@@ -157,6 +157,13 @@ func (c *Client) UploadStream(ctx context.Context, r io.Reader, sizeBytes int64,
 		return nil, fmt.Errorf("failed to decode upload response: %w", err)
 	}
 
+	if uploadResp.NodeUUID == "" {
+		return nil, &ClientError{
+			Code:    CodeDedupNoNodeUUID,
+			Message: "server upload response carried no nodeUuid",
+		}
+	}
+
 	if resp.Header.Get("X-Dedup") == "true" || resp.Header.Get("X-Dedup") == "1" || strings.EqualFold(uploadResp.Status, "DEDUPLICATED") {
 		uploadResp.IsDedup = true
 	}
