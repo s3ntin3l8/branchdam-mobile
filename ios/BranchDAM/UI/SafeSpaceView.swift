@@ -124,22 +124,40 @@ public struct SafeSpaceView: View {
         }
     }
 
+    public struct MockCandidateAsset: Sendable {
+        public let id: String
+        public let estimatedSize: Int64
+        public let hasAlternatePhoto: Bool
+        public let hasEdit: Bool
+
+        public init(id: String, estimatedSize: Int64, hasAlternatePhoto: Bool = false, hasEdit: Bool = false) {
+            self.id = id
+            self.estimatedSize = estimatedSize
+            self.hasAlternatePhoto = hasAlternatePhoto
+            self.hasEdit = hasEdit
+        }
+    }
+
     nonisolated static func fetchCandidates(
         statusesProvider: (() -> [String: String])? = nil,
-        offloadedChecker: ((String) -> Bool)? = nil,
-        mockAssets: [(id: String, estimatedSize: Int64)]? = nil
+        mockAssets: [MockCandidateAsset]? = nil
     ) -> (candidates: [SafeSpaceCandidate], verifiedNum: Int, resultMB: Int) {
         var foundCandidates = [SafeSpaceCandidate]()
         let allStatuses = statusesProvider?() ?? BranchDamCoreBridge.shared.getAllMediaStatuses()
-        let checkOffloaded = offloadedChecker ?? { BranchDamCoreBridge.shared.isMediaOffloaded(localID: $0) }
         var totalBytes: Int64 = 0
         var verifiedNum = 0
 
-        let processAsset: (String, Int64) -> Void = { id, estimatedSize in
+        let processAsset: (String, Int64, Bool, Bool) -> Void = { id, estimatedSize, hasAlternatePhoto, hasEdit in
             let metaLocalId = "ph://\(id)"
             let primaryStatus = allStatuses[id] ?? allStatuses[metaLocalId] ?? "NOT_ENQUEUED"
-            let isOffloaded = primaryStatus == "OFFLOADED" || checkOffloaded(id)
-            let isBackedUp = primaryStatus == "COMPLETED" || isOffloaded
+            let backupStatus = GalleryViewModel.effectiveBackupStatus(
+                id: id,
+                hasAlternatePhoto: hasAlternatePhoto,
+                hasEdit: hasEdit,
+                primaryStatus: primaryStatus,
+                allStatuses: allStatuses
+            )
+            let isBackedUp = backupStatus == "COMPLETED" || backupStatus == "OFFLOADED"
 
             if isBackedUp {
                 let size = estimatedSize > 0 ? estimatedSize : Int64(5 * 1024 * 1024)
@@ -151,14 +169,18 @@ public struct SafeSpaceView: View {
 
         if let mockAssets {
             for mock in mockAssets {
-                processAsset(mock.id, mock.estimatedSize)
+                processAsset(mock.id, mock.estimatedSize, mock.hasAlternatePhoto, mock.hasEdit)
             }
         } else {
             let fetchResult = PHAsset.fetchAssets(with: PhotoKitAssetFetch.options(for: .discovery))
             fetchResult.enumerateObjects { asset, _, _ in
                 let id = asset.localIdentifier
+                let resources = PHAssetResource.assetResources(for: asset)
+                let types = resources.map(\.type)
+                let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
+                let hasEdit = AssetResourcePlan.editIndex(of: types) != nil
                 let estimatedSize = Int64(asset.pixelWidth * asset.pixelHeight * 3 / 4)
-                processAsset(id, estimatedSize)
+                processAsset(id, estimatedSize, hasAlternatePhoto, hasEdit)
             }
         }
 

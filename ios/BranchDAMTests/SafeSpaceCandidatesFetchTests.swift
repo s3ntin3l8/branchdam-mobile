@@ -9,16 +9,15 @@ final class SafeSpaceCandidatesFetchTests: XCTestCase {
             "asset-pending": "PENDING",
             "asset-failed": "FAILED"
         ]
-        let mockAssets: [(id: String, estimatedSize: Int64)] = [
-            (id: "asset-completed", estimatedSize: 10_000_000),
-            (id: "asset-offloaded", estimatedSize: 15_000_000),
-            (id: "asset-pending", estimatedSize: 5_000_000),
-            (id: "asset-failed", estimatedSize: 5_000_000)
+        let mockAssets: [SafeSpaceView.MockCandidateAsset] = [
+            SafeSpaceView.MockCandidateAsset(id: "asset-completed", estimatedSize: 10_000_000),
+            SafeSpaceView.MockCandidateAsset(id: "asset-offloaded", estimatedSize: 15_000_000),
+            SafeSpaceView.MockCandidateAsset(id: "asset-pending", estimatedSize: 5_000_000),
+            SafeSpaceView.MockCandidateAsset(id: "asset-failed", estimatedSize: 5_000_000)
         ]
 
         let (candidates, verifiedNum, resultMB) = SafeSpaceView.fetchCandidates(
             statusesProvider: { statuses },
-            offloadedChecker: { _ in false },
             mockAssets: mockAssets
         )
 
@@ -27,19 +26,41 @@ final class SafeSpaceCandidatesFetchTests: XCTestCase {
         XCTAssertEqual(resultMB, Int((10_000_000 + 15_000_000) / (1024 * 1024)))
     }
 
-    func testFetchCandidatesKeepsPreviouslyKeptAssetListedForRetry() {
-        // A kept asset has status COMPLETED in queue.db, but is_offloaded is false
-        // because its previous reclaim attempt kept the asset.
+    func testFetchCandidatesRequiresAllCompanionResourcesToBeCompleted() {
+        let altId = AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: "proraw-pair")
         let statuses: [String: String] = [
-            "asset-kept-previously": "COMPLETED"
+            "proraw-pair": "COMPLETED",
+            altId: "PENDING",
+            "proraw-pair-done": "COMPLETED",
+            AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: "proraw-pair-done"): "COMPLETED"
         ]
-        let mockAssets: [(id: String, estimatedSize: Int64)] = [
-            (id: "asset-kept-previously", estimatedSize: 20_000_000)
+        let mockAssets: [SafeSpaceView.MockCandidateAsset] = [
+            SafeSpaceView.MockCandidateAsset(id: "proraw-pair", estimatedSize: 30_000_000, hasAlternatePhoto: true),
+            SafeSpaceView.MockCandidateAsset(id: "proraw-pair-done", estimatedSize: 40_000_000, hasAlternatePhoto: true)
         ]
 
         let (candidates, verifiedNum, resultMB) = SafeSpaceView.fetchCandidates(
             statusesProvider: { statuses },
-            offloadedChecker: { _ in false }, // isMediaOffloaded is false after finishReclaim(deleted: false)
+            mockAssets: mockAssets
+        )
+
+        XCTAssertEqual(candidates.map(\.localId), ["proraw-pair-done"], "Pair with pending companion must not be listed until all resources are completed")
+        XCTAssertEqual(verifiedNum, 1)
+        XCTAssertEqual(resultMB, Int(40_000_000 / (1024 * 1024)))
+    }
+
+    func testFetchCandidatesKeepsPreviouslyKeptAssetListedForRetry() {
+        // A kept asset has status COMPLETED in queue.db, but is_offloaded is false
+        // because its previous reclaim attempt kept the asset (e.g. deletion cancelled or failed).
+        let statuses: [String: String] = [
+            "asset-kept-previously": "COMPLETED"
+        ]
+        let mockAssets: [SafeSpaceView.MockCandidateAsset] = [
+            SafeSpaceView.MockCandidateAsset(id: "asset-kept-previously", estimatedSize: 20_000_000)
+        ]
+
+        let (candidates, verifiedNum, resultMB) = SafeSpaceView.fetchCandidates(
+            statusesProvider: { statuses },
             mockAssets: mockAssets
         )
 
