@@ -380,17 +380,6 @@ public struct AuditTriageView: View {
                         }
                         .buttonStyle(.borderedProminent)
                     }
-                } else if let loadError = viewModel.loadError {
-                    ContentUnavailableView {
-                        Label("Lineage Review Unavailable", systemImage: "exclamationmark.triangle.fill")
-                    } description: {
-                        Text(loadError)
-                    } actions: {
-                        Button("Re-pair this device") {
-                            NotificationCenter.default.post(name: .branchdamSwitchToSettings, object: nil)
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
                 } else {
                     ContentUnavailableView(
                         "Lineage Triage Complete",
