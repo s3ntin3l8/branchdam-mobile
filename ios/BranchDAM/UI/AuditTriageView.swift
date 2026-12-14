@@ -123,6 +123,8 @@ public class LineageViewModel: ObservableObject {
 
     private let engine: LineageReviewEngine
 
+    private var loadGeneration: UInt64 = 0
+
     public init(engine: LineageReviewEngine = CoreLineageReviewEngine()) {
         self.engine = engine
     }
@@ -130,9 +132,11 @@ public class LineageViewModel: ObservableObject {
     public func loadCandidates() async {
         isLoading = true
         loadError = nil
+        loadGeneration += 1
+        let currentGeneration = loadGeneration
         let engine = self.engine
         do {
-            candidates = try await Task.detached(priority: .userInitiated) {
+            let result = try await Task.detached(priority: .userInitiated) {
                 let found = try await LineageViewModel.fetchCandidates()
                 // Without the stored decisions a rejected pair would be
                 // offered again, so a failed read is an error.
@@ -142,10 +146,14 @@ public class LineageViewModel: ObservableObject {
                 return LineageViewModel.pendingReview(
                     pairs: found.pairs, edits: found.edits, filenames: found.filenames, decided: decided)
             }.value
+            guard loadGeneration == currentGeneration else { return }
+            candidates = result
             currentIndex = 0
         } catch {
+            guard loadGeneration == currentGeneration else { return }
             loadError = error.localizedDescription
         }
+        guard loadGeneration == currentGeneration else { return }
         isLoading = false
     }
 
