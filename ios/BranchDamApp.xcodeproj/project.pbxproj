@@ -14,6 +14,7 @@
 		B1000101 /* GalleryViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000101 /* GalleryViewModelTests.swift */; };
 		11ADCA413051CD3A00D4BB7D /* GalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11ADCA403051CD3A00D4BB7D /* GalleryView.swift */; };
 		11ADCA433051CD4700D4BB7D /* SyncStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11ADCA423051CD4700D4BB7D /* SyncStatusView.swift */; };
+		11ADCA993051CD4700D4BB7D /* PairingPromptCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11ADCA983051CD4700D4BB7D /* PairingPromptCard.swift */; };
 		11ADCA453051CF0100D4BB7D /* QrScanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11ADCA443051CF0100D4BB7D /* QrScanView.swift */; };
 		11ADCA473051D1BC00D4BB7D /* AppleSyncLogger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11ADCA463051D1BC00D4BB7D /* AppleSyncLogger.swift */; };
 		A1000001 /* BranchDAMApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000001 /* BranchDAMApp.swift */; };
@@ -113,6 +114,7 @@
 		B2000101 /* GalleryViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryViewModelTests.swift; sourceTree = "<group>"; };
 		11ADCA403051CD3A00D4BB7D /* GalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryView.swift; sourceTree = "<group>"; };
 		11ADCA423051CD4700D4BB7D /* SyncStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncStatusView.swift; sourceTree = "<group>"; };
+		11ADCA983051CD4700D4BB7D /* PairingPromptCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingPromptCard.swift; sourceTree = "<group>"; };
 		11ADCA443051CF0100D4BB7D /* QrScanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrScanView.swift; sourceTree = "<group>"; };
 		11ADCA463051D1BC00D4BB7D /* AppleSyncLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSyncLogger.swift; sourceTree = "<group>"; };
 		A2000000 /* BranchDAM.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BranchDAM.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -301,6 +303,7 @@
 				B2000001 /* GalleryDetailView.swift */,
 				B2000002 /* VisualLineageComparisonView.swift */,
 				11ADCA423051CD4700D4BB7D /* SyncStatusView.swift */,
+				11ADCA983051CD4700D4BB7D /* PairingPromptCard.swift */,
 				11ADCA443051CF0100D4BB7D /* QrScanView.swift */,
 			);
 			path = UI;
@@ -474,6 +477,7 @@
 				11ADCA473051D1BC00D4BB7D /* AppleSyncLogger.swift in Sources */,
 				A1000013 /* AppleOtgIngestManager.swift in Sources */,
 				11ADCA433051CD4700D4BB7D /* SyncStatusView.swift in Sources */,
+				11ADCA993051CD4700D4BB7D /* PairingPromptCard.swift in Sources */,
 				A1000014 /* AppleOtgImportConfirmationView.swift in Sources */,
 				A1000015 /* AppleCameraRollImportNotifier.swift in Sources */,
 				BF3720000000000000000001 /* CameraRollBackfill.swift in Sources */,

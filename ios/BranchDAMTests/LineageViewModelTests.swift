@@ -91,6 +91,36 @@ final class LineageViewModelTests: XCTestCase {
         XCTAssertEqual(vm.currentIndex, 0)
     }
 
+    @MainActor
+    func testLoadCandidatesClearsLoadErrorWhenEngineReopens() async {
+        let engine = FakeLineageReviewEngine()
+        engine.decided = nil // Simulates engine not open
+        let vm = LineageViewModel(engine: engine)
+
+        await vm.loadCandidates()
+        XCTAssertNotNil(vm.loadError, "decisionsUnavailable must populate loadError")
+
+        engine.decided = [] // Engine reopens / pairing confirmed
+        await vm.loadCandidates()
+        XCTAssertNil(vm.loadError, "re-running loadCandidates after engine opens must clear loadError")
+    }
+
+    @MainActor
+    func testOverlappingLoadCandidatesDiscardsStaleOlderLoadResult() async {
+        let engine = FakeLineageReviewEngine()
+        engine.decided = []
+        let vm = LineageViewModel(engine: engine)
+
+        let task1 = Task { await vm.loadCandidates() }
+        engine.decided = nil
+        let task2 = Task { await vm.loadCandidates() }
+
+        await task1.value
+        await task2.value
+
+        XCTAssertNotNil(vm.loadError, "The newer load result (generation 2) must win")
+    }
+
     func testPendingReviewOffersOnlyUndecidedGuesses() {
         let exact = AppleLineagePair(masterLocalId: "m1", derivativeLocalId: "d1",
                                      masterFilename: "IMG_1.DNG", derivativeFilename: "IMG_1.HEIC", confidence: 1.00)
