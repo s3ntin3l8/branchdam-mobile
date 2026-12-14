@@ -275,9 +275,10 @@ enum LineageReviewError: LocalizedError {
 public struct AuditTriageView: View {
     @StateObject private var viewModel = LineageViewModel()
     // Observed so the not-paired prompt goes away as soon as a handshake
-    // confirms the configured URL.
+    // confirms the configured URL or clears the auth-failed marker.
     @AppStorage(BranchDamKeys.serverUrl.rawValue) private var serverUrl = ""
     @AppStorage(BranchDamKeys.pairedServerUrl.rawValue) private var pairedServerUrl = ""
+    @AppStorage(BranchDamKeys.syncAuthFailedAt.rawValue) private var syncAuthFailedAt: Double = 0
 
     public init() {}
 
@@ -413,6 +414,9 @@ public struct AuditTriageView: View {
                 await viewModel.loadCandidates()
             }
             .onChange(of: pairedServerUrl) {
+                Task { await viewModel.loadCandidates() }
+            }
+            .onChange(of: syncAuthFailedAt) {
                 Task { await viewModel.loadCandidates() }
             }
         }
