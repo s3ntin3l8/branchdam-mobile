@@ -141,11 +141,13 @@ public struct SafeSpaceView: View {
     }
 
     nonisolated static func fetchCandidates(
-        statusesProvider: (() -> [String: String])? = nil,
+        statusesProvider: (() -> [String: String]?)? = nil,
         mockAssets: [MockCandidateAsset]? = nil
     ) -> (candidates: [SafeSpaceCandidate], verifiedNum: Int, resultMB: Int) {
         var foundCandidates = [SafeSpaceCandidate]()
-        let allStatuses = statusesProvider?() ?? BranchDamCoreBridge.shared.getAllMediaStatuses()
+        guard let allStatuses = statusesProvider?() ?? BranchDamCoreBridge.shared.loadAllMediaStatuses() else {
+            return (candidates: [], verifiedNum: 0, resultMB: 0)
+        }
         var totalBytes: Int64 = 0
         var verifiedNum = 0
 
