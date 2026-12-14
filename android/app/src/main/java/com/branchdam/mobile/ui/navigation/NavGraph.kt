@@ -195,6 +195,7 @@ fun AppNavGraph(
         composable(Screen.SafeSpace.route) {
             SafeSpaceScreen(
                 onNavigateBack = { navController.navigateUp() },
+                onPairDevice = openConnection,
             )
         }
         composable(Screen.QrScan.route) {

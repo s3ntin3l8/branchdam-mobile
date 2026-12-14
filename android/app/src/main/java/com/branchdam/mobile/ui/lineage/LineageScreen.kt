@@ -25,6 +25,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.branchdam.mobile.R
 import com.branchdam.mobile.rememberIsPaired
 import com.branchdam.mobile.ui.AuditQueueScreen
+import com.branchdam.mobile.ui.components.ConnectionActionPrompt
 import com.branchdam.mobile.ui.theme.BranchDamTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -40,6 +41,7 @@ fun LineageScreen(
     val candidates by viewModel.candidates.collectAsStateWithLifecycle()
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val loadError by viewModel.loadError.collectAsStateWithLifecycle()
+    val isEngineUnavailable by viewModel.isEngineUnavailable.collectAsStateWithLifecycle()
     val actionError by viewModel.actionError.collectAsStateWithLifecycle()
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -109,6 +111,7 @@ fun LineageScreen(
                     LineageContent(
                         isLoading = isLoading,
                         loadError = loadError,
+                        isEngineUnavailable = isEngineUnavailable,
                         actionError = actionError,
                         candidates = candidates,
                         onConfirm = viewModel::confirm,
@@ -123,6 +126,7 @@ fun LineageScreen(
             LineageContent(
                 isLoading = isLoading,
                 loadError = loadError,
+                isEngineUnavailable = isEngineUnavailable,
                 actionError = actionError,
                 candidates = candidates,
                 onConfirm = viewModel::confirm,
@@ -139,6 +143,7 @@ fun LineageScreen(
 private fun LineageContent(
     isLoading: Boolean,
     loadError: String?,
+    isEngineUnavailable: Boolean,
     actionError: String?,
     candidates: List<com.branchdam.mobile.ui.AuditCandidate>,
     onConfirm: (com.branchdam.mobile.ui.AuditCandidate) -> Unit,
@@ -156,19 +161,19 @@ private fun LineageContent(
                 CircularProgressIndicator()
             }
         }
-        loadError != null -> {
+        !paired -> {
             Box(
                 modifier = modifier.fillMaxSize().padding(16.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    loadError,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
+                ConnectionActionPrompt(
+                    message = stringResource(R.string.unpaired_lineage_body),
+                    onPairDevice = onPairDevice,
+                    paired = false,
                 )
             }
         }
-        candidates.isEmpty() -> {
+        loadError != null -> {
             Box(
                 modifier = modifier.fillMaxSize().padding(16.dp),
                 contentAlignment = Alignment.Center,
@@ -178,17 +183,30 @@ private fun LineageContent(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Text(
-                        stringResource(if (paired) R.string.lineage_empty else R.string.unpaired_lineage_body),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        loadError,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
                         textAlign = TextAlign.Center,
                     )
-                    if (!paired) {
+                    if (isEngineUnavailable) {
                         FilledTonalButton(onClick = onPairDevice) {
-                            Text(stringResource(R.string.unpaired_action))
+                            Text(stringResource(R.string.repair_notification_title))
                         }
                     }
                 }
+            }
+        }
+        candidates.isEmpty() -> {
+            Box(
+                modifier = modifier.fillMaxSize().padding(16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    stringResource(R.string.lineage_empty),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
         else -> {

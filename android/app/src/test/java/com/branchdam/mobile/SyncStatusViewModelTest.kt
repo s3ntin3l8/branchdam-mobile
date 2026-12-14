@@ -109,6 +109,48 @@ class SyncStatusViewModelTest {
     }
 
     @Test
+    fun testCheckConnection_http401SetsNeedsRepairTrue() = runTest(testDispatcher) {
+        SyncStatusViewModel.testConnectionFn = { false }
+        SyncStatusViewModel.testConnectionDetailedFn = { "HTTP 401 Unauthorized" }
+
+        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+
+        assertTrue(
+            "checkConnection returning 401 must set needsRepair = true",
+            viewModel.uiState.value.needsRepair,
+        )
+    }
+
+    @Test
+    fun testCheckConnection_http403SetsNeedsRepairTrue() = runTest(testDispatcher) {
+        SyncStatusViewModel.testConnectionFn = { false }
+        SyncStatusViewModel.testConnectionDetailedFn = { "HTTP 403 Forbidden" }
+
+        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+
+        assertTrue(
+            "checkConnection returning 403 must set needsRepair = true",
+            viewModel.uiState.value.needsRepair,
+        )
+    }
+
+    @Test
+    fun testCheckConnection_transientFailureKeepsNeedsRepairFalse() = runTest(testDispatcher) {
+        SyncStatusViewModel.testConnectionFn = { false }
+        SyncStatusViewModel.testConnectionDetailedFn = { "Connection timed out" }
+
+        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+
+        assertFalse(
+            "transient connection failure must not set needsRepair = true",
+            viewModel.uiState.value.needsRepair,
+        )
+    }
+
+    @Test
     fun testCheckConnection_timeoutSetsIsServerReachableFalse() = runTest(testDispatcher) {
         // Synthetic hang: simulates a misconfigured server whose TCP
         // connect never returns. The withTimeoutOrNull wrapper in
@@ -263,6 +305,19 @@ class SyncStatusViewModelTest {
             engineReady = true,
         )
         assertEquals(resources().getString(R.string.sync_state_running), running.workerState)
+    }
+
+    @Test
+    fun testTransientOfflineDoesNotRequireRepair() {
+        val snapshot = SyncStatusViewModel.workerSnapshot(
+            resources = resources(),
+            state = androidx.work.WorkInfo.State.FAILED,
+            runAttemptCount = 1,
+            lastSyncTime = 0L,
+            authFailedAt = 0L,
+            engineReady = true,
+        )
+        assertFalse("transient failure without authFailedAt must not mark needsRepair", snapshot.needsRepair)
     }
 
     @Test

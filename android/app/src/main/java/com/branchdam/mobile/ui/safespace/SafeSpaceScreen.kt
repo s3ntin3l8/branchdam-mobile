@@ -18,6 +18,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.branchdam.mobile.R
+import com.branchdam.mobile.rememberIsPaired
+import com.branchdam.mobile.ui.components.ConnectionActionPrompt
 import com.branchdam.mobile.ui.components.MediaDeleteConsentEffect
 import com.branchdam.mobile.ui.components.quantityStringResource
 import com.branchdam.mobile.ui.theme.BranchDamTheme
@@ -26,9 +28,11 @@ import com.branchdam.mobile.ui.theme.BranchDamTheme
 @Composable
 fun SafeSpaceScreen(
     onNavigateBack: () -> Unit,
+    onPairDevice: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SafeSpaceViewModel = viewModel(),
 ) {
+    val paired by rememberIsPaired()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val pendingDeleteConsent by viewModel.pendingDeleteConsent.collectAsStateWithLifecycle()
 
@@ -119,11 +123,13 @@ fun SafeSpaceScreen(
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = error,
+                        ConnectionActionPrompt(
+                            message = error,
+                            onPairDevice = onPairDevice,
+                            paired = paired,
+                            outlined = true,
+                            textColor = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.padding(14.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
                         )
                     }
                 }

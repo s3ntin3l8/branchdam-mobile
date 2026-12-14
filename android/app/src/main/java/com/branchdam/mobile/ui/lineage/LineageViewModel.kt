@@ -15,6 +15,7 @@ import com.branchdam.mobile.lineage.LineageReviewBackend
 import com.branchdam.mobile.lineage.PairDetector
 import com.branchdam.mobile.observer.MediaScanner
 import com.branchdam.mobile.ui.AuditCandidate
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,6 +46,9 @@ class LineageViewModel @JvmOverloads constructor(
     private val _loadError = MutableStateFlow<String?>(null)
     val loadError: StateFlow<String?> = _loadError.asStateFlow()
 
+    private val _isEngineUnavailable = MutableStateFlow(false)
+    val isEngineUnavailable: StateFlow<Boolean> = _isEngineUnavailable.asStateFlow()
+
     /** The last confirm or reject that could not be saved, for the screen to show. */
     private val _actionError = MutableStateFlow<String?>(null)
     val actionError: StateFlow<String?> = _actionError.asStateFlow()
@@ -56,9 +60,11 @@ class LineageViewModel @JvmOverloads constructor(
     fun loadCandidates() {
         viewModelScope.launch {
             _isLoading.value = true
+            _isEngineUnavailable.value = false
+            _loadError.value = null
             try {
                 // Phase 1: Fast initial query (top 100 recent items) for <30ms initial render
-                val initialCandidates = withContext(Dispatchers.IO) {
+                val initialCandidates = withContext(ioDispatcher) {
                     val context = getApplication<Application>()
                     val images = MediaScanner.queryRecentImages(context, limit = 100)
                     val videos = MediaScanner.queryRecentVideos(context, limit = 30)
@@ -68,9 +74,10 @@ class LineageViewModel @JvmOverloads constructor(
                 _candidates.value = initialCandidates
                 _isLoading.value = false
                 _loadError.value = null
+                _isEngineUnavailable.value = false
 
                 // Phase 2: Full background scan
-                withContext(Dispatchers.IO) {
+                withContext(ioDispatcher) {
                     val context = getApplication<Application>()
                     val fullImages = MediaScanner.queryRecentImages(context, limit = 5000)
                     val fullVideos = MediaScanner.queryRecentVideos(context, limit = 1000)
@@ -97,9 +104,13 @@ class LineageViewModel @JvmOverloads constructor(
         // Without the stored decisions a rejected pair would be offered
         // again, so a failed read is an error, not an empty set.
         val decided = review.decidedPairKeys()
-            ?: throw IllegalStateException(
+        if (decided == null) {
+            _isEngineUnavailable.value = true
+            throw IllegalStateException(
                 getApplication<Application>().getString(R.string.lineage_review_unavailable),
             )
+        }
+        _isEngineUnavailable.value = false
         return pendingReview(pairs, edits, decided)
     }
 
@@ -153,6 +164,9 @@ class LineageViewModel @JvmOverloads constructor(
     companion object {
         private const val TAG = "LineageViewModel"
         private const val RELATIONSHIP = "DERIVED_FROM"
+
+        @androidx.annotation.VisibleForTesting
+        internal var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 
         /**
          * The candidates the user still has to decide: every pair and

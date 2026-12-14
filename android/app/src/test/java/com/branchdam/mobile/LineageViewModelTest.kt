@@ -1,15 +1,76 @@
-package com.branchdam.mobile
-
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
+import com.branchdam.mobile.R
 import com.branchdam.mobile.lineage.InPhoneEdit
 import com.branchdam.mobile.lineage.LineagePair
 import com.branchdam.mobile.lineage.LineageReview
 import com.branchdam.mobile.observer.MediaItem
 import com.branchdam.mobile.ui.lineage.LineageViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class LineageViewModelTest {
+
+    private val testDispatcher = StandardTestDispatcher()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+        LineageViewModel.ioDispatcher = testDispatcher
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+        LineageViewModel.ioDispatcher = Dispatchers.IO
+    }
+
+    @Test
+    fun testIsEngineUnavailable_setTrueWhenDecidedPairKeysNull() = runTest(testDispatcher) {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val backend = object : com.branchdam.mobile.lineage.LineageReviewBackend {
+            override fun decidedPairKeys(): Set<String>? = null
+            override fun confirm(parentUri: String, childUri: String, relationshipType: String, resolver: String, confidence: Double): String? = null
+            override fun reject(parentUri: String, childUri: String, relationshipType: String, resolver: String, confidence: Double): Boolean = false
+        }
+        val viewModel = LineageViewModel(app, backend)
+        advanceUntilIdle()
+
+        assertTrue(viewModel.isEngineUnavailable.value)
+        assertEquals(app.getString(R.string.lineage_review_unavailable), viewModel.loadError.value)
+    }
+
+    @Test
+    fun testIsEngineUnavailable_setFalseWhenDecidedPairKeysNonNull() = runTest(testDispatcher) {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val backend = object : com.branchdam.mobile.lineage.LineageReviewBackend {
+            override fun decidedPairKeys(): Set<String> = emptySet()
+            override fun confirm(parentUri: String, childUri: String, relationshipType: String, resolver: String, confidence: Double): String? = null
+            override fun reject(parentUri: String, childUri: String, relationshipType: String, resolver: String, confidence: Double): Boolean = false
+        }
+        val viewModel = LineageViewModel(app, backend)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.isEngineUnavailable.value)
+        assertEquals(null, viewModel.loadError.value)
+    }
 
     @Test
     fun testConvertPairToCandidate() {
