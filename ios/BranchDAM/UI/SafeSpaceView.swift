@@ -50,7 +50,7 @@ public struct SafeSpaceView: View {
                         .foregroundColor(.accentColor)
                     Text("Reclaimable Storage")
                         .font(.headline)
-                    Text("\(verifiedCount) items safely archived to Tier 3 NAS")
+                    Text("\(verifiedCount) items backed up")
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                 }
@@ -124,21 +124,73 @@ public struct SafeSpaceView: View {
         }
     }
 
-    nonisolated private static func fetchCandidates() -> (candidates: [SafeSpaceCandidate], verifiedNum: Int, resultMB: Int) {
+    struct MockCandidateAsset: Sendable {
+        let id: String
+        let estimatedSize: Int64
+        let hasPairedVideo: Bool
+        let hasAlternatePhoto: Bool
+        let hasEdit: Bool
+
+        init(id: String, estimatedSize: Int64, hasPairedVideo: Bool = false, hasAlternatePhoto: Bool = false, hasEdit: Bool = false) {
+            self.id = id
+            self.estimatedSize = estimatedSize
+            self.hasPairedVideo = hasPairedVideo
+            self.hasAlternatePhoto = hasAlternatePhoto
+            self.hasEdit = hasEdit
+        }
+    }
+
+    nonisolated static func fetchCandidates(
+        statusesProvider: (() -> [String: String]?)? = nil,
+        mockAssets: [MockCandidateAsset]? = nil
+    ) -> (candidates: [SafeSpaceCandidate], verifiedNum: Int, resultMB: Int) {
         var foundCandidates = [SafeSpaceCandidate]()
-        let fetchResult = PHAsset.fetchAssets(with: PhotoKitAssetFetch.options(for: .discovery))
+        guard let allStatuses = statusesProvider?() ?? BranchDamCoreBridge.shared.loadAllMediaStatuses() else {
+            return (candidates: [], verifiedNum: 0, resultMB: 0)
+        }
         var totalBytes: Int64 = 0
         var verifiedNum = 0
 
-        fetchResult.enumerateObjects { asset, _, _ in
-            // Same local ID the gallery reclaim marks offloaded.
-            let id = asset.localIdentifier
-            if BranchDamCoreBridge.shared.isMediaOffloaded(localID: id) {
-                let estimatedSize = Int64(asset.pixelWidth * asset.pixelHeight * 3 / 4)
+        let processAsset: (String, Int64, Bool, Bool, Bool) -> Void = { id, estimatedSize, hasPairedVideo, hasAlternatePhoto, hasEdit in
+            let metaLocalId = "ph://\(id)"
+            var primaryStatus = allStatuses[id] ?? allStatuses[metaLocalId] ?? "NOT_ENQUEUED"
+            if hasPairedVideo {
+                let pvId = AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id)
+                let pvStatus = allStatuses[pvId] ?? allStatuses["ph://\(pvId)"] ?? "NOT_ENQUEUED"
+                primaryStatus = GalleryViewModel.combinedBackupStatus(primary: primaryStatus, alternate: pvStatus)
+            }
+            let backupStatus = GalleryViewModel.effectiveBackupStatus(
+                id: id,
+                hasAlternatePhoto: hasAlternatePhoto,
+                hasEdit: hasEdit,
+                primaryStatus: primaryStatus,
+                allStatuses: allStatuses
+            )
+            let isBackedUp = backupStatus == "COMPLETED" || backupStatus == "OFFLOADED"
+
+            if isBackedUp {
                 let size = estimatedSize > 0 ? estimatedSize : Int64(5 * 1024 * 1024)
                 foundCandidates.append(SafeSpaceCandidate(localId: id, sizeBytes: size, isVerified: true))
                 totalBytes += size
                 verifiedNum += 1
+            }
+        }
+
+        if let mockAssets {
+            for mock in mockAssets {
+                processAsset(mock.id, mock.estimatedSize, mock.hasPairedVideo, mock.hasAlternatePhoto, mock.hasEdit)
+            }
+        } else {
+            let fetchResult = PHAsset.fetchAssets(with: PhotoKitAssetFetch.options(for: .discovery))
+            fetchResult.enumerateObjects { asset, _, _ in
+                let id = asset.localIdentifier
+                let resources = PHAssetResource.assetResources(for: asset)
+                let types = resources.map(\.type)
+                let hasPairedVideo = types.contains(.pairedVideo) || asset.mediaSubtypes.contains(.photoLive)
+                let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
+                let hasEdit = AssetResourcePlan.editIndex(of: types) != nil
+                let estimatedSize = Int64(asset.pixelWidth * asset.pixelHeight * 3 / 4)
+                processAsset(id, estimatedSize, hasPairedVideo, hasAlternatePhoto, hasEdit)
             }
         }
 

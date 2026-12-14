@@ -118,7 +118,7 @@
 /* Safe Space */
 "%lld MB" = "%lld MB";
 "Reclaimable Storage" = "Reclaimable Storage";
-"%lld items safely archived to Tier 3 NAS" = "%lld items safely archived to Tier 3 NAS";
+"%lld items backed up" = "%lld items backed up";
 "Storage Reclaimed" = "Storage Reclaimed";
 "Reclaiming…" = "Reclaiming…";
 "Free Up %lld MB" = "Free Up %lld MB";
