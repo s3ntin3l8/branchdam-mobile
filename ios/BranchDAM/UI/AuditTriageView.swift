@@ -417,7 +417,9 @@ public struct AuditTriageView: View {
                 Task { await viewModel.loadCandidates() }
             }
             .onChange(of: syncAuthFailedAt) {
-                Task { await viewModel.loadCandidates() }
+                if syncAuthFailedAt == 0 {
+                    Task { await viewModel.loadCandidates() }
+                }
             }
         }
     }
