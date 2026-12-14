@@ -10,11 +10,61 @@ public struct SafeSpaceView: View {
     @State private var candidateList: [SafeSpaceCandidate] = []
     @State private var keptMessage: String? = nil
 
+    @AppStorage(BranchDamKeys.serverUrl.rawValue) private var serverUrl = ""
+    @AppStorage(BranchDamKeys.pairedServerUrl.rawValue) private var pairedServerUrl = ""
+
     public init() {}
+
+    private var isPaired: Bool {
+        PairingStatus.isPaired(serverUrl: serverUrl, pairedServerUrl: pairedServerUrl)
+    }
+
+    private var isEngineReady: Bool {
+        BranchDamCoreBridge.shared.isInitialized
+    }
 
     public var body: some View {
         NavigationStack {
             VStack(spacing: 24) {
+                if !isPaired {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Pair this device", systemImage: "link.badge.plus")
+                            .font(.headline)
+                        Text("This device isn't paired with a branchDAM server yet. Pair it in Settings by scanning the server's QR code to reclaim space.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Button("Go to Settings") {
+                            NotificationCenter.default.post(name: .branchdamSwitchToSettings, object: nil)
+                        }
+                        .font(.caption.bold())
+                        .padding(.top, 2)
+                    }
+                    .padding()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(.secondarySystemBackground))
+                    .cornerRadius(12)
+                    .padding(.horizontal)
+                } else if !isEngineReady {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Re-pair this device", systemImage: "exclamationmark.triangle.fill")
+                            .font(.headline)
+                            .foregroundColor(.red)
+                        Text("The branchDAM engine is not open or credentials need re-pairing. Re-pair in Settings to verify storage candidates.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Button("Go to Settings") {
+                            NotificationCenter.default.post(name: .branchdamSwitchToSettings, object: nil)
+                        }
+                        .font(.caption.bold())
+                        .padding(.top, 2)
+                    }
+                    .padding()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(.secondarySystemBackground))
+                    .cornerRadius(12)
+                    .padding(.horizontal)
+                }
+
                 VStack(spacing: 8) {
                     Text("\(reclaimableMB) MB")
                         .font(.system(size: 48, weight: .bold, design: .rounded))
