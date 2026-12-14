@@ -50,7 +50,7 @@ public struct SafeSpaceView: View {
                         .foregroundColor(.accentColor)
                     Text("Reclaimable Storage")
                         .font(.headline)
-                    Text("\(verifiedCount) items safely archived to Tier 3 NAS")
+                    Text("\(verifiedCount) items backed up")
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                 }
@@ -124,21 +124,41 @@ public struct SafeSpaceView: View {
         }
     }
 
-    nonisolated private static func fetchCandidates() -> (candidates: [SafeSpaceCandidate], verifiedNum: Int, resultMB: Int) {
+    nonisolated static func fetchCandidates(
+        statusesProvider: (() -> [String: String])? = nil,
+        offloadedChecker: ((String) -> Bool)? = nil,
+        mockAssets: [(id: String, estimatedSize: Int64)]? = nil
+    ) -> (candidates: [SafeSpaceCandidate], verifiedNum: Int, resultMB: Int) {
         var foundCandidates = [SafeSpaceCandidate]()
-        let fetchResult = PHAsset.fetchAssets(with: PhotoKitAssetFetch.options(for: .discovery))
+        let allStatuses = statusesProvider?() ?? BranchDamCoreBridge.shared.getAllMediaStatuses()
+        let checkOffloaded = offloadedChecker ?? { BranchDamCoreBridge.shared.isMediaOffloaded(localID: $0) }
         var totalBytes: Int64 = 0
         var verifiedNum = 0
 
-        fetchResult.enumerateObjects { asset, _, _ in
-            // Same local ID the gallery reclaim marks offloaded.
-            let id = asset.localIdentifier
-            if BranchDamCoreBridge.shared.isMediaOffloaded(localID: id) {
-                let estimatedSize = Int64(asset.pixelWidth * asset.pixelHeight * 3 / 4)
+        let processAsset: (String, Int64) -> Void = { id, estimatedSize in
+            let metaLocalId = "ph://\(id)"
+            let primaryStatus = allStatuses[id] ?? allStatuses[metaLocalId] ?? "NOT_ENQUEUED"
+            let isOffloaded = primaryStatus == "OFFLOADED" || checkOffloaded(id)
+            let isBackedUp = primaryStatus == "COMPLETED" || isOffloaded
+
+            if isBackedUp {
                 let size = estimatedSize > 0 ? estimatedSize : Int64(5 * 1024 * 1024)
                 foundCandidates.append(SafeSpaceCandidate(localId: id, sizeBytes: size, isVerified: true))
                 totalBytes += size
                 verifiedNum += 1
+            }
+        }
+
+        if let mockAssets {
+            for mock in mockAssets {
+                processAsset(mock.id, mock.estimatedSize)
+            }
+        } else {
+            let fetchResult = PHAsset.fetchAssets(with: PhotoKitAssetFetch.options(for: .discovery))
+            fetchResult.enumerateObjects { asset, _, _ in
+                let id = asset.localIdentifier
+                let estimatedSize = Int64(asset.pixelWidth * asset.pixelHeight * 3 / 4)
+                processAsset(id, estimatedSize)
             }
         }
 

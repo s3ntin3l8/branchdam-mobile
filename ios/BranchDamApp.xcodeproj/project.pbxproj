@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		D1000101 /* SyncStatusViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2000101 /* SyncStatusViewModelTests.swift */; };
+		11ADCA9B3051CD4700D4BB7D /* SafeSpaceCandidatesFetchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11ADCA9A3051CD4700D4BB7D /* SafeSpaceCandidatesFetchTests.swift */; };
 		C1000101 /* LineageViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2000101 /* LineageViewModelTests.swift */; };
 		B1000001 /* GalleryDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000001 /* GalleryDetailView.swift */; };
 		B1000002 /* VisualLineageComparisonView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000002 /* VisualLineageComparisonView.swift */; };
@@ -108,6 +109,7 @@
 
 /* Begin PBXFileReference section */
 		D2000101 /* SyncStatusViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncStatusViewModelTests.swift; sourceTree = "<group>"; };
+		11ADCA9A3051CD4700D4BB7D /* SafeSpaceCandidatesFetchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafeSpaceCandidatesFetchTests.swift; sourceTree = "<group>"; };
 		C2000101 /* LineageViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LineageViewModelTests.swift; sourceTree = "<group>"; };
 		B2000001 /* GalleryDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryDetailView.swift; sourceTree = "<group>"; };
 		B2000002 /* VisualLineageComparisonView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisualLineageComparisonView.swift; sourceTree = "<group>"; };
@@ -351,6 +353,7 @@
 				B2000101 /* GalleryViewModelTests.swift */,
 				C2000101 /* LineageViewModelTests.swift */,
 				D2000101 /* SyncStatusViewModelTests.swift */,
+				11ADCA9A3051CD4700D4BB7D /* SafeSpaceCandidatesFetchTests.swift */,
 			);
 			path = BranchDAMTests;
 			sourceTree = "<group>";
@@ -518,6 +521,7 @@
 				A1000116 /* PairingControllerTests.swift in Sources */,
 				A1000117 /* RunningTimeWait.swift in Sources */,
 				A1000118 /* RunningTimeWaitTests.swift in Sources */,
+				11ADCA9B3051CD4700D4BB7D /* SafeSpaceCandidatesFetchTests.swift in Sources */,
 				A100010F /* BackgroundSyncManagerCancelTests.swift in Sources */,
 				A1000110 /* AppleSafeSpaceManagerEligibleTests.swift in Sources */,
 				A1000111 /* PhotoKitObserverSerialTests.swift in Sources */,
