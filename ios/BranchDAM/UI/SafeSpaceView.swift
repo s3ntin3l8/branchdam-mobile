@@ -28,41 +28,19 @@ public struct SafeSpaceView: View {
         NavigationStack {
             VStack(spacing: 24) {
                 if !isPaired {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label("Pair this device", systemImage: "link.badge.plus")
-                            .font(.headline)
-                        Text("This device isn't paired with a branchDAM server yet. Pair it in Settings by scanning the server's QR code to reclaim space.")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                        Button("Go to Settings") {
-                            NotificationCenter.default.post(name: .branchdamSwitchToSettings, object: nil)
-                        }
-                        .font(.caption.bold())
-                        .padding(.top, 2)
-                    }
-                    .padding()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(.secondarySystemBackground))
-                    .cornerRadius(12)
+                    PairingPromptCard(
+                        title: "Pair this device",
+                        message: "This device isn't paired with a branchDAM server yet. Pair it in Settings by scanning the server's QR code to reclaim space.",
+                        systemImage: "link.badge.plus"
+                    )
                     .padding(.horizontal)
                 } else if needsRepair {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label("Re-pair this device", systemImage: "exclamationmark.triangle.fill")
-                            .font(.headline)
-                            .foregroundColor(.red)
-                        Text("The server rejected this device's credentials. Pair again with a new QR code in Settings to resume reclaiming space.")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                        Button("Go to Settings") {
-                            NotificationCenter.default.post(name: .branchdamSwitchToSettings, object: nil)
-                        }
-                        .font(.caption.bold())
-                        .padding(.top, 2)
-                    }
-                    .padding()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(.secondarySystemBackground))
-                    .cornerRadius(12)
+                    PairingPromptCard(
+                        title: "Re-pair this device",
+                        message: "The server rejected this device's credentials. Pair again with a new QR code in Settings to resume reclaiming space.",
+                        systemImage: "exclamationmark.triangle.fill",
+                        titleColor: .red
+                    )
                     .padding(.horizontal)
                 }
 

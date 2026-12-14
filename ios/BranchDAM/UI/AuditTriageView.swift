@@ -412,6 +412,9 @@ public struct AuditTriageView: View {
             .task {
                 await viewModel.loadCandidates()
             }
+            .onChange(of: pairedServerUrl) {
+                Task { await viewModel.loadCandidates() }
+            }
         }
     }
 

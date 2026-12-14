@@ -1,5 +1,45 @@
 import SwiftUI
 
+/// Shared prompt card shown when a device is unpaired or requires re-pairing.
+public struct PairingPromptCard: View {
+    public let title: LocalizedStringKey
+    public let message: LocalizedStringKey
+    public let systemImage: String
+    public let titleColor: Color
+
+    public init(
+        title: LocalizedStringKey,
+        message: LocalizedStringKey,
+        systemImage: String = "link.badge.plus",
+        titleColor: Color = .primary
+    ) {
+        self.title = title
+        self.message = message
+        self.systemImage = systemImage
+        self.titleColor = titleColor
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(title, systemImage: systemImage)
+                .font(.headline)
+                .foregroundColor(titleColor)
+            Text(message)
+                .font(.caption)
+                .foregroundColor(.secondary)
+            Button("Go to Settings") {
+                NotificationCenter.default.post(name: .branchdamSwitchToSettings, object: nil)
+            }
+            .font(.caption.bold())
+            .padding(.top, 2)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemBackground))
+        .cornerRadius(12)
+    }
+}
+
 extension Notification.Name {
     static let branchdamSwitchToSettings = Notification.Name("com.branchdam.mobile.switchToSettings")
 }
@@ -206,42 +246,20 @@ public struct SyncStatusView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     if !isPaired {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label("Pair this device", systemImage: "link.badge.plus")
-                                .font(.headline)
-                            Text("This device isn't paired with a branchDAM server yet. Pair it in Settings by scanning the server's QR code to start syncing.")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                            Button("Go to Settings") {
-                                NotificationCenter.default.post(name: .branchdamSwitchToSettings, object: nil)
-                            }
-                            .font(.caption.bold())
-                            .padding(.top, 2)
-                        }
-                        .padding()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(.secondarySystemBackground))
-                        .cornerRadius(12)
+                        PairingPromptCard(
+                            title: "Pair this device",
+                            message: "This device isn't paired with a branchDAM server yet. Pair it in Settings by scanning the server's QR code to start syncing.",
+                            systemImage: "link.badge.plus"
+                        )
                     }
 
                     if viewModel.needsRepair {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label("Re-pair this device", systemImage: "exclamationmark.triangle.fill")
-                                .font(.headline)
-                                .foregroundColor(.red)
-                            Text("The server rejected this device's credentials. Pair again with a new QR code in Settings to resume syncing.")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                            Button("Go to Settings") {
-                                NotificationCenter.default.post(name: .branchdamSwitchToSettings, object: nil)
-                            }
-                            .font(.caption.bold())
-                            .padding(.top, 2)
-                        }
-                        .padding()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(.secondarySystemBackground))
-                        .cornerRadius(12)
+                        PairingPromptCard(
+                            title: "Re-pair this device",
+                            message: "The server rejected this device's credentials. Pair again with a new QR code in Settings to resume syncing.",
+                            systemImage: "exclamationmark.triangle.fill",
+                            titleColor: .red
+                        )
                     }
 
                     // Engine / Connection Status Card
