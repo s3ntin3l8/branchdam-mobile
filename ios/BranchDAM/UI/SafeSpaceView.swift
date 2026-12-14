@@ -12,6 +12,7 @@ public struct SafeSpaceView: View {
 
     @AppStorage(BranchDamKeys.serverUrl.rawValue) private var serverUrl = ""
     @AppStorage(BranchDamKeys.pairedServerUrl.rawValue) private var pairedServerUrl = ""
+    @AppStorage(BranchDamKeys.syncAuthFailedAt.rawValue) private var syncAuthFailedAt: Double = 0
 
     public init() {}
 
@@ -19,8 +20,8 @@ public struct SafeSpaceView: View {
         PairingStatus.isPaired(serverUrl: serverUrl, pairedServerUrl: pairedServerUrl)
     }
 
-    private var isEngineReady: Bool {
-        BranchDamCoreBridge.shared.isInitialized
+    private var needsRepair: Bool {
+        syncAuthFailedAt > 0
     }
 
     public var body: some View {
@@ -44,12 +45,12 @@ public struct SafeSpaceView: View {
                     .background(Color(.secondarySystemBackground))
                     .cornerRadius(12)
                     .padding(.horizontal)
-                } else if !isEngineReady {
+                } else if needsRepair {
                     VStack(alignment: .leading, spacing: 8) {
                         Label("Re-pair this device", systemImage: "exclamationmark.triangle.fill")
                             .font(.headline)
                             .foregroundColor(.red)
-                        Text("The branchDAM engine is not open or credentials need re-pairing. Re-pair in Settings to verify storage candidates.")
+                        Text("The server rejected this device's credentials. Pair again with a new QR code in Settings to resume reclaiming space.")
                             .font(.caption)
                             .foregroundColor(.secondary)
                         Button("Go to Settings") {

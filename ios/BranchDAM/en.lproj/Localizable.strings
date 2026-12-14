@@ -252,10 +252,11 @@
 "Re-pair this device" = "Re-pair this device";
 "The server rejected this device's credentials. Pair again with a new QR code in Settings to resume syncing." = "The server rejected this device's credentials. Pair again with a new QR code in Settings to resume syncing.";
 
-/* Lineage review (LineageViewModel) */
+/* Lineage review (LineageViewModel, AuditTriageView) */
 "Failed to confirm lineage pair (engine unavailable)" = "Failed to confirm lineage pair (engine unavailable)";
 "Failed to reject lineage pair (engine unavailable)" = "Failed to reject lineage pair (engine unavailable)";
 "Lineage review is unavailable: the engine is not open." = "Lineage review is unavailable: the engine is not open.";
+"Lineage Review Unavailable" = "Lineage Review Unavailable";
 
 /* Import confirmation notification (AppleCameraRollImportNotifier) */
 "New Photos Detected" = "New Photos Detected";
@@ -264,9 +265,11 @@
 "Later" = "Later";
 "Skip" = "Skip";
 
-/* Not-paired prompts (SyncStatusView, AuditTriageView) and pairing result (PairingResult) */
+/* Not-paired prompts (SyncStatusView, AuditTriageView, SafeSpaceView) and pairing result (PairingResult) */
 "Pair this device" = "Pair this device";
 "This device isn't paired with a branchDAM server yet. Pair it in Settings by scanning the server's QR code to start syncing." = "This device isn't paired with a branchDAM server yet. Pair it in Settings by scanning the server's QR code to start syncing.";
+"This device isn't paired with a branchDAM server yet. Pair it in Settings by scanning the server's QR code to reclaim space." = "This device isn't paired with a branchDAM server yet. Pair it in Settings by scanning the server's QR code to reclaim space.";
+"The server rejected this device's credentials. Pair again with a new QR code in Settings to resume reclaiming space." = "The server rejected this device's credentials. Pair again with a new QR code in Settings to resume reclaiming space.";
 "This device isn't paired" = "This device isn't paired";
 "Pair it with a branchDAM server to detect and review RAW+JPEG pairs and edits." = "Pair it with a branchDAM server to detect and review RAW+JPEG pairs and edits.";
 "Could not open the engine with these settings." = "Could not open the engine with these settings.";
