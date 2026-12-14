@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.7.18](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.17...branchdam-mobile-v0.7.18) (2026-12-14)
+
+
+### Bug Fixes
+
+* **android:** replace raw "engine is not open" message with user-directed pairing prompt ([#412](https://github.com/s3ntin3l8/branchdam-mobile/issues/412)) ([64eea5f](https://github.com/s3ntin3l8/branchdam-mobile/commit/64eea5fade16381ad4e639e02a75e23a270aa016))
+* **engine:** accept a deduplicated upload whose BLAKE3 differs from the one sent ([#408](https://github.com/s3ntin3l8/branchdam-mobile/issues/408)) ([71f2e72](https://github.com/s3ntin3l8/branchdam-mobile/commit/71f2e72dbdd849d8d3d3a6b584fcba27a2dd7d19))
+* **ios:** extract PairingPromptCard and observe syncAuthFailedAt in SafeSpaceView ([#415](https://github.com/s3ntin3l8/branchdam-mobile/issues/415)) ([4fcc180](https://github.com/s3ntin3l8/branchdam-mobile/commit/4fcc1802d6d5f47b11c45707e01d3b8528984d5b))
+* **ios:** list backed-up assets in the Safe Space tab ([#416](https://github.com/s3ntin3l8/branchdam-mobile/issues/416)) ([79870d8](https://github.com/s3ntin3l8/branchdam-mobile/commit/79870d8cdd63e88553c2890a9d3defacd13d8fc9))
+* **ios:** replace raw "engine is not open" error with user-directed pairing prompt ([#413](https://github.com/s3ntin3l8/branchdam-mobile/issues/413)) ([7748d48](https://github.com/s3ntin3l8/branchdam-mobile/commit/7748d4888a804694a34d7875880b5de0cc30edbb))
+
 ## [0.7.17](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.16...branchdam-mobile-v0.7.17) (2026-12-09)
 
 
