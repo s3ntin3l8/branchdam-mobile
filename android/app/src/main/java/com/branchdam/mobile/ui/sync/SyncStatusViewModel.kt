@@ -33,12 +33,16 @@ data class SyncStatusUiState(
     val workerState: String = "Idle",
     val pendingUploadsCount: Long = 0L,
     val activeUploadProgress: ActiveUploadProgress? = null,
+    val workerNeedsRepair: Boolean = false,
+    val connectionAuthFailed: Boolean = false,
+) {
     /**
      * The last sync was refused because the server rejected this
-     * device's credentials (core AUTH_FAILED): the user must re-pair.
+     * device's credentials (core AUTH_FAILED), or the connection check
+     * returned an auth failure (401/403): the user must re-pair.
      */
-    val needsRepair: Boolean = false,
-)
+    val needsRepair: Boolean get() = workerNeedsRepair || connectionAuthFailed
+}
 
 typealias TestConnectionFn = suspend () -> Boolean
 typealias TestConnectionDetailedFn = suspend () -> String?
@@ -130,7 +134,7 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                         lastSyncTime = snapshot.lastSyncTime,
                         workerState = snapshot.workerState,
                         pendingUploadsCount = pendingUploads,
-                        needsRepair = snapshot.needsRepair,
+                        workerNeedsRepair = snapshot.needsRepair,
                     )
                 }
                 if (isSyncing) {
@@ -176,7 +180,7 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                 current.copy(
                     isServerReachable = isReachable,
                     connectionError = formattedError,
-                    needsRepair = current.needsRepair || isAuthError,
+                    connectionAuthFailed = isAuthError,
                 )
             }
         }
@@ -192,7 +196,7 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                     isConnected = EngineHolder.isInitialized(),
                     lastSyncTime = prefs.getLong(BranchDamKeys.LAST_SYNC_TIME, 0L),
                     pendingUploadsCount = pendingUploads,
-                    needsRepair = prefs.getLong(BranchDamKeys.SYNC_AUTH_FAILED_AT, 0L) > 0L,
+                    workerNeedsRepair = prefs.getLong(BranchDamKeys.SYNC_AUTH_FAILED_AT, 0L) > 0L,
                 )
             }
         }

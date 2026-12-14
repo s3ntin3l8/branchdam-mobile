@@ -15,6 +15,7 @@ import com.branchdam.mobile.lineage.LineageReviewBackend
 import com.branchdam.mobile.lineage.PairDetector
 import com.branchdam.mobile.observer.MediaScanner
 import com.branchdam.mobile.ui.AuditCandidate
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -59,9 +60,11 @@ class LineageViewModel @JvmOverloads constructor(
     fun loadCandidates() {
         viewModelScope.launch {
             _isLoading.value = true
+            _isEngineUnavailable.value = false
+            _loadError.value = null
             try {
                 // Phase 1: Fast initial query (top 100 recent items) for <30ms initial render
-                val initialCandidates = withContext(Dispatchers.IO) {
+                val initialCandidates = withContext(ioDispatcher) {
                     val context = getApplication<Application>()
                     val images = MediaScanner.queryRecentImages(context, limit = 100)
                     val videos = MediaScanner.queryRecentVideos(context, limit = 30)
@@ -74,7 +77,7 @@ class LineageViewModel @JvmOverloads constructor(
                 _isEngineUnavailable.value = false
 
                 // Phase 2: Full background scan
-                withContext(Dispatchers.IO) {
+                withContext(ioDispatcher) {
                     val context = getApplication<Application>()
                     val fullImages = MediaScanner.queryRecentImages(context, limit = 5000)
                     val fullVideos = MediaScanner.queryRecentVideos(context, limit = 1000)
@@ -161,6 +164,9 @@ class LineageViewModel @JvmOverloads constructor(
     companion object {
         private const val TAG = "LineageViewModel"
         private const val RELATIONSHIP = "DERIVED_FROM"
+
+        @androidx.annotation.VisibleForTesting
+        internal var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 
         /**
          * The candidates the user still has to decide: every pair and

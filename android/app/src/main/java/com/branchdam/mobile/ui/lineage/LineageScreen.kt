@@ -25,6 +25,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.branchdam.mobile.R
 import com.branchdam.mobile.rememberIsPaired
 import com.branchdam.mobile.ui.AuditQueueScreen
+import com.branchdam.mobile.ui.components.ConnectionActionPrompt
 import com.branchdam.mobile.ui.theme.BranchDamTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -165,7 +166,7 @@ private fun LineageContent(
                 modifier = modifier.fillMaxSize().padding(16.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                com.branchdam.mobile.ui.components.ConnectionActionPrompt(
+                ConnectionActionPrompt(
                     message = stringResource(R.string.unpaired_lineage_body),
                     onPairDevice = onPairDevice,
                     paired = false,

@@ -19,6 +19,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.branchdam.mobile.R
 import com.branchdam.mobile.rememberIsPaired
+import com.branchdam.mobile.ui.components.ConnectionActionPrompt
 import com.branchdam.mobile.ui.components.MediaDeleteConsentEffect
 import com.branchdam.mobile.ui.components.quantityStringResource
 import com.branchdam.mobile.ui.theme.BranchDamTheme
@@ -122,11 +123,12 @@ fun SafeSpaceScreen(
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        com.branchdam.mobile.ui.components.ConnectionActionPrompt(
+                        ConnectionActionPrompt(
                             message = error,
                             onPairDevice = onPairDevice,
                             paired = paired,
                             outlined = true,
+                            textColor = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.padding(14.dp),
                         )
                     }
