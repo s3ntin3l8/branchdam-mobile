@@ -124,15 +124,17 @@ public struct SafeSpaceView: View {
         }
     }
 
-    public struct MockCandidateAsset: Sendable {
-        public let id: String
-        public let estimatedSize: Int64
-        public let hasAlternatePhoto: Bool
-        public let hasEdit: Bool
+    struct MockCandidateAsset: Sendable {
+        let id: String
+        let estimatedSize: Int64
+        let hasPairedVideo: Bool
+        let hasAlternatePhoto: Bool
+        let hasEdit: Bool
 
-        public init(id: String, estimatedSize: Int64, hasAlternatePhoto: Bool = false, hasEdit: Bool = false) {
+        init(id: String, estimatedSize: Int64, hasPairedVideo: Bool = false, hasAlternatePhoto: Bool = false, hasEdit: Bool = false) {
             self.id = id
             self.estimatedSize = estimatedSize
+            self.hasPairedVideo = hasPairedVideo
             self.hasAlternatePhoto = hasAlternatePhoto
             self.hasEdit = hasEdit
         }
@@ -147,9 +149,14 @@ public struct SafeSpaceView: View {
         var totalBytes: Int64 = 0
         var verifiedNum = 0
 
-        let processAsset: (String, Int64, Bool, Bool) -> Void = { id, estimatedSize, hasAlternatePhoto, hasEdit in
+        let processAsset: (String, Int64, Bool, Bool, Bool) -> Void = { id, estimatedSize, hasPairedVideo, hasAlternatePhoto, hasEdit in
             let metaLocalId = "ph://\(id)"
-            let primaryStatus = allStatuses[id] ?? allStatuses[metaLocalId] ?? "NOT_ENQUEUED"
+            var primaryStatus = allStatuses[id] ?? allStatuses[metaLocalId] ?? "NOT_ENQUEUED"
+            if hasPairedVideo {
+                let pvId = AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id)
+                let pvStatus = allStatuses[pvId] ?? allStatuses["ph://\(pvId)"] ?? "NOT_ENQUEUED"
+                primaryStatus = GalleryViewModel.combinedBackupStatus(primary: primaryStatus, alternate: pvStatus)
+            }
             let backupStatus = GalleryViewModel.effectiveBackupStatus(
                 id: id,
                 hasAlternatePhoto: hasAlternatePhoto,
@@ -169,7 +176,7 @@ public struct SafeSpaceView: View {
 
         if let mockAssets {
             for mock in mockAssets {
-                processAsset(mock.id, mock.estimatedSize, mock.hasAlternatePhoto, mock.hasEdit)
+                processAsset(mock.id, mock.estimatedSize, mock.hasPairedVideo, mock.hasAlternatePhoto, mock.hasEdit)
             }
         } else {
             let fetchResult = PHAsset.fetchAssets(with: PhotoKitAssetFetch.options(for: .discovery))
@@ -177,10 +184,11 @@ public struct SafeSpaceView: View {
                 let id = asset.localIdentifier
                 let resources = PHAssetResource.assetResources(for: asset)
                 let types = resources.map(\.type)
+                let hasPairedVideo = types.contains(.pairedVideo) || asset.mediaSubtypes.contains(.photoLive)
                 let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
                 let hasEdit = AssetResourcePlan.editIndex(of: types) != nil
                 let estimatedSize = Int64(asset.pixelWidth * asset.pixelHeight * 3 / 4)
-                processAsset(id, estimatedSize, hasAlternatePhoto, hasEdit)
+                processAsset(id, estimatedSize, hasPairedVideo, hasAlternatePhoto, hasEdit)
             }
         }
 

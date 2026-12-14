@@ -68,4 +68,27 @@ final class SafeSpaceCandidatesFetchTests: XCTestCase {
         XCTAssertEqual(verifiedNum, 1)
         XCTAssertEqual(resultMB, Int(20_000_000 / (1024 * 1024)))
     }
+
+    func testFetchCandidatesRequiresLivePhotoPairedVideoToBeCompleted() {
+        let pvId = AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: "live-photo-pending")
+        let statuses: [String: String] = [
+            "live-photo-pending": "COMPLETED",
+            pvId: "PENDING",
+            "live-photo-done": "COMPLETED",
+            AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: "live-photo-done"): "COMPLETED"
+        ]
+        let mockAssets: [SafeSpaceView.MockCandidateAsset] = [
+            SafeSpaceView.MockCandidateAsset(id: "live-photo-pending", estimatedSize: 25_000_000, hasPairedVideo: true),
+            SafeSpaceView.MockCandidateAsset(id: "live-photo-done", estimatedSize: 35_000_000, hasPairedVideo: true)
+        ]
+
+        let (candidates, verifiedNum, resultMB) = SafeSpaceView.fetchCandidates(
+            statusesProvider: { statuses },
+            mockAssets: mockAssets
+        )
+
+        XCTAssertEqual(candidates.map(\.localId), ["live-photo-done"], "Live Photo with pending paired video must not be listed until video is completed")
+        XCTAssertEqual(verifiedNum, 1)
+        XCTAssertEqual(resultMB, Int(35_000_000 / (1024 * 1024)))
+    }
 }
