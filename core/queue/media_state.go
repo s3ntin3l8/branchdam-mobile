@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // RecordLocalMedia upserts local capture state indexed by local MediaStore
@@ -315,115 +316,139 @@ func (q *Queue) GetAllMediaStatuses() (map[string]string, error) {
 }
 
 // GetServerAssets returns all server-backed media assets recorded in queue.db
-// (status COMPLETED/OFFLOADED or non-empty node_uuid).
+// (status COMPLETED or non-empty node_uuid / is_offloaded). Merges local_media_state
+// and upload_queue entries on blake3_hash / node_uuid so each server asset yields
+// a single deduplicated row with its content URI / local ID intact.
 func (q *Queue) GetServerAssets() ([]ServerAssetRow, error) {
 	q.mu.RLock()
 	defer q.mu.RUnlock()
 
 	itemsMap := make(map[string]*ServerAssetRow)
+	var orderedKeys []string
 
-	// 1. Query upload_queue for completed or offloaded upload items
-	rows, err := q.db.Query(`
+	// 1. Query local_media_state for assets with a node_uuid, offloaded flag, or hash
+	rowsState, err := q.db.Query(`
+	SELECT local_id, node_uuid, blake3_hash, lifecycle_state, is_offloaded, size_bytes, created_at_unix, modified_unix
+	FROM local_media_state
+	WHERE is_offloaded = 1 OR node_uuid != '' OR blake3_hash != ''
+	ORDER BY modified_unix ASC, created_at_unix ASC
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("query local media state for server assets failed: %w", err)
+	}
+	for rowsState.Next() {
+		var localID, nodeUUID, blake3Hash, lifecycleState string
+		var isOffloadedInt int
+		var sizeBytes, createdAtUnix, modifiedUnix int64
+		if err := rowsState.Scan(&localID, &nodeUUID, &blake3Hash, &lifecycleState, &isOffloadedInt, &sizeBytes, &createdAtUnix, &modifiedUnix); err != nil {
+			rowsState.Close()
+			return nil, fmt.Errorf("read local media state server assets failed: %w", err)
+		}
+		key := blake3Hash
+		if key == "" {
+			key = nodeUUID
+		}
+		if key == "" {
+			key = localID
+		}
+		if key != "" {
+			capturedAt := modifiedUnix
+			if capturedAt <= 0 {
+				capturedAt = createdAtUnix
+			}
+			if _, exists := itemsMap[key]; !exists {
+				orderedKeys = append(orderedKeys, key)
+			}
+			itemsMap[key] = &ServerAssetRow{
+				LocalID:        localID,
+				NodeUUID:       nodeUUID,
+				Blake3Hash:     blake3Hash,
+				Filename:       localID,
+				SizeBytes:      sizeBytes,
+				CapturedAtUnix: capturedAt,
+				IsOffloaded:    isOffloadedInt == 1,
+				LifecycleState: lifecycleState,
+			}
+		}
+	}
+	if err := rowsState.Err(); err != nil {
+		rowsState.Close()
+		return nil, fmt.Errorf("read local media state server assets failed: %w", err)
+	}
+	rowsState.Close()
+
+	// 2. Query upload_queue for completed or node-associated upload items and merge
+	rowsUpload, err := q.db.Query(`
 	SELECT local_path, node_uuid, blake3_hash, target_filename, size_bytes, captured_at_unix, status
 	FROM upload_queue
-	WHERE status = 'COMPLETED' OR status = 'OFFLOADED' OR node_uuid != ''
+	WHERE status = 'COMPLETED' OR node_uuid != ''
 	ORDER BY captured_at_unix ASC, id ASC
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("query upload queue for server assets failed: %w", err)
 	}
-	for rows.Next() {
+	for rowsUpload.Next() {
 		var localPath, nodeUUID, blake3Hash, filename, statusStr string
 		var sizeBytes, capturedAtUnix int64
-		if err := rows.Scan(&localPath, &nodeUUID, &blake3Hash, &filename, &sizeBytes, &capturedAtUnix, &statusStr); err != nil {
-			rows.Close()
+		if err := rowsUpload.Scan(&localPath, &nodeUUID, &blake3Hash, &filename, &sizeBytes, &capturedAtUnix, &statusStr); err != nil {
+			rowsUpload.Close()
 			return nil, fmt.Errorf("read upload queue server assets failed: %w", err)
 		}
-		key := localPath
-		if key == "" {
-			key = blake3Hash
-		}
+		key := blake3Hash
 		if key == "" {
 			key = nodeUUID
 		}
+		if key == "" {
+			key = localPath
+		}
 		if key != "" {
-			itemsMap[key] = &ServerAssetRow{
-				LocalID:        localPath,
-				NodeUUID:       nodeUUID,
-				Blake3Hash:     blake3Hash,
-				Filename:       filename,
-				SizeBytes:      sizeBytes,
-				CapturedAtUnix: capturedAtUnix,
-				IsOffloaded:    statusStr == "OFFLOADED",
-				LifecycleState: "ACTIVE",
+			item, exists := itemsMap[key]
+			if !exists {
+				orderedKeys = append(orderedKeys, key)
+				item = &ServerAssetRow{
+					LocalID:        localPath,
+					NodeUUID:       nodeUUID,
+					Blake3Hash:     blake3Hash,
+					Filename:       filename,
+					SizeBytes:      sizeBytes,
+					CapturedAtUnix: capturedAtUnix,
+					IsOffloaded:    false,
+					LifecycleState: "ACTIVE",
+				}
+				itemsMap[key] = item
+			} else {
+				if nodeUUID != "" {
+					item.NodeUUID = nodeUUID
+				}
+				if blake3Hash != "" && item.Blake3Hash == "" {
+					item.Blake3Hash = blake3Hash
+				}
+				if filename != "" {
+					item.Filename = filename
+				}
+				if sizeBytes > 0 && item.SizeBytes == 0 {
+					item.SizeBytes = sizeBytes
+				}
+				if capturedAtUnix > 0 && item.CapturedAtUnix == 0 {
+					item.CapturedAtUnix = capturedAtUnix
+				}
+				if strings.HasPrefix(localPath, "content://") && (item.LocalID == "" || !strings.HasPrefix(item.LocalID, "content://")) {
+					item.LocalID = localPath
+				}
 			}
 		}
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
+	if err := rowsUpload.Err(); err != nil {
+		rowsUpload.Close()
 		return nil, fmt.Errorf("read upload queue server assets failed: %w", err)
 	}
-	rows.Close()
+	rowsUpload.Close()
 
-	// 2. Query local_media_state for offloaded/node_uuid mapped assets
-	rowsState, err := q.db.Query(`
-	SELECT local_id, node_uuid, blake3_hash, lifecycle_state, is_offloaded, size_bytes, created_at_unix, modified_unix
-	FROM local_media_state
-	WHERE is_offloaded = 1 OR node_uuid != ''
-	`)
-	if err == nil {
-		for rowsState.Next() {
-			var localID, nodeUUID, blake3Hash, lifecycleState string
-			var isOffloadedInt int
-			var sizeBytes, createdAtUnix, modifiedUnix int64
-			if err := rowsState.Scan(&localID, &nodeUUID, &blake3Hash, &lifecycleState, &isOffloadedInt, &sizeBytes, &createdAtUnix, &modifiedUnix); err == nil {
-				key := localID
-				if key == "" {
-					key = blake3Hash
-				}
-				if key == "" {
-					key = nodeUUID
-				}
-				if key != "" {
-					item, exists := itemsMap[key]
-					if !exists {
-						item = &ServerAssetRow{
-							LocalID:        localID,
-							NodeUUID:       nodeUUID,
-							Blake3Hash:     blake3Hash,
-							Filename:       localID,
-							SizeBytes:      sizeBytes,
-							CapturedAtUnix: modifiedUnix,
-							IsOffloaded:    isOffloadedInt == 1,
-							LifecycleState: lifecycleState,
-						}
-						if item.CapturedAtUnix == 0 {
-							item.CapturedAtUnix = createdAtUnix
-						}
-						itemsMap[key] = item
-					} else {
-						if nodeUUID != "" {
-							item.NodeUUID = nodeUUID
-						}
-						if blake3Hash != "" {
-							item.Blake3Hash = blake3Hash
-						}
-						if isOffloadedInt == 1 {
-							item.IsOffloaded = true
-						}
-						if lifecycleState != "" {
-							item.LifecycleState = lifecycleState
-						}
-					}
-				}
-			}
+	out := make([]ServerAssetRow, 0, len(orderedKeys))
+	for _, key := range orderedKeys {
+		if item, ok := itemsMap[key]; ok {
+			out = append(out, *item)
 		}
-		rowsState.Close()
-	}
-
-	out := make([]ServerAssetRow, 0, len(itemsMap))
-	for _, item := range itemsMap {
-		out = append(out, *item)
 	}
 	return out, nil
 }

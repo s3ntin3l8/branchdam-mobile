@@ -38,7 +38,8 @@ fun ServerGalleryDetailScreen(
     viewModel: ServerGalleryViewModel = viewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val item = uiState.items.find { it.nodeUuid == nodeUuid } ?: uiState.filteredItems.find { it.nodeUuid == nodeUuid }
+    val item = uiState.items.find { it.nodeUuid == nodeUuid || it.blake3Hash == nodeUuid || it.localId == nodeUuid }
+        ?: uiState.filteredItems.find { it.nodeUuid == nodeUuid || it.blake3Hash == nodeUuid || it.localId == nodeUuid }
     val context = LocalContext.current
 
     Scaffold(

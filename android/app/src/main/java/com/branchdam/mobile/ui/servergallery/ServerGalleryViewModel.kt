@@ -77,7 +77,8 @@ class ServerGalleryViewModel @JvmOverloads constructor(
 
                 val mappedItems = serverAssets.map { asset ->
                     val uri = findLocalUri(asset.localId, localMediaStoreUris)
-                    val hasLocalCopy = !asset.isOffloaded && uri != null
+                    val isOffloaded = asset.isOffloaded || (asset.localId.startsWith("content://") && uri == null)
+                    val hasLocalCopy = !isOffloaded && uri != null
                     ServerAssetItem(
                         nodeUuid = asset.nodeUuid.ifEmpty { asset.blake3Hash },
                         localId = asset.localId,
@@ -85,7 +86,7 @@ class ServerGalleryViewModel @JvmOverloads constructor(
                         filename = asset.filename.ifEmpty { "Asset_${asset.blake3Hash.take(8)}" },
                         sizeBytes = asset.sizeBytes,
                         capturedAtUnix = asset.capturedAtUnix,
-                        isOffloaded = asset.isOffloaded || uri == null,
+                        isOffloaded = isOffloaded,
                         hasLocalCopy = hasLocalCopy,
                         contentUri = uri,
                     )
@@ -138,9 +139,6 @@ class ServerGalleryViewModel @JvmOverloads constructor(
 
     private fun findLocalUri(localId: String, localUris: Map<String, Uri>): Uri? {
         if (localId.isEmpty()) return null
-        if (localId.startsWith("content://")) {
-            return localUris[localId] ?: Uri.parse(localId)
-        }
         return localUris[localId]
     }
 

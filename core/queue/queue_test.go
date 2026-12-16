@@ -168,6 +168,50 @@ func TestLocalMediaStateAndOffload(t *testing.T) {
 	}
 }
 
+func TestGetServerAssetsDeduplicatesUploadQueueAndLocalMediaState(t *testing.T) {
+	q := newTestQueue(t)
+	defer q.Close()
+
+	contentURI := "content://media/external/images/media/100"
+	blake3 := "1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff" // pragma: allowlist secret
+	nodeUUID := "node-uuid-100"
+
+	if err := q.RecordLocalMedia(contentURI, nodeUUID, blake3, "ACTIVE"); err != nil {
+		t.Fatalf("RecordLocalMedia: %v", err)
+	}
+
+	uploadItem := &UploadItem{
+		LocalPath:      "/tmp/staged_media/100.jpg",
+		TargetFilename: "IMG_0100.JPG",
+		Blake3Hash:     blake3,
+		SizeBytes:      5000,
+		CapturedAtUnix: 1700000000,
+		Status:         UploadCompleted,
+		NodeUUID:       nodeUUID,
+	}
+	if _, err := q.EnqueueUpload(uploadItem); err != nil {
+		t.Fatalf("EnqueueUpload: %v", err)
+	}
+
+	assets, err := q.GetServerAssets()
+	if err != nil {
+		t.Fatalf("GetServerAssets: %v", err)
+	}
+
+	if len(assets) != 1 {
+		t.Fatalf("expected 1 deduplicated server asset, got %d", len(assets))
+	}
+	if assets[0].LocalID != contentURI {
+		t.Fatalf("expected LocalID=%q (content URI), got %q", contentURI, assets[0].LocalID)
+	}
+	if assets[0].NodeUUID != nodeUUID {
+		t.Fatalf("expected NodeUUID=%q, got %q", nodeUUID, assets[0].NodeUUID)
+	}
+	if assets[0].Filename != "IMG_0100.JPG" {
+		t.Fatalf("expected Filename=%q, got %q", "IMG_0100.JPG", assets[0].Filename)
+	}
+}
+
 // TestRecordLocalMediaClearsOffloadFlag pins that re-recording a local
 // media item clears the offload flag.
 //
