@@ -59,7 +59,16 @@ fun ServerGalleryDetailScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = modifier,
     ) { padding ->
-        if (item == null) {
+        if (uiState.isLoading) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator()
+            }
+        } else if (item == null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()

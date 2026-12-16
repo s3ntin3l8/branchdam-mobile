@@ -226,7 +226,7 @@ fun ServerGalleryScreen(
                         items(uiState.filteredItems, key = { "${it.nodeUuid}_${it.localId}_${it.blake3Hash}" }) { item ->
                             ServerAssetGridCard(
                                 item = item,
-                                onClick = { onNavigateToDetail(item.nodeUuid) },
+                                onClick = { onNavigateToDetail(item.nodeUuid.ifEmpty { item.localId.ifEmpty { item.blake3Hash } }) },
                             )
                         }
                     }

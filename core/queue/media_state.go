@@ -326,11 +326,11 @@ func (q *Queue) GetServerAssets() ([]ServerAssetRow, error) {
 	itemsMap := make(map[string]*ServerAssetRow)
 	var orderedKeys []string
 
-	// 1. Query local_media_state for assets with a node_uuid, offloaded flag, or hash
+	// 1. Query local_media_state for assets with a node_uuid or offloaded flag
 	rowsState, err := q.db.Query(`
 	SELECT local_id, node_uuid, blake3_hash, lifecycle_state, is_offloaded, size_bytes, created_at_unix, modified_unix
 	FROM local_media_state
-	WHERE is_offloaded = 1 OR node_uuid != '' OR blake3_hash != ''
+	WHERE is_offloaded = 1 OR node_uuid != ''
 	ORDER BY modified_unix ASC, created_at_unix ASC
 	`)
 	if err != nil {
