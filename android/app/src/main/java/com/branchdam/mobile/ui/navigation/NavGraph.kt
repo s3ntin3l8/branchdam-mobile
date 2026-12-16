@@ -1,5 +1,6 @@
 package com.branchdam.mobile.ui.navigation
 
+import android.net.Uri
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -186,7 +187,8 @@ fun AppNavGraph(
             route = Screen.ServerGalleryDetail.route,
             arguments = listOf(navArgument("nodeUuid") { type = NavType.StringType })
         ) { backStackEntry ->
-            val nodeUuid = backStackEntry.arguments?.getString("nodeUuid") ?: ""
+            val encodedArg = backStackEntry.arguments?.getString("nodeUuid") ?: ""
+            val nodeUuid = Uri.decode(encodedArg)
             val serverGalleryViewModel: ServerGalleryViewModel = remember(backStackEntry) {
                 try {
                     val parentEntry = navController.getBackStackEntry(Screen.ServerGallery.route)
