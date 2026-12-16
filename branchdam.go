@@ -943,6 +943,43 @@ func (e *Engine) SetMediaOffloaded(localID string, isOffloaded bool) error {
 	return nil
 }
 
+// ServerAssetItem describes a media asset stored on the branchDAM server.
+type ServerAssetItem struct {
+	LocalID        string `json:"localId"`
+	NodeUUID       string `json:"nodeUuid"`
+	Blake3Hash     string `json:"blake3Hash"`
+	Filename       string `json:"filename"`
+	SizeBytes      int64  `json:"sizeBytes"`
+	CapturedAtUnix int64  `json:"capturedAtUnix"`
+	IsOffloaded    bool   `json:"isOffloaded"`
+	LifecycleState string `json:"lifecycleState"`
+}
+
+// GetServerAssets returns all server-backed media assets recorded in queue.db.
+func (e *Engine) GetServerAssets() ([]ServerAssetItem, error) {
+	if err := e.requireOpen(); err != nil {
+		return nil, err
+	}
+	rows, err := e.queue.GetServerAssets()
+	if err != nil {
+		return nil, newError(CodeDBError, "get server assets: %v", err)
+	}
+	out := make([]ServerAssetItem, len(rows))
+	for i, r := range rows {
+		out[i] = ServerAssetItem{
+			LocalID:        r.LocalID,
+			NodeUUID:       r.NodeUUID,
+			Blake3Hash:     r.Blake3Hash,
+			Filename:       r.Filename,
+			SizeBytes:      r.SizeBytes,
+			CapturedAtUnix: r.CapturedAtUnix,
+			IsOffloaded:    r.IsOffloaded,
+			LifecycleState: r.LifecycleState,
+		}
+	}
+	return out, nil
+}
+
 // ---------------------------------------------------------------------------
 // Pending imports
 // ---------------------------------------------------------------------------

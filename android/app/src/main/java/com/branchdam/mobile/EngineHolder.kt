@@ -526,6 +526,23 @@ object EngineHolder {
     }
 
     /**
+     * Queries all server-backed media assets recorded in queue.db.
+     * Returns null when the engine is unavailable or closed.
+     */
+    fun getServerAssets(): List<com.branchdam.mobile.servergallery.ServerAsset>? {
+        if (!nativeAvailable.get() || !isInitialized) return null
+        return try {
+            val json = queryExecutor.submit(Callable {
+                Branchdam.bindingGetServerAssets()
+            }).get()
+            com.branchdam.mobile.servergallery.parseServerAssets(json)
+        } catch (t: Throwable) {
+            Log.w(TAG, "getServerAssets failed: $t")
+            null
+        }
+    }
+
+    /**
      * Returns the BLAKE3-256 hash most recently recorded against localID
      * in the local_media_state table, or "" if the localID has never
      * been ingested. Used by the OTG ingest pipeline (T2-7) to detect

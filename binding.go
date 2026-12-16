@@ -319,6 +319,24 @@ func BindingCheckSafeSpaceCandidates(localIDs string) (string, error) {
 	return string(b), nil
 }
 
+// BindingGetServerAssets returns a JSON array of all server-backed media assets.
+func BindingGetServerAssets() (string, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return "[]", err
+	}
+	defer release()
+	assets, err := e.GetServerAssets()
+	if err != nil {
+		return "[]", err
+	}
+	b, err := json.Marshal(assets)
+	if err != nil {
+		return "[]", err
+	}
+	return string(b), nil
+}
+
 func splitIDs(s string) []string {
 	var out []string
 	for _, p := range strings.Split(s, ",") {

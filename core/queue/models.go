@@ -76,3 +76,14 @@ type LocalMediaState struct {
 	SizeBytes    int64 `json:"sizeBytes"`
 	ModifiedUnix int64 `json:"modifiedUnix"`
 }
+
+type ServerAssetRow struct {
+	LocalID        string `json:"localId"`
+	NodeUUID       string `json:"nodeUuid"`
+	Blake3Hash     string `json:"blake3Hash"`
+	Filename       string `json:"filename"`
+	SizeBytes      int64  `json:"sizeBytes"`
+	CapturedAtUnix int64  `json:"capturedAtUnix"`
+	IsOffloaded    bool   `json:"isOffloaded"`
+	LifecycleState string `json:"lifecycleState"`
+}

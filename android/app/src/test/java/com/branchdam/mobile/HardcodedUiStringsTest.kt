@@ -29,6 +29,8 @@ class HardcodedUiStringsTest {
         "ui/onboarding/OnboardingScreen.kt",
         "ui/qrscan/QrScanScreen.kt",
         "ui/safespace/SafeSpaceScreen.kt",
+        "ui/servergallery/ServerGalleryScreen.kt",
+        "ui/servergallery/ServerGalleryDetailScreen.kt",
         "ui/settings/AdvancedSettingsScreen.kt",
         "ui/settings/AppearanceSettingsScreen.kt",
         "ui/settings/ConnectionSettingsScreen.kt",
