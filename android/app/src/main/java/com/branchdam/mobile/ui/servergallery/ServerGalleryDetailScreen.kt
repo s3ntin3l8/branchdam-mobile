@@ -1,6 +1,7 @@
 package com.branchdam.mobile.ui.servergallery
 
 import android.text.format.Formatter
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -28,6 +29,17 @@ import com.branchdam.mobile.R
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+/**
+ * No local copy found does not mean offloaded: an upload-queue row is keyed by a file path,
+ * so whether the original is still on the device is unknown.
+ */
+@StringRes
+internal fun storageStatusRes(item: ServerAssetItem): Int = when {
+    item.isOffloaded -> R.string.server_gallery_status_cloud
+    item.hasLocalCopy -> R.string.server_gallery_status_local
+    else -> R.string.server_gallery_status_backed_up
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -195,11 +207,7 @@ fun ServerGalleryDetailScreen(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
-                                    text = if (item.isOffloaded) {
-                                        stringResource(R.string.server_gallery_status_cloud)
-                                    } else {
-                                        stringResource(R.string.server_gallery_status_local)
-                                    },
+                                    text = stringResource(storageStatusRes(item)),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Medium,
                                 )
