@@ -350,6 +350,35 @@ func TestBindingOffloadAndReclaimAndLineage(t *testing.T) {
 	}
 }
 
+func TestBindingGetServerAssets(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "test_binding_server_assets.db")
+
+	if err := BindingOpen(dbPath, "http://localhost:8080", "secret-key", "test-agent", "0.1.0", "localhost"); err != nil {
+		t.Fatalf("BindingOpen failed: %v", err)
+	}
+	defer BindingClose()
+
+	if err := BindingSetMediaOffloaded("ph://server-asset-1", true); err != nil {
+		t.Fatalf("BindingSetMediaOffloaded failed: %v", err)
+	}
+
+	assetsJSON, err := BindingGetServerAssets()
+	if err != nil {
+		t.Fatalf("BindingGetServerAssets failed: %v", err)
+	}
+	var items []ServerAssetItem
+	if err := json.Unmarshal([]byte(assetsJSON), &items); err != nil {
+		t.Fatalf("unmarshal BindingGetServerAssets JSON failed: %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("expected 1 server asset, got %d", len(items))
+	}
+	if items[0].LocalID != "ph://server-asset-1" || !items[0].IsOffloaded {
+		t.Fatalf("unexpected asset item: %+v", items[0])
+	}
+}
+
 func TestBindingSyncBatchAndCheckContent(t *testing.T) {
 	dir := t.TempDir()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

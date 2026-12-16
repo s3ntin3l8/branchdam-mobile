@@ -27,6 +27,9 @@ import com.branchdam.mobile.ui.lineage.LineageScreen
 import com.branchdam.mobile.ui.onboarding.OnboardingScreen
 import com.branchdam.mobile.ui.qrscan.QrScanScreen
 import com.branchdam.mobile.ui.safespace.SafeSpaceScreen
+import com.branchdam.mobile.ui.servergallery.ServerGalleryDetailScreen
+import com.branchdam.mobile.ui.servergallery.ServerGalleryScreen
+import com.branchdam.mobile.ui.servergallery.ServerGalleryViewModel
 import com.branchdam.mobile.ui.settings.ConnectionSettingsScreen
 import com.branchdam.mobile.ui.settings.SettingsScreen
 import com.branchdam.mobile.ui.settings.SettingsViewModel
@@ -56,6 +59,7 @@ fun AppNavGraph(
     val routes = listOf(
         Screen.Lineage.route,
         Screen.Gallery.route,
+        Screen.ServerGallery.route,
         Screen.Sync.route,
         Screen.Settings.route
     )
@@ -166,6 +170,35 @@ fun AppNavGraph(
                 mediaId = mediaId,
                 onNavigateBack = { navController.navigateUp() },
                 viewModel = galleryViewModel
+            )
+        }
+        composable(Screen.ServerGallery.route) {
+            ServerGalleryScreen(
+                onNavigateToDetail = { nodeUuid ->
+                    navController.navigate(Screen.ServerGalleryDetail.createRoute(nodeUuid)) {
+                        launchSingleTop = true
+                    }
+                },
+                onPairDevice = openConnection,
+            )
+        }
+        composable(
+            route = Screen.ServerGalleryDetail.route,
+            arguments = listOf(navArgument("nodeUuid") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val nodeUuid = backStackEntry.arguments?.getString("nodeUuid") ?: ""
+            val serverGalleryViewModel: ServerGalleryViewModel = remember(backStackEntry) {
+                try {
+                    val parentEntry = navController.getBackStackEntry(Screen.ServerGallery.route)
+                    ViewModelProvider(parentEntry)[ServerGalleryViewModel::class.java]
+                } catch (_: Exception) {
+                    ViewModelProvider(backStackEntry)[ServerGalleryViewModel::class.java]
+                }
+            }
+            ServerGalleryDetailScreen(
+                nodeUuid = nodeUuid,
+                onNavigateBack = { navController.navigateUp() },
+                viewModel = serverGalleryViewModel
             )
         }
         composable(Screen.Sync.route) {

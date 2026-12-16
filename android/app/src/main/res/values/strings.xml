@@ -286,8 +286,26 @@
     <!-- Navigation -->
     <string name="nav_lineage">Lineage</string>
     <string name="nav_gallery">Gallery</string>
+    <string name="nav_server_gallery">Server Assets</string>
     <string name="nav_sync">Sync</string>
     <string name="nav_settings">Settings</string>
+
+    <!-- Server Gallery -->
+    <string name="server_gallery_title">Server Gallery</string>
+    <string name="server_gallery_empty">No assets stored on branchDAM server yet</string>
+    <string name="server_gallery_unpaired">Pair this device to view your branchDAM server gallery</string>
+    <string name="server_gallery_filter_all">All</string>
+    <string name="server_gallery_filter_offloaded">Cloud Only</string>
+    <string name="server_gallery_filter_on_device">On Device</string>
+    <string name="server_gallery_summary_fmt">%1$d assets • %2$s stored on server</string>
+    <string name="server_gallery_detail_title">Server Asset Details</string>
+    <string name="server_gallery_detail_node_uuid">Node UUID</string>
+    <string name="server_gallery_detail_blake3">BLAKE3-256 Hash</string>
+    <string name="server_gallery_detail_size">File Size</string>
+    <string name="server_gallery_detail_captured">Captured Date</string>
+    <string name="server_gallery_detail_offloaded">Storage Status</string>
+    <string name="server_gallery_status_cloud">Cloud Only (Offloaded)</string>
+    <string name="server_gallery_status_local">Backed Up &amp; On Device</string>
 
     <!-- Safe Space -->
     <string name="safespace_title">Safe Space Storage</string>

@@ -1,0 +1,166 @@
+package com.branchdam.mobile.ui.servergallery
+
+import android.app.Application
+import android.content.ContentUris
+import android.net.Uri
+import android.provider.MediaStore
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.branchdam.mobile.EngineHolder
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class ServerGalleryUiState(
+    val isLoading: Boolean = true,
+    val items: List<ServerAssetItem> = emptyList(),
+    val filteredItems: List<ServerAssetItem> = emptyList(),
+    val filter: ServerGalleryFilter = ServerGalleryFilter.ALL,
+    val searchQuery: String = "",
+    val totalCount: Int = 0,
+    val totalBytes: Long = 0L,
+    val loadError: String? = null,
+)
+
+class ServerGalleryViewModel @JvmOverloads constructor(
+    application: Application,
+    private val getEngineAssets: () -> List<com.branchdam.mobile.servergallery.ServerAsset>? = { EngineHolder.getServerAssets() },
+    private val localUrisProvider: (() -> Map<String, Uri>)? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : AndroidViewModel(application) {
+
+    private val _uiState = MutableStateFlow(ServerGalleryUiState())
+    val uiState: StateFlow<ServerGalleryUiState> = _uiState.asStateFlow()
+
+    init {
+        loadServerAssets()
+    }
+
+    fun refresh() {
+        loadServerAssets()
+    }
+
+    fun setFilter(filter: ServerGalleryFilter) {
+        _uiState.update { current ->
+            val newFiltered = applyFilterAndSearch(current.items, filter, current.searchQuery)
+            current.copy(filter = filter, filteredItems = newFiltered)
+        }
+    }
+
+    fun setSearchQuery(query: String) {
+        _uiState.update { current ->
+            val newFiltered = applyFilterAndSearch(current.items, current.filter, query)
+            current.copy(searchQuery = query, filteredItems = newFiltered)
+        }
+    }
+
+    private fun loadServerAssets() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, loadError = null) }
+            try {
+                val serverAssets = withContext(ioDispatcher) {
+                    getEngineAssets()
+                }
+                if (serverAssets == null) {
+                    _uiState.update { it.copy(isLoading = false, items = emptyList(), filteredItems = emptyList()) }
+                    return@launch
+                }
+
+                val localMediaStoreUris = withContext(ioDispatcher) {
+                    localUrisProvider?.invoke() ?: fetchLocalMediaStoreUris()
+                }
+
+                val mappedItems = serverAssets.map { asset ->
+                    val uri = findLocalUri(asset.localId, localMediaStoreUris)
+                    val hasLocalCopy = !asset.isOffloaded && uri != null
+                    ServerAssetItem(
+                        nodeUuid = asset.nodeUuid.ifEmpty { asset.blake3Hash },
+                        localId = asset.localId,
+                        blake3Hash = asset.blake3Hash,
+                        filename = asset.filename.ifEmpty { "Asset_${asset.blake3Hash.take(8)}" },
+                        sizeBytes = asset.sizeBytes,
+                        capturedAtUnix = asset.capturedAtUnix,
+                        isOffloaded = asset.isOffloaded || uri == null,
+                        hasLocalCopy = hasLocalCopy,
+                        contentUri = uri,
+                    )
+                }
+
+                val totalCount = mappedItems.size
+                val totalBytes = mappedItems.sumOf { it.sizeBytes }
+
+                _uiState.update { current ->
+                    val filtered = applyFilterAndSearch(mappedItems, current.filter, current.searchQuery)
+                    current.copy(
+                        isLoading = false,
+                        items = mappedItems,
+                        filteredItems = filtered,
+                        totalCount = totalCount,
+                        totalBytes = totalBytes,
+                    )
+                }
+            } catch (t: Throwable) {
+                _uiState.update { it.copy(isLoading = false, loadError = t.message ?: t.toString()) }
+            }
+        }
+    }
+
+    private fun fetchLocalMediaStoreUris(): Map<String, Uri> {
+        val out = mutableMapOf<String, Uri>()
+        val projection = arrayOf(MediaStore.MediaColumns._ID)
+        val resolver = getApplication<Application>().contentResolver
+
+        val collections = listOf(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        )
+        for (collection in collections) {
+            try {
+                resolver.query(collection, projection, null, null, null)?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idCol)
+                        val uri = ContentUris.withAppendedId(collection, id)
+                        out[uri.toString()] = uri
+                    }
+                }
+            } catch (_: Throwable) {
+                // Best-effort MediaStore lookup
+            }
+        }
+        return out
+    }
+
+    private fun findLocalUri(localId: String, localUris: Map<String, Uri>): Uri? {
+        if (localId.isEmpty()) return null
+        if (localId.startsWith("content://")) {
+            return localUris[localId] ?: Uri.parse(localId)
+        }
+        return localUris[localId]
+    }
+
+    private fun applyFilterAndSearch(
+        items: List<ServerAssetItem>,
+        filter: ServerGalleryFilter,
+        query: String,
+    ): List<ServerAssetItem> {
+        val q = query.trim().lowercase()
+        return items.filter { item ->
+            val matchesFilter = when (filter) {
+                ServerGalleryFilter.ALL -> true
+                ServerGalleryFilter.OFFLOADED_ONLY -> item.isOffloaded
+                ServerGalleryFilter.ON_DEVICE_ONLY -> item.hasLocalCopy
+            }
+            val matchesQuery = q.isEmpty() ||
+                    item.filename.lowercase().contains(q) ||
+                    item.nodeUuid.lowercase().contains(q) ||
+                    item.blake3Hash.lowercase().contains(q)
+            matchesFilter && matchesQuery
+        }
+    }
+}

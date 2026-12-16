@@ -6,6 +6,10 @@ sealed class Screen(val route: String) {
     data object GalleryDetail : Screen("gallery_detail/{mediaId}") {
         fun createRoute(mediaId: Long): String = "gallery_detail/$mediaId"
     }
+    data object ServerGallery : Screen("server_gallery")
+    data object ServerGalleryDetail : Screen("server_gallery_detail/{nodeUuid}") {
+        fun createRoute(nodeUuid: String): String = "server_gallery_detail/$nodeUuid"
+    }
     data object Sync : Screen("sync")
     data object Settings : Screen("settings")
     data object SafeSpace : Screen("safespace")
