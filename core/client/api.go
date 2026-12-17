@@ -361,15 +361,19 @@ func (c *Client) ListAssetsPage(ctx context.Context, cursor string, limit int, q
 func (c *Client) ListAssets(ctx context.Context, query string) ([]AssetListItem, error) {
 	var all []AssetListItem
 	cursor := ""
+	seen := map[string]bool{}
 	for page := 0; page < maxAssetPages; page++ {
 		res, err := c.ListAssetsPage(ctx, cursor, MaxAssetPageSize, query)
 		if err != nil {
 			return nil, err
 		}
 		all = append(all, res.Items...)
-		if res.NextCursor == "" || res.NextCursor == cursor {
+		// A cursor seen before means the server is cycling: stop, rather
+		// than append the same pages until maxAssetPages.
+		if res.NextCursor == "" || seen[res.NextCursor] {
 			break
 		}
+		seen[res.NextCursor] = true
 		cursor = res.NextCursor
 	}
 	return all, nil

@@ -182,7 +182,7 @@ class ServerGalleryViewModelTest {
         )
         testDispatcher.scheduler.advanceUntilIdle()
 
-        assertEquals(ServerGalleryViewModel.ENGINE_NOT_READY, vm.uiState.value.loadError)
+        assertEquals(app.getString(R.string.server_gallery_engine_not_ready), vm.uiState.value.loadError)
     }
 
     @Test

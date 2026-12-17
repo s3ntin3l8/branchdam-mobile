@@ -4,7 +4,8 @@ import org.json.JSONArray
 
 /**
  * Data item representing a server-backed media asset parsed from
- * `BindingGetServerAssets` JSON.
+ * `BindingListServerAssets` JSON (the server's `/api/v1/agent/assets` rows
+ * merged with this device's local state).
  */
 data class ServerAsset(
     val localId: String = "",
@@ -17,7 +18,7 @@ data class ServerAsset(
     val lifecycleState: String = "ACTIVE",
 )
 
-/** Parses `BindingGetServerAssets`'s JSON array into [ServerAsset] objects. */
+/** Parses `BindingListServerAssets`'s JSON array into [ServerAsset] objects. */
 fun parseServerAssets(json: String?): List<ServerAsset> {
     if (json.isNullOrBlank()) return emptyList()
     val array = JSONArray(json)

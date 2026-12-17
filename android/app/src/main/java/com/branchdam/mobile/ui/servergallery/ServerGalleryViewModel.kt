@@ -7,6 +7,7 @@ import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.branchdam.mobile.EngineHolder
+import com.branchdam.mobile.R
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -79,7 +80,7 @@ class ServerGalleryViewModel @JvmOverloads constructor(
                             isLoading = false,
                             items = emptyList(),
                             filteredItems = emptyList(),
-                            loadError = ENGINE_NOT_READY,
+                            loadError = getApplication<Application>().getString(R.string.server_gallery_engine_not_ready),
                         )
                     }
                     return@launch
@@ -176,10 +177,5 @@ class ServerGalleryViewModel @JvmOverloads constructor(
                     item.blake3Hash.lowercase().contains(q)
             matchesFilter && matchesQuery
         }
-    }
-
-    companion object {
-        /** Shown when the engine is not open (not paired yet, or shutting down). */
-        const val ENGINE_NOT_READY = "Engine not ready"
     }
 }

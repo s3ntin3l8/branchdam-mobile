@@ -292,6 +292,7 @@
 
     <!-- Server Gallery -->
     <string name="server_gallery_title">Server Gallery</string>
+    <string name="server_gallery_engine_not_ready">branchDAM is not ready yet. Try again in a moment.</string>
     <string name="server_gallery_empty">No assets stored on branchDAM server yet</string>
     <string name="server_gallery_unpaired">Pair this device to view your branchDAM server gallery</string>
     <string name="server_gallery_filter_all">All</string>

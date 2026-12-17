@@ -1203,3 +1203,24 @@ func TestListAssetsMapsAuthRejection(t *testing.T) {
 		t.Fatalf("err = %v, want a ClientError with code %s", err, CodeAuthFailed)
 	}
 }
+
+func TestListAssetsStopsOnACursorCycle(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		next := "b"
+		if r.URL.Query().Get("cursor") == "b" {
+			next = "a"
+		}
+		_, _ = w.Write([]byte(`{"items":[{"nodeUuid":"n"}],"nextCursor":"` + next + `"}`))
+	}))
+	defer srv.Close()
+
+	c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "pixel"})
+	if _, err := c.ListAssets(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 3 {
+		t.Fatalf("calls = %d, want 3 (first page, then a and b once each)", calls)
+	}
+}
