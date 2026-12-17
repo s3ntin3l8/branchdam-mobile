@@ -297,3 +297,7 @@
 "Waiting for the sync engine. Pair this device if you haven't." = "Waiting for the sync engine. Pair this device if you haven't.";
 "Waiting for photo access." = "Waiting for photo access.";
 "Paused. Continues while the app is open." = "Paused. Continues while the app is open.";
+
+/* Server Gallery: the device key was rejected / the engine is not open yet */
+"Device not authorised — re-pair it in Settings" = "Device not authorised — re-pair it in Settings";
+"branchDAM is not ready yet. Try again in a moment." = "branchDAM is not ready yet. Try again in a moment.";

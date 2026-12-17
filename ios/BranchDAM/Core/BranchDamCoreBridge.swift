@@ -80,6 +80,96 @@ public struct ActiveUploadProgress: Codable, Equatable, Sendable {
     }
 }
 
+/// Where a server asset's original lives, from this device's point of view.
+/// Display only: it never feeds a reclaim decision (`node-status` stays the
+/// only gate).
+public enum ServerStorageStatus: Equatable, Sendable {
+    case cloudOnly
+    case onDevice
+    case backedUp
+}
+
+/// One asset the branchDAM server holds (`ServerAssetItem` in `branchdam.go`),
+/// merged by the core with this device's `queue.db` by BLAKE3. A server
+/// asset with no local row has `isOffloaded: true` and an empty `localId`.
+public struct ServerAssetItem: Codable, Equatable, Sendable {
+    public let localId: String
+    public let nodeUuid: String
+    public let blake3Hash: String
+    public let filename: String
+    public let sizeBytes: Int64
+    public let capturedAtUnix: Int64
+    public let isOffloaded: Bool
+    public let lifecycleState: String
+
+    public init(
+        localId: String = "",
+        nodeUuid: String = "",
+        blake3Hash: String = "",
+        filename: String = "",
+        sizeBytes: Int64 = 0,
+        capturedAtUnix: Int64 = 0,
+        isOffloaded: Bool = false,
+        lifecycleState: String = ""
+    ) {
+        self.localId = localId
+        self.nodeUuid = nodeUuid
+        self.blake3Hash = blake3Hash
+        self.filename = filename
+        self.sizeBytes = sizeBytes
+        self.capturedAtUnix = capturedAtUnix
+        self.isOffloaded = isOffloaded
+        self.lifecycleState = lifecycleState
+    }
+
+    /// Every field is optional on the wire: a missing one takes its zero value.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        localId = try c.decodeIfPresent(String.self, forKey: .localId) ?? ""
+        nodeUuid = try c.decodeIfPresent(String.self, forKey: .nodeUuid) ?? ""
+        blake3Hash = try c.decodeIfPresent(String.self, forKey: .blake3Hash) ?? ""
+        filename = try c.decodeIfPresent(String.self, forKey: .filename) ?? ""
+        sizeBytes = try c.decodeIfPresent(Int64.self, forKey: .sizeBytes) ?? 0
+        capturedAtUnix = try c.decodeIfPresent(Int64.self, forKey: .capturedAtUnix) ?? 0
+        isOffloaded = try c.decodeIfPresent(Bool.self, forKey: .isOffloaded) ?? false
+        lifecycleState = try c.decodeIfPresent(String.self, forKey: .lifecycleState) ?? ""
+    }
+
+    /// `isOffloaded` is cloud only; otherwise a non-empty `localId` is on
+    /// device; otherwise backed up. A server asset never counts as on
+    /// device without a local row (same rule as Android's `storageStatus`).
+    public var storageStatus: ServerStorageStatus {
+        if isOffloaded { return .cloudOnly }
+        if !localId.isEmpty { return .onDevice }
+        return .backedUp
+    }
+}
+
+/// The server's asset list (`BindingListServerAssetsPage`). `truncated` is
+/// true when the server holds more than the core's page cap, so counts are
+/// a lower bound.
+public struct ServerAssetList: Codable, Equatable, Sendable {
+    public let truncated: Bool
+    public let assets: [ServerAssetItem]
+
+    public init(truncated: Bool = false, assets: [ServerAssetItem] = []) {
+        self.truncated = truncated
+        self.assets = assets
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
+        assets = try c.decodeIfPresent([ServerAssetItem].self, forKey: .assets) ?? []
+    }
+}
+
+/// `listServerAssets` was called while the engine is not open.
+public struct ServerAssetsEngineNotReady: Error, Equatable {
+    public init() {}
+}
+
+
 #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
 /// The engine's key store (`BindingSetKeyStore` in the Go binding): stores
 /// a rotated API key the server delivered on a handshake (branchDAM S13)
@@ -100,6 +190,63 @@ final class KeychainRotatedKeyStore: NSObject, BranchdamKeyStoreProtocol {
     }
 }
 #endif
+
+/// Runs blocking native calls one at a time, so cancelling a caller's task
+/// ends its own call and never another's: a queued call never starts, and a
+/// running one gets `cancelRunning`, which finishes before the next call
+/// starts. A cancel that lands before the core has published its own cancel
+/// func finds nothing, and that call runs to the core's timeout.
+final class CancellableCallRunner: @unchecked Sendable {
+    private final class Call: @unchecked Sendable {
+        var cancelled = false
+        var running = false
+        let cancelSent = DispatchGroup()
+    }
+
+    private let queue = DispatchQueue(label: "com.branchdam.mobile.bridge.listing", qos: .userInitiated)
+    private let lock = NSLock()
+    private let cancelRunning: @Sendable () -> Void
+
+    init(cancelRunning: @escaping @Sendable () -> Void) {
+        self.cancelRunning = cancelRunning
+    }
+
+    func run<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        let call = Call()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                queue.async {
+                    continuation.resume(with: Result { try self.execute(call, work) })
+                }
+            }
+        } onCancel: {
+            self.cancel(call)
+        }
+    }
+
+    private func execute<T>(_ call: Call, _ work: () throws -> T) throws -> T {
+        try lock.withLock {
+            if call.cancelled { throw CancellationError() }
+            call.running = true
+        }
+        defer {
+            lock.withLock { call.running = false }
+            call.cancelSent.wait()
+        }
+        return try work()
+    }
+
+    /// Never blocks the canceller: the native cancel takes the binding lock,
+    /// which a pending re-pair can hold up, so it runs on a global queue.
+    private func cancel(_ call: Call) {
+        lock.withLock {
+            call.cancelled = true
+            if call.running {
+                DispatchQueue.global(qos: .userInitiated).async(group: call.cancelSent, execute: cancelRunning)
+            }
+        }
+    }
+}
 
 /// Bridge between the Swift shells (camera-roll observer, BGTask manager,
 /// audit UI) and the gomobile-bound `branchdam` Go engine.
@@ -134,6 +281,12 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         qos: .userInitiated,
         attributes: .concurrent
     )
+
+    private let listingRunner = CancellableCallRunner {
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        BranchdamBindingCancelListServerAssets()
+        #endif
+    }
 
     private let stateLock = NSLock()
     private var initializedFlag = false
@@ -892,6 +1045,28 @@ public class BranchDamCoreBridge: @unchecked Sendable {
 
     public func testConnectionDetailedAsync() async -> String? {
         await offMainActor { self.testConnectionDetailed() }
+    }
+
+    /// The assets the server holds, merged with this device's queue by
+    /// BLAKE3. A network walk that can take a while, so it runs on its own
+    /// background queue: never the main actor, and never `queryQueue` or
+    /// `syncQueue`, which it would hold up for every other engine call.
+    /// Cancelling the calling task aborts the walk.
+    /// Throws `ServerAssetsEngineNotReady` when the engine is not open;
+    /// other failures keep the core's `branchdam: <CODE>:` text, so
+    /// `coreErrorCode(_:)` works on `error.localizedDescription`.
+    public func listServerAssets() async throws -> ServerAssetList {
+        try await listingRunner.run { try self.listServerAssetsBlocking() }
+    }
+
+    private func listServerAssetsBlocking() throws -> ServerAssetList {
+        guard isInitialized else { throw ServerAssetsEngineNotReady() }
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        let json = try Self.callBindingString { BranchdamBindingListServerAssetsPage($0) }
+        return try JSONDecoder().decode(ServerAssetList.self, from: Data(json.utf8))
+        #else
+        return ServerAssetList()
+        #endif
     }
 
 }
