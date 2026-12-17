@@ -21,7 +21,10 @@ import java.util.concurrent.atomic.AtomicReference
  * `BindingCancelListServerAssets`). It is invoked exactly once per superseded
  * call that had started and not yet finished, never for one that was still
  * queued or already done, so it cannot abort the newer call: the newer call
- * starts only after the older one has left its bookkeeping lock.
+ * starts only after the older one has left its bookkeeping lock. A supersede
+ * that lands in the instant between a call being marked started and the core
+ * publishing its cancel func finds nothing to cancel; that call then runs to
+ * the core's own timeout (a sub-millisecond window, bounded, not a hang).
  */
 internal class LatestOnlyRunner(
     private val executor: ExecutorService,
@@ -50,6 +53,8 @@ internal class LatestOnlyRunner(
         prev.future?.cancel(false)
     }
 
+    private fun isSuperseded(entry: Entry): Boolean = synchronized(entry) { entry.superseded }
+
     fun <T> run(block: () -> T): T {
         val entry = Entry()
         // Submit and swap atomically: otherwise an older caller can cancel the newer call.
@@ -70,8 +75,12 @@ internal class LatestOnlyRunner(
             f
         }
         try {
-            return future.get()
+            val result = future.get()
+            // Superseded even if the call finished before cancel(false) landed.
+            if (isSuperseded(entry)) throw CancellationException()
+            return result
         } catch (e: ExecutionException) {
+            if (isSuperseded(entry)) throw CancellationException()
             throw e.cause ?: e
         } catch (e: InterruptedException) {
             // The caller was interrupted: don't leave its call queued.
