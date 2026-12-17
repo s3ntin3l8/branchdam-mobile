@@ -11,9 +11,11 @@ type ClientError struct {
 	Cause   error
 	// StatusCode is the HTTP status of a non-2xx response; 0 when the
 	// request never produced a response (transport failure) or the
-	// error is not HTTP-related.
+	// error is not HTTP-related. The one exception is SERVER_UNSUPPORTED
+	// from the asset list, which may carry 200 (a non-JSON 2xx answer).
 	StatusCode int
-	// Body is the start of a non-2xx response body (at most
+	// Body is the start of a non-2xx response body, or of the non-JSON
+	// 2xx body behind SERVER_UNSUPPORTED from the asset list (at most
 	// MaxErrorBodyBytes), kept so callers can record why the server
 	// rejected a request. Like Cause, it is not part of Error().
 	Body string
@@ -47,9 +49,10 @@ const (
 	// credentials were rejected (key revoked or rotated, pairing removed,
 	// agent ID mismatch); retrying will not help until it is re-paired.
 	CodeAuthFailed = "AUTH_FAILED"
-	// CodeServerUnsupported: the server answered 404 on the asset list
-	// route, i.e. it predates GET /api/v1/agent/assets. Retrying will not
-	// help until the server is updated. Only ListAssetsPage reports it;
+	// CodeServerUnsupported: the server answered 404, or a non-JSON 2xx
+	// (its web app's HTML, a proxy page), on the asset list route, i.e. it
+	// predates GET /api/v1/agent/assets. Retrying will not help until the
+	// server is updated. Only ListAssetsPage reports it;
 	// a 404 on any other endpoint keeps the CodeForStatus mapping.
 	CodeServerUnsupported = "SERVER_UNSUPPORTED"
 )

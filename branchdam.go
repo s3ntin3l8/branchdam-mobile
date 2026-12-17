@@ -151,8 +151,9 @@ const (
 	// re-pair. NETWORK_ERROR stays reserved for transport failures and
 	// other HTTP errors (5xx and the like).
 	CodeAuthFailed = "AUTH_FAILED"
-	// CodeServerUnsupported: the server answered 404 on the asset list
-	// route (ListServerAssets), i.e. it predates that endpoint. Retrying
+	// CodeServerUnsupported: the server answered 404, or a non-JSON 2xx
+	// (e.g. its web app's HTML), on the asset list route (ListServerAssets),
+	// i.e. it predates that endpoint. Retrying
 	// cannot help until the server is updated. Same string as
 	// client.CodeServerUnsupported, which errToError passes through.
 	CodeServerUnsupported = "SERVER_UNSUPPORTED"
@@ -1030,7 +1031,7 @@ func (e *Engine) CancelListServerAssets() {
 // that row's LocalID and IsOffloaded; no match means this device has no copy,
 // so LocalID is "" and IsOffloaded is true. An item with no full hash never
 // matches (empty hashes must not pair with each other). A server failure is
-// returned as an error (AUTH_FAILED for 401/403, SERVER_UNSUPPORTED for 404 from a server
+// returned as an error (AUTH_FAILED for 401/403, SERVER_UNSUPPORTED for a 404 or a non-JSON 200 from a server
 // without the asset list route, NETWORK_ERROR otherwise),
 // never as an empty list. The result is display-only: safe reclaim keeps
 // using node-status. truncated is true when the server holds more than the

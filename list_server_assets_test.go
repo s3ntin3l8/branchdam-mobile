@@ -326,3 +326,20 @@ func TestBindingCancelListServerAssets_NoEngineNoOpAndCancelsListing(t *testing.
 		t.Fatal("binding listing did not return after cancel")
 	}
 }
+
+func TestBindingListServerAssets_HTML200IsServerUnsupported(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<!doctype html><html><body>app</body></html>"))
+	}))
+	defer srv.Close()
+	if err := BindingOpen(filepath.Join(t.TempDir(), "engine.db"), srv.URL, "key", "test", "0.1.0", "127.0.0.1,localhost"); err != nil {
+		t.Fatalf("BindingOpen: %v", err)
+	}
+	defer BindingClose()
+
+	_, err := BindingListServerAssets()
+	if err == nil || !strings.HasPrefix(err.Error(), "branchdam: SERVER_UNSUPPORTED:") {
+		t.Fatalf("err = %v, want text starting branchdam: SERVER_UNSUPPORTED:", err)
+	}
+}

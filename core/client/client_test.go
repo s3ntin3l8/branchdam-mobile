@@ -1342,3 +1342,52 @@ func TestListAssetsNotTruncatedWhenTheLastAllowedPageEnds(t *testing.T) {
 		t.Fatal("truncated = true, want false: the last allowed page had no next cursor")
 	}
 }
+
+func TestListAssetsNonJSON200IsServerUnsupported(t *testing.T) {
+	html := "<!doctype html><html><body>" + strings.Repeat("x", 2*MaxErrorBodyBytes) + "</body></html>"
+	for name, contentType := range map[string]string{
+		"html content type":         "text/html; charset=utf-8",
+		"json type, html body":      "application/json",
+		"json type with parameters": "application/json; charset=utf-8",
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", contentType)
+				_, _ = w.Write([]byte(html))
+			}))
+			defer srv.Close()
+			c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "pixel"})
+			_, errPage := c.ListAssetsPage(context.Background(), "", 0, "")
+			_, _, errAll := c.ListAssets(context.Background(), "")
+			for fn, err := range map[string]error{"ListAssetsPage": errPage, "ListAssets": errAll} {
+				var ce *ClientError
+				if !errors.As(err, &ce) || ce.Code != CodeServerUnsupported || ce.StatusCode != http.StatusOK {
+					t.Fatalf("%s: err = %v, want SERVER_UNSUPPORTED with status 200", fn, err)
+				}
+				if strings.Contains(err.Error(), "unmarshal response failed") || strings.Contains(ce.Message, "<") {
+					t.Errorf("%s: error text %q leaks the unmarshal failure or HTML", fn, err.Error())
+				}
+				if len(ce.Body) > MaxErrorBodyBytes {
+					t.Errorf("%s: Body is %d bytes, want at most %d", fn, len(ce.Body), MaxErrorBodyBytes)
+				}
+			}
+		})
+	}
+}
+
+func TestNonJSON200KeepsUnmarshalErrorOnOtherEndpoints(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<!doctype html><html></html>"))
+	}))
+	defer srv.Close()
+	c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "pixel"})
+	_, err := c.CheckContent(context.Background(), "", strings.Repeat("a", 64))
+	if err == nil || !strings.HasPrefix(err.Error(), "unmarshal response failed") {
+		t.Fatalf("err = %v, want text starting unmarshal response failed", err)
+	}
+	var ce *ClientError
+	if errors.As(err, &ce) {
+		t.Fatalf("err = %v, want no ClientError on other endpoints", err)
+	}
+}
