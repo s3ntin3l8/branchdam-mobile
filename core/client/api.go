@@ -398,7 +398,9 @@ func (c *Client) ListAssetsPage(ctx context.Context, cursor string, limit int, q
 			}
 		}
 		// A server without the route may answer 200 with its web app's
-		// HTML (SPA catch-all), as may a proxy or captive portal.
+		// HTML (SPA catch-all), as may a proxy or captive portal. An
+		// empty 200 body is not decoded at all (sendOnce skips it), so it
+		// still reads as an empty page; that edge is deliberately left alone.
 		var ue *unmarshalError
 		if errors.As(err, &ue) && ue.nonJSON {
 			return AssetListPage{}, &ClientError{
