@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.7.20](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.19...branchdam-mobile-v0.7.20) (2026-12-17)
+
+
+### Features
+
+* **android:** flag a truncated server asset list in the Server Gallery ([#427](https://github.com/s3ntin3l8/branchdam-mobile/issues/427)) ([a247ac3](https://github.com/s3ntin3l8/branchdam-mobile/commit/a247ac3530bca5e27600598cb5c44f4126670e94))
+* **android:** list the server's assets in the Server Gallery tab ([#424](https://github.com/s3ntin3l8/branchdam-mobile/issues/424)) ([19eda45](https://github.com/s3ntin3l8/branchdam-mobile/commit/19eda450d7b7e9e0d107a654fab64ab44c2df337))
+* **core:** cancel an in-flight server asset listing from the shell ([7085696](https://github.com/s3ntin3l8/branchdam-mobile/commit/708569669d57fa91fdaced81d7f9793e398186ee))
+* **ios:** add the Server Gallery tab, grid and detail ([218a171](https://github.com/s3ntin3l8/branchdam-mobile/commit/218a171b4c2b8f5b1c9394fa25eb399372945cc6))
+* **ios:** load the server's assets for a Server Gallery ([99d9b38](https://github.com/s3ntin3l8/branchdam-mobile/commit/99d9b38807881be427f63a0159bab588f6ad3d83))
+
+
+### Bug Fixes
+
+* **android:** keep the Server Gallery listing from starving the engine query pool ([#428](https://github.com/s3ntin3l8/branchdam-mobile/issues/428)) ([b59694b](https://github.com/s3ntin3l8/branchdam-mobile/commit/b59694b8a2522b0e75f210322a82e3e927d638c7))
+* **android:** tell the user to re-pair when the Server Gallery is rejected ([d76ae78](https://github.com/s3ntin3l8/branchdam-mobile/commit/d76ae78566ed902239246d2742cf1b15dade8be3))
+* **android:** tidy nav label, refresh tabs after pairing, add Done on Connection ([#421](https://github.com/s3ntin3l8/branchdam-mobile/issues/421)) ([9dbe513](https://github.com/s3ntin3l8/branchdam-mobile/commit/9dbe513921495488f827dc765afe5d541a107c43))
+* **core:** report a server without the asset list endpoint as SERVER_UNSUPPORTED ([6ebbb64](https://github.com/s3ntin3l8/branchdam-mobile/commit/6ebbb64c293bb3b61ce45ee94487eb51d39f9de5))
+
 ## [0.7.19](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.18...branchdam-mobile-v0.7.19) (2026-12-17)
 
 
