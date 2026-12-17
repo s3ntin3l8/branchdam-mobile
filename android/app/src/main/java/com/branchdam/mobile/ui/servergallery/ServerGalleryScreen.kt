@@ -84,6 +84,7 @@ fun ServerGalleryScreen(
             } else {
                 // Header Summary Card
                 val formattedBytes = Formatter.formatShortFileSize(context, uiState.totalBytes)
+                val formattedCount = java.text.NumberFormat.getIntegerInstance().format(uiState.totalCount)
                 ElevatedCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.medium,
@@ -106,11 +107,19 @@ fun ServerGalleryScreen(
                         )
                         Column {
                             Text(
-                                text = stringResource(
-                                    R.string.server_gallery_summary_fmt,
-                                    uiState.totalCount,
-                                    formattedBytes
-                                ),
+                                text = if (uiState.truncated) {
+                                    stringResource(
+                                        R.string.server_gallery_summary_truncated_fmt,
+                                        formattedCount,
+                                        formattedBytes
+                                    )
+                                } else {
+                                    stringResource(
+                                        R.string.server_gallery_summary_fmt,
+                                        uiState.totalCount,
+                                        formattedBytes
+                                    )
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -121,6 +130,14 @@ fun ServerGalleryScreen(
                             )
                         }
                     }
+                }
+
+                if (uiState.truncated) {
+                    Text(
+                        text = stringResource(R.string.server_gallery_truncated_notice, formattedCount),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
 
                 // Filter Chips

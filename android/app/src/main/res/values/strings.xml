@@ -300,6 +300,8 @@
     <string name="server_gallery_filter_on_device">On Device</string>
     <string name="server_gallery_search_placeholder">Search server assets…</string>
     <string name="server_gallery_summary_fmt">%1$d assets • %2$s stored on server</string>
+    <string name="server_gallery_summary_truncated_fmt">%1$s+ assets • %2$s stored on server</string>
+    <string name="server_gallery_truncated_notice">Showing the newest %1$s assets</string>
     <string name="server_gallery_detail_title">Server Asset Details</string>
     <string name="server_gallery_detail_node_uuid">Node UUID</string>
     <string name="server_gallery_detail_blake3">BLAKE3-256 Hash</string>

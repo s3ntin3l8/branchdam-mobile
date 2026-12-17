@@ -3,6 +3,8 @@ package com.branchdam.mobile
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.branchdam.mobile.servergallery.ServerAsset
+import com.branchdam.mobile.servergallery.ServerAssetList
+import com.branchdam.mobile.servergallery.parseServerAssetList
 import com.branchdam.mobile.servergallery.parseServerAssets
 import com.branchdam.mobile.ui.servergallery.ServerGalleryFilter
 import com.branchdam.mobile.ui.servergallery.ServerGalleryViewModel
@@ -91,7 +93,7 @@ class ServerGalleryViewModelTest {
 
         val vm = ServerGalleryViewModel(
             app,
-            getEngineAssets = { mockAssets },
+            getEngineAssets = { ServerAssetList(mockAssets) },
             localUrisProvider = { mapOf("loc-2" to android.net.Uri.parse("content://media/external/images/media/2")) },
             ioDispatcher = testDispatcher
         )
@@ -127,7 +129,7 @@ class ServerGalleryViewModelTest {
         )
         val vm = ServerGalleryViewModel(
             app,
-            getEngineAssets = { assets },
+            getEngineAssets = { ServerAssetList(assets) },
             localUrisProvider = {
                 mapOf(
                     "content://media/external/images/media/7" to
@@ -153,7 +155,7 @@ class ServerGalleryViewModelTest {
             app,
             getEngineAssets = {
                 if (fail) throw java.io.IOException("AUTH_FAILED: rejected")
-                listOf(ServerAsset(nodeUuid = "n1", blake3Hash = "h1", filename = "A.JPG", sizeBytes = 5, isOffloaded = true))
+                ServerAssetList(listOf(ServerAsset(nodeUuid = "n1", blake3Hash = "h1", filename = "A.JPG", sizeBytes = 5, isOffloaded = true)))
             },
             localUrisProvider = { emptyMap() },
             ioDispatcher = testDispatcher,
@@ -193,7 +195,7 @@ class ServerGalleryViewModelTest {
             app,
             getEngineAssets = {
                 call++
-                listOf(ServerAsset(nodeUuid = "load-$call", blake3Hash = "h$call", filename = "F$call.JPG", isOffloaded = true))
+                ServerAssetList(listOf(ServerAsset(nodeUuid = "load-$call", blake3Hash = "h$call", filename = "F$call.JPG", isOffloaded = true)))
             },
             localUrisProvider = { emptyMap() },
             ioDispatcher = testDispatcher,
@@ -204,5 +206,44 @@ class ServerGalleryViewModelTest {
 
         assertEquals(listOf("load-1"), vm.uiState.value.items.map { it.nodeUuid })
         assertEquals("the cancelled first load never fetched", 1, call)
+    }
+
+    @Test
+    fun parseServerAssetList_readsTheTruncationFlag() {
+        val json = """{"truncated":true,"assets":[{"nodeUuid":"n1","blake3Hash":"h1"}]}"""
+        val list = parseServerAssetList(json)
+        assertTrue(list.truncated)
+        assertEquals(listOf("n1"), list.assets.map { it.nodeUuid })
+        assertFalse(parseServerAssetList("""{"assets":[]}""").truncated)
+        assertFalse(parseServerAssetList(null).truncated)
+    }
+
+    @Test
+    fun truncatedListMarksTheCountAsALowerBoundAndSurvivesFilteringAndRefresh() = runTest(testDispatcher) {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        var truncated = true
+        val vm = ServerGalleryViewModel(
+            app,
+            getEngineAssets = {
+                ServerAssetList(
+                    listOf(ServerAsset(nodeUuid = "n1", blake3Hash = "h1", filename = "A.JPG", sizeBytes = 5, isOffloaded = true)),
+                    truncated = truncated,
+                )
+            },
+            localUrisProvider = { emptyMap() },
+            ioDispatcher = testDispatcher,
+        )
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertTrue(vm.uiState.value.truncated)
+        assertEquals(1, vm.uiState.value.totalCount)
+
+        vm.setFilter(ServerGalleryFilter.ON_DEVICE_ONLY)
+        vm.setSearchQuery("zzz")
+        assertTrue("filtering keeps the flag", vm.uiState.value.truncated)
+
+        truncated = false
+        vm.refresh()
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertFalse("a complete refresh clears the flag", vm.uiState.value.truncated)
     }
 }

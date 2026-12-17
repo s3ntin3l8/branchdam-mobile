@@ -1,6 +1,7 @@
 package com.branchdam.mobile.servergallery
 
 import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Data item representing a server-backed media asset parsed from
@@ -18,10 +19,33 @@ data class ServerAsset(
     val lifecycleState: String = "ACTIVE",
 )
 
+/**
+ * The server's asset list. [truncated] is true when the server holds more
+ * than the core's page cap returned, so [assets] is only the newest part.
+ */
+data class ServerAssetList(
+    val assets: List<ServerAsset>,
+    val truncated: Boolean = false,
+)
+
+/** Parses `BindingListServerAssetsPage`'s `{"truncated":..,"assets":[..]}`. */
+fun parseServerAssetList(json: String?): ServerAssetList {
+    if (json.isNullOrBlank()) return ServerAssetList(emptyList())
+    val obj = JSONObject(json)
+    return ServerAssetList(
+        assets = parseServerAssetArray(obj.optJSONArray("assets")),
+        truncated = obj.optBoolean("truncated", false),
+    )
+}
+
 /** Parses `BindingListServerAssets`'s JSON array into [ServerAsset] objects. */
 fun parseServerAssets(json: String?): List<ServerAsset> {
     if (json.isNullOrBlank()) return emptyList()
-    val array = JSONArray(json)
+    return parseServerAssetArray(JSONArray(json))
+}
+
+private fun parseServerAssetArray(array: JSONArray?): List<ServerAsset> {
+    if (array == null) return emptyList()
     val out = ArrayList<ServerAsset>(array.length())
     for (i in 0 until array.length()) {
         val obj = array.optJSONObject(i) ?: continue

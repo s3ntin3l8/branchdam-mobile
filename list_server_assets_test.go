@@ -1,11 +1,15 @@
 package branchdam
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/s3ntin3l8/branchdam-mobile/core/client"
 )
 
 const (
@@ -60,9 +64,12 @@ func TestListServerAssets_MergesLocalStateByHash(t *testing.T) {
 	// A local row the server does not list is not returned.
 	must(e.queue.RecordLocalMedia("content://media/4", "n-gone", "dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44", "ACTIVE")) // pragma: allowlist secret
 
-	items, err := e.ListServerAssets()
+	items, truncated, err := e.ListServerAssets()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if truncated {
+		t.Error("truncated = true for a list that ended on its own")
 	}
 	if len(items) != 4 {
 		t.Fatalf("got %d items, want the server's 4: %+v", len(items), items)
@@ -90,7 +97,7 @@ func TestListServerAssets_AuthRejectionIsAnErrorNotAnEmptyList(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"error":"rejected"}`))
 	})
-	items, err := e.ListServerAssets()
+	items, _, err := e.ListServerAssets()
 	if items != nil {
 		t.Fatalf("items = %+v, want nil on error", items)
 	}
@@ -121,5 +128,47 @@ func TestBindingListServerAssets_ReturnsJSONAndErrors(t *testing.T) {
 	srv.Close()
 	if out, err := BindingListServerAssets(); err == nil || out != "[]" {
 		t.Fatalf("unreachable server: out=%q err=%v, want \"[]\" and an error", out, err)
+	}
+}
+
+func TestBindingListServerAssetsPage_CarriesTruncation(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var b strings.Builder
+		b.WriteString(`{"items":[`)
+		for i := 0; i < client.MaxAssetPageSize; i++ {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			fmt.Fprintf(&b, `{"nodeUuid":"n%d-%d"}`, calls, i)
+		}
+		fmt.Fprintf(&b, `],"nextCursor":"c%d"}`, calls)
+		_, _ = w.Write([]byte(b.String()))
+	}))
+	defer srv.Close()
+	if err := BindingOpen(filepath.Join(t.TempDir(), "engine.db"), srv.URL, "key", "test", "0.1.0", "127.0.0.1,localhost"); err != nil {
+		t.Fatalf("BindingOpen: %v", err)
+	}
+	defer BindingClose()
+
+	out, err := BindingListServerAssetsPage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Truncated bool              `json:"truncated"`
+		Assets    []ServerAssetItem `json:"assets"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.Truncated || len(got.Assets) != 40*client.MaxAssetPageSize {
+		t.Fatalf("truncated=%v assets=%d, want true and %d", got.Truncated, len(got.Assets), 40*client.MaxAssetPageSize)
+	}
+
+	srv.Close()
+	if out, err := BindingListServerAssetsPage(); err == nil || out != "{}" {
+		t.Fatalf("unreachable server: out=%q err=%v, want \"{}\" and an error", out, err)
 	}
 }

@@ -533,17 +533,17 @@ object EngineHolder {
      * not turned into an empty list, so the caller can show the error rather
      * than "no assets". Display-only: never feed it to the reclaim gates.
      */
-    fun getServerAssets(): List<com.branchdam.mobile.servergallery.ServerAsset>? {
+    fun getServerAssets(): com.branchdam.mobile.servergallery.ServerAssetList? {
         if (!nativeAvailable.get() || !isInitialized) return null
         val json = try {
             queryExecutor.submit(Callable {
-                Branchdam.bindingListServerAssets()
+                Branchdam.bindingListServerAssetsPage()
             }).get()
         } catch (e: java.util.concurrent.ExecutionException) {
             Log.w(TAG, "getServerAssets failed: ${e.cause ?: e}")
             throw (e.cause ?: e)
         }
-        return com.branchdam.mobile.servergallery.parseServerAssets(json)
+        return com.branchdam.mobile.servergallery.parseServerAssetList(json)
     }
 
     /**

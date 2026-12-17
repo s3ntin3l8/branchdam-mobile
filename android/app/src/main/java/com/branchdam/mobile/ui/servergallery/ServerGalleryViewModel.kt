@@ -27,12 +27,14 @@ data class ServerGalleryUiState(
     val searchQuery: String = "",
     val totalCount: Int = 0,
     val totalBytes: Long = 0L,
+    /** The server holds more than [items]: [totalCount] is a lower bound. */
+    val truncated: Boolean = false,
     val loadError: String? = null,
 )
 
 class ServerGalleryViewModel @JvmOverloads constructor(
     application: Application,
-    private val getEngineAssets: () -> List<com.branchdam.mobile.servergallery.ServerAsset>? = { EngineHolder.getServerAssets() },
+    private val getEngineAssets: () -> com.branchdam.mobile.servergallery.ServerAssetList? = { EngineHolder.getServerAssets() },
     private val localUrisProvider: (() -> Map<String, Uri>)? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : AndroidViewModel(application) {
@@ -71,10 +73,10 @@ class ServerGalleryViewModel @JvmOverloads constructor(
         loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, loadError = null) }
             try {
-                val serverAssets = withContext(ioDispatcher) {
+                val serverList = withContext(ioDispatcher) {
                     getEngineAssets()
                 }
-                if (serverAssets == null) {
+                if (serverList == null) {
                     _uiState.update {
                         it.copy(
                             isLoading = false,
@@ -90,7 +92,7 @@ class ServerGalleryViewModel @JvmOverloads constructor(
                     localUrisProvider?.invoke() ?: fetchLocalMediaStoreUris()
                 }
 
-                val mappedItems = serverAssets.map { asset ->
+                val mappedItems = serverList.assets.map { asset ->
                     val uri = findLocalUri(asset.localId, localMediaStoreUris)
                     val isOffloaded = asset.isOffloaded || (asset.localId.startsWith("content://") && uri == null)
                     val hasLocalCopy = !isOffloaded && uri != null
@@ -118,6 +120,7 @@ class ServerGalleryViewModel @JvmOverloads constructor(
                         filteredItems = filtered,
                         totalCount = totalCount,
                         totalBytes = totalBytes,
+                        truncated = serverList.truncated,
                     )
                 }
             } catch (c: CancellationException) {

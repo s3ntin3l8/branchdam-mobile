@@ -346,13 +346,37 @@ func BindingListServerAssets() (string, error) {
 		return "[]", err
 	}
 	defer release()
-	assets, err := e.ListServerAssets()
+	assets, _, err := e.ListServerAssets()
 	if err != nil {
 		return "[]", err
 	}
 	b, err := json.Marshal(assets)
 	if err != nil {
 		return "[]", err
+	}
+	return string(b), nil
+}
+
+// BindingListServerAssetsPage is BindingListServerAssets plus the truncation
+// flag: a JSON object {"truncated":bool,"assets":[...]}. truncated is true when
+// the server holds more assets than the list's page cap returned, so the
+// shell must present the count as a lower bound. Errors return "{}".
+func BindingListServerAssetsPage() (string, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return "{}", err
+	}
+	defer release()
+	assets, truncated, err := e.ListServerAssets()
+	if err != nil {
+		return "{}", err
+	}
+	b, err := json.Marshal(struct {
+		Truncated bool              `json:"truncated"`
+		Assets    []ServerAssetItem `json:"assets"`
+	}{truncated, assets})
+	if err != nil {
+		return "{}", err
 	}
 	return string(b), nil
 }
