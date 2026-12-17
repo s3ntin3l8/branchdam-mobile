@@ -14,7 +14,17 @@ import org.junit.Test
 
 /** #426: the server listing must not hold threads of the shared query pool. */
 class LatestOnlyRunnerTest {
-    private val listingExecutor = Executors.newSingleThreadExecutor()
+    private val queued = AtomicInteger()
+    private val listingExecutor: java.util.concurrent.ExecutorService =
+        object : java.util.concurrent.AbstractExecutorService() {
+            private val inner = Executors.newSingleThreadExecutor()
+            override fun execute(command: Runnable) { queued.incrementAndGet(); inner.execute(command) }
+            override fun shutdown() = inner.shutdown()
+            override fun shutdownNow(): MutableList<Runnable> = inner.shutdownNow()
+            override fun isShutdown() = inner.isShutdown
+            override fun isTerminated() = inner.isTerminated
+            override fun awaitTermination(t: Long, u: TimeUnit) = inner.awaitTermination(t, u)
+        }
     private val queryPool = Executors.newFixedThreadPool(2)
 
     @After
@@ -75,7 +85,9 @@ class LatestOnlyRunnerTest {
             try { runner.run { ran.incrementAndGet(); "second" } } catch (t: Throwable) { secondError = t }
             secondQueued.countDown()
         }
-        Thread.sleep(200)
+        // Wait until the second walk is queued behind the first.
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (queued.get() < 2 && System.nanoTime() < deadline) Thread.sleep(5)
         val t3 = background { secondResult = runner.run { ran.incrementAndGet(); "third" } }
         assertTrue(secondQueued.await(5, TimeUnit.SECONDS))
         assertTrue("superseded caller is released as cancelled", secondError is CancellationException)

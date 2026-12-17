@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -127,7 +128,11 @@ class ServerGalleryViewModel @JvmOverloads constructor(
                     )
                 }
             } catch (c: CancellationException) {
-                throw c
+                // Cancelled with this coroutine still active means the engine
+                // dropped the walk for another listing (a second view model):
+                // don't leave the spinner up.
+                if (!isActive) throw c
+                _uiState.update { it.copy(isLoading = false, loadError = c.message ?: c.toString()) }
             } catch (t: Throwable) {
                 _uiState.update { it.copy(isLoading = false, loadError = t.message ?: t.toString()) }
             }
