@@ -48,7 +48,7 @@ class LatestOnlyRunnerTest {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)
         val t = background {
-            runner.run { started.countDown(); release.await(); "done" }
+            runner.run { started.countDown(); release.await() }
         }
         assertTrue(started.await(5, TimeUnit.SECONDS))
 

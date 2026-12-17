@@ -132,7 +132,7 @@ class ServerGalleryViewModel @JvmOverloads constructor(
                 // dropped the walk for another listing (a second view model):
                 // don't leave the spinner up.
                 if (!isActive) throw c
-                _uiState.update { it.copy(isLoading = false, loadError = c.message ?: c.toString()) }
+                _uiState.update { it.copy(isLoading = false, loadError = getApplication<Application>().getString(R.string.server_gallery_listing_superseded)) }
             } catch (t: Throwable) {
                 _uiState.update { it.copy(isLoading = false, loadError = t.message ?: t.toString()) }
             }

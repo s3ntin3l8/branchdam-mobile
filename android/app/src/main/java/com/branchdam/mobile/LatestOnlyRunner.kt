@@ -32,6 +32,7 @@ internal class LatestOnlyRunner(private val executor: ExecutorService) {
         } catch (e: InterruptedException) {
             // The caller was interrupted: don't leave its call queued.
             future.cancel(false)
+            Thread.currentThread().interrupt()
             throw e
         } finally {
             latest.compareAndSet(future, null)

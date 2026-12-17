@@ -41,7 +41,9 @@ object EngineHolder {
     private val queryExecutor = Executors.newFixedThreadPool(2)
 
     // The Server Gallery walk (up to 30 s against a slow server) gets its own
-    // thread so it can't hold the shared query pool (#426).
+    // thread so it can't hold the shared query pool (#426). One thread means a
+    // refresh during a slow walk waits for it (core timeout 30 s); that is the
+    // price of never taking a second thread from other engine work.
     private val serverListing = LatestOnlyRunner(Executors.newSingleThreadExecutor())
 
     @Volatile
