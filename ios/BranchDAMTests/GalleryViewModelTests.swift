@@ -4,6 +4,36 @@ import Photos
 
 final class GalleryViewModelTests: XCTestCase {
 
+    func testDateOrderInterleavesPhotosAndVideosAndPlacesUndatedLast() {
+        let assets = [
+            GalleryViewModel.AssetMetadata(id: "undated", date: nil, isVideo: true),
+            GalleryViewModel.AssetMetadata(id: "older-photo", date: Date(timeIntervalSince1970: -1), isVideo: false),
+            GalleryViewModel.AssetMetadata(id: "video", date: Date(timeIntervalSince1970: 10.1), isVideo: true),
+            GalleryViewModel.AssetMetadata(id: "newest-photo", date: Date(timeIntervalSince1970: 10.2), isVideo: false)
+        ]
+
+        XCTAssertEqual(GalleryViewModel.dateOrdered(assets).map(\.id),
+                       ["newest-photo", "video", "older-photo", "undated"])
+    }
+
+    func testPairAnnotationsMarkBothSeparateAssets() {
+        let assets = [
+            GalleryViewModel.AssetMetadata(id: "raw", date: Date(timeIntervalSince1970: 20), isVideo: false,
+                                           resources: [.init(filename: "IMG_1234.DNG", type: .photo)]),
+            GalleryViewModel.AssetMetadata(id: "video", date: Date(timeIntervalSince1970: 20), isVideo: true,
+                                           resources: [.init(filename: "IMG_1234.MOV", type: .video)]),
+            GalleryViewModel.AssetMetadata(id: "other-photo", date: Date(timeIntervalSince1970: 19), isVideo: false,
+                                           resources: [.init(filename: "IMG_9999.JPG", type: .photo)]),
+            GalleryViewModel.AssetMetadata(id: "jpeg", date: Date(timeIntervalSince1970: 10), isVideo: false,
+                                           resources: [.init(filename: "IMG_1234.JPG", type: .photo)])
+        ]
+
+        XCTAssertEqual(GalleryViewModel.pairAnnotations(for: assets), [
+            "raw": .init(badge: "Paired", derivativeLocalId: "jpeg"),
+            "jpeg": .init(badge: "RAW+JPEG")
+        ])
+    }
+
     @MainActor
     func testSelectionModeToggles() {
         let vm = GalleryViewModel()

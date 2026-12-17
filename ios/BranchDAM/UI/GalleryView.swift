@@ -11,6 +11,7 @@ public struct GalleryItem: Identifiable, Hashable, Equatable, Sendable {
     public let derivativeLocalId: String?
 
     public var isBackedUp: Bool { backupStatus == "COMPLETED" || isOffloaded }
+    fileprivate var hasResourceMetadata: Bool { !lineageStatus.isEmpty }
     public var isPendingUpload: Bool { backupStatus == "PENDING" || backupStatus == "IN_PROGRESS" }
 
     public init(id: String, asset: PHAsset, lineageStatus: String, isRaw: Bool, isOffloaded: Bool, backupStatus: String, derivativeLocalId: String? = nil) {
@@ -45,17 +46,33 @@ public class GalleryViewModel: ObservableObject {
 
     public init() {}
 
+    nonisolated private static let batchSize = 200
+    private var loadTask: Task<Void, Never>?
+
     public func load() async {
+        guard !Task.isCancelled else { return }
+        loadTask?.cancel()
         isLoading = true
         loadError = nil
-        do {
-            items = try await Task.detached(priority: .userInitiated) {
-                try await GalleryViewModel.fetchItems()
-            }.value
-        } catch {
-            loadError = error.localizedDescription
+
+        let task = Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self else { return }
+            await Self.fetchItems { range, batch in
+                guard !Task.isCancelled else { return }
+                if let range {
+                    self.items.replaceSubrange(range, with: batch)
+                } else {
+                    self.items = batch
+                    self.isLoading = false
+                }
+            }
         }
-        isLoading = false
+        loadTask = task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     public func toggleSelection(id: String) {
@@ -159,101 +176,184 @@ public class GalleryViewModel: ObservableObject {
         }
     }
 
-    nonisolated private static func fetchItems() async throws -> [GalleryItem] {
-        let fetchOptions = PhotoKitAssetFetch.options(for: .discovery)
-        fetchOptions.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        fetchOptions.fetchLimit = 500
+    struct AssetMetadata {
+        let id: String
+        let date: Date?
+        let isVideo: Bool
+        var resources: [Resource] = []
 
-        let imageResult = PHAsset.fetchAssets(with: .image, options: fetchOptions)
-        let videoResult = PHAsset.fetchAssets(with: .video, options: fetchOptions)
+        struct Resource {
+            let filename: String
+            let type: PHAssetResourceType
+        }
+
+        var filename: String {
+            let primary = AssetResourcePlan.primaryIndex(of: resourceTypes).map { resources[$0] }
+            return (primary ?? resources.first)?.filename ?? "IMG_\(id.prefix(8)).JPG"
+        }
+
+        var resourceTypes: [PHAssetResourceType] { resources.map(\.type) }
+        var isRaw: Bool { resources.contains { $0.filename.uppercased().hasSuffix(".DNG") } }
+    }
+
+    struct PairAnnotation: Equatable {
+        let badge: String
+        var derivativeLocalId: String? = nil
+    }
+
+    nonisolated static func dateOrdered(_ assets: [AssetMetadata]) -> [AssetMetadata] {
+        assets.sorted { lhs, rhs in
+            guard let left = lhs.date else { return false }
+            guard let right = rhs.date else { return true }
+            return left > right
+        }
+    }
+
+    nonisolated static func pairAnnotations(for assets: [AssetMetadata]) -> [String: PairAnnotation] {
+        let candidates = assets.filter {
+            AssetResourcePlan.alternatePhotoIndex(of: $0.resourceTypes) == nil
+        }
+        let raws = candidates.filter(\.isRaw)
+        guard !raws.isEmpty else { return [:] }
+        let derivatives = candidates.filter { !$0.isRaw && !$0.isVideo }
+        // Keep the detector's candidate order while avoiding a full scan for every RAW.
+        let byStem = Dictionary(grouping: derivatives.indices) {
+            ApplePairDetector.extractStem(derivatives[$0].filename)
+        }
+        let bySecond = Dictionary(grouping: derivatives.indices) {
+            Int64(derivatives[$0].date?.timeIntervalSince1970 ?? 0)
+        }
+
+        var matched = Set<String>()
+        var annotations: [String: PairAnnotation] = [:]
+        for raw in raws {
+            let filename = raw.filename
+            let second = Int64(raw.date?.timeIntervalSince1970 ?? 0)
+            var indexes = Set(byStem[ApplePairDetector.extractStem(filename)] ?? [])
+            for nearby in (second - 2)...(second + 2) {
+                indexes.formUnion(bySecond[nearby] ?? [])
+            }
+            let available = indexes.sorted().compactMap { index -> (id: String, filename: String, dateUnix: Int64)? in
+                let asset = derivatives[index]
+                guard !matched.contains(asset.id) else { return nil }
+                return (asset.id, asset.filename, Int64(asset.date?.timeIntervalSince1970 ?? 0))
+            }
+            guard let pair = ApplePairDetector.findProRawPairs(
+                masters: [(raw.id, filename, second)], derivatives: available
+            ).first else { continue }
+            matched.insert(pair.derivativeLocalId)
+            annotations[raw.id] = PairAnnotation(badge: "Paired", derivativeLocalId: pair.derivativeLocalId)
+            annotations[pair.derivativeLocalId] = PairAnnotation(badge: "RAW+JPEG")
+        }
+        return annotations
+    }
+
+    nonisolated private static func fetchItems(
+        publish: @MainActor (Range<Int>?, [GalleryItem]) -> Void
+    ) async {
+        let options = PhotoKitAssetFetch.options(for: .discovery)
+        options.predicate = NSPredicate(
+            format: "mediaType == %d OR mediaType == %d",
+            PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue
+        )
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        let result = PHAsset.fetchAssets(with: options)
 
         var assets: [PHAsset] = []
-        imageResult.enumerateObjects { asset, _, _ in assets.append(asset) }
-        videoResult.enumerateObjects { asset, _, _ in assets.append(asset) }
-
-        typealias AssetMeta = (id: String, filename: String, dateUnix: Int64, isRaw: Bool, hasAlternatePhoto: Bool, hasEdit: Bool, asset: PHAsset)
-        let metas: [AssetMeta] = assets.map { asset in
-            let resources = PHAssetResource.assetResources(for: asset)
-            let types = resources.map(\.type)
-            let primary = AssetResourcePlan.primaryIndex(of: types).map { resources[$0] } ?? resources.first
-            let filename = primary?.originalFilename ?? "IMG_\(asset.localIdentifier.prefix(8)).JPG"
-            let dateUnix = Int64(asset.creationDate?.timeIntervalSince1970 ?? 0)
-            let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
-            let hasEdit = AssetResourcePlan.editIndex(of: types) != nil
-            let isRaw = filename.uppercased().hasSuffix(".DNG") || resources.contains(where: { $0.originalFilename.uppercased().hasSuffix(".DNG") })
-            return (id: asset.localIdentifier, filename: filename, dateUnix: dateUnix, isRaw: isRaw, hasAlternatePhoto: hasAlternatePhoto, hasEdit: hasEdit, asset: asset)
-        }
-
-        let raws = metas.filter { $0.isRaw && !$0.hasAlternatePhoto }.map { (id: $0.id, filename: $0.filename, dateUnix: $0.dateUnix) }
-        let jpegs = metas.filter { !$0.isRaw && !$0.hasAlternatePhoto && $0.asset.mediaType == .image }
-            .map { (id: $0.id, filename: $0.filename, dateUnix: $0.dateUnix) }
-        let pairs = ApplePairDetector.findProRawPairs(masters: raws, derivatives: jpegs)
-
-        var pairedRawIds = Set<String>()
-        var pairedJpegIds = Set<String>()
-        var rawToJpegMap = [String: String]()
-        for pair in pairs {
-            pairedRawIds.insert(pair.masterLocalId)
-            pairedJpegIds.insert(pair.derivativeLocalId)
-            rawToJpegMap[pair.masterLocalId] = pair.derivativeLocalId
-        }
-
-        let allStatuses = BranchDamCoreBridge.shared.getAllMediaStatuses()
-        var galleryItems = [GalleryItem]()
-
-        for meta in metas {
-            let metaLocalId = "ph://\(meta.id)"
-            let primaryStatus = allStatuses[meta.id]
-                ?? allStatuses[metaLocalId]
-                ?? allStatuses[meta.filename]
-                ?? "NOT_ENQUEUED"
-            let backupStatus = Self.effectiveBackupStatus(
-                id: meta.id,
-                hasAlternatePhoto: meta.hasAlternatePhoto,
-                hasEdit: meta.hasEdit,
-                primaryStatus: primaryStatus,
-                allStatuses: allStatuses
-            )
-            let isOffloaded = backupStatus == "OFFLOADED"
-            if pairedRawIds.contains(meta.id) || pairedRawIds.contains(metaLocalId) {
-                let derivativeId = rawToJpegMap[meta.id] ?? rawToJpegMap[metaLocalId]
-                galleryItems.append(
-                    GalleryItem(
-                        id: meta.id,
-                        asset: meta.asset,
-                        lineageStatus: "Paired",
-                        isRaw: true,
-                        isOffloaded: isOffloaded,
-                        backupStatus: backupStatus,
-                        derivativeLocalId: derivativeId
-                    )
-                )
-            } else if pairedJpegIds.contains(meta.id) || pairedJpegIds.contains(metaLocalId) {
-                galleryItems.append(
-                    GalleryItem(
-                        id: meta.id,
-                        asset: meta.asset,
-                        lineageStatus: "RAW+JPEG",
-                        isRaw: false,
-                        isOffloaded: isOffloaded,
-                        backupStatus: backupStatus
-                    )
-                )
+        var metadata: [AssetMetadata] = []
+        var undated: [PHAsset] = []
+        var next = 0
+        while next < result.count, assets.count < batchSize, !Task.isCancelled {
+            let asset = result.object(at: next)
+            next += 1
+            if let date = asset.creationDate {
+                assets.append(asset)
+                metadata.append(AssetMetadata(id: asset.localIdentifier, date: date, isVideo: asset.mediaType == .video))
             } else {
-                let status: String = meta.hasAlternatePhoto ? "RAW+JPEG" : (meta.isRaw ? "RAW" : "Unpaired")
-                galleryItems.append(
-                    GalleryItem(
-                        id: meta.id,
-                        asset: meta.asset,
-                        lineageStatus: status,
-                        isRaw: meta.isRaw,
-                        isOffloaded: isOffloaded,
-                        backupStatus: backupStatus
-                    )
-                )
+                undated.append(asset)
             }
         }
-        return galleryItems
+
+        // If there are fewer than 200 dated assets, fill the first page with undated ones.
+        let firstUndated = undated.prefix(batchSize - assets.count)
+        for asset in firstUndated {
+            assets.append(asset)
+            metadata.append(AssetMetadata(id: asset.localIdentifier, date: nil, isVideo: asset.mediaType == .video))
+        }
+        undated.removeFirst(firstUndated.count)
+
+        func placeholders(for range: Range<Int>) -> [GalleryItem] {
+            range.map { index in
+                GalleryItem(id: metadata[index].id, asset: assets[index], lineageStatus: "", isRaw: false,
+                            isOffloaded: false, backupStatus: "NOT_ENQUEUED")
+            }
+        }
+
+        let firstCount = assets.count
+        await publish(nil, placeholders(for: 0..<firstCount))
+        guard !Task.isCancelled, firstCount > 0 else { return }
+
+        // PhotoKit already supplies descending dates. Order the remainder as values
+        // too so missing creation dates always trail the dated assets.
+        var remaining = undated
+        while next < result.count, !Task.isCancelled {
+            remaining.append(result.object(at: next))
+            next += 1
+        }
+        guard !Task.isCancelled else { return }
+        let remainingByID = Dictionary(uniqueKeysWithValues: remaining.map { ($0.localIdentifier, $0) })
+        let ordered = dateOrdered(remaining.map {
+            AssetMetadata(id: $0.localIdentifier, date: $0.creationDate, isVideo: $0.mediaType == .video)
+        })
+        assets.append(contentsOf: ordered.compactMap { remainingByID[$0.id] })
+        metadata.append(contentsOf: ordered)
+        if assets.count > firstCount {
+            await publish(firstCount..<firstCount, placeholders(for: firstCount..<assets.count))
+        }
+
+        guard !Task.isCancelled else { return }
+        let statuses = BranchDamCoreBridge.shared.getAllMediaStatuses()
+        var refined: [GalleryItem] = []
+        for start in stride(from: 0, to: assets.count, by: batchSize) {
+            let range = start..<min(start + batchSize, assets.count)
+            for index in range {
+                guard !Task.isCancelled else { return }
+                metadata[index].resources = PHAssetResource.assetResources(for: assets[index]).map {
+                    AssetMetadata.Resource(filename: $0.originalFilename, type: $0.type)
+                }
+            }
+            let batch = range.map { index in
+                let meta = metadata[index]
+                let types = meta.resourceTypes
+                let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
+                let primaryStatus = statuses[meta.id] ?? statuses["ph://\(meta.id)"] ?? statuses[meta.filename] ?? "NOT_ENQUEUED"
+                let backupStatus = effectiveBackupStatus(
+                    id: meta.id, hasAlternatePhoto: hasAlternatePhoto,
+                    hasEdit: AssetResourcePlan.editIndex(of: types) != nil,
+                    primaryStatus: primaryStatus, allStatuses: statuses
+                )
+                return GalleryItem(
+                    id: meta.id, asset: assets[index],
+                    lineageStatus: hasAlternatePhoto ? "RAW+JPEG" : (meta.isRaw ? "RAW" : "Unpaired"),
+                    isRaw: meta.isRaw, isOffloaded: backupStatus == "OFFLOADED", backupStatus: backupStatus
+                )
+            }
+            refined.append(contentsOf: batch)
+            await publish(range, batch)
+        }
+
+        // A RAW and its companion can straddle resource batches.
+        guard !Task.isCancelled else { return }
+        let annotations = pairAnnotations(for: metadata)
+        if !annotations.isEmpty {
+            let paired = refined.map { item in
+                guard let annotation = annotations[item.id] else { return item }
+                return GalleryItem(id: item.id, asset: item.asset, lineageStatus: annotation.badge,
+                                   isRaw: item.isRaw, isOffloaded: item.isOffloaded,
+                                   backupStatus: item.backupStatus, derivativeLocalId: annotation.derivativeLocalId)
+            }
+            await publish(0..<refined.count, paired)
+        }
     }
 
     nonisolated static func effectiveBackupStatus(
@@ -346,7 +446,9 @@ public struct GalleryView: View {
     public init() {}
 
     private var eligibleUploadCount: Int {
-        viewModel.items.filter { viewModel.selectedIds.contains($0.id) && !$0.isBackedUp }.count
+        viewModel.items.filter {
+            viewModel.selectedIds.contains($0.id) && $0.hasResourceMetadata && !$0.isBackedUp
+        }.count
     }
 
     public var body: some View {
@@ -397,8 +499,10 @@ public struct GalleryView: View {
                 }
             }
             .navigationTitle("Gallery")
-            .navigationDestination(for: GalleryItem.self) { item in
-                GalleryDetailView(item: item)
+            .navigationDestination(for: String.self) { id in
+                if let item = viewModel.items.first(where: { $0.id == id && $0.hasResourceMetadata }) {
+                    GalleryDetailView(item: item)
+                }
             }
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
@@ -472,10 +576,12 @@ public struct GalleryView: View {
                             } label: {
                                 galleryCardContent(for: item)
                             }
-                        } else {
-                            NavigationLink(value: item) {
+                        } else if item.hasResourceMetadata {
+                            NavigationLink(value: item.id) {
                                 galleryCardContent(for: item)
                             }
+                        } else {
+                            galleryCardContent(for: item)
                         }
                     }
                 }
@@ -490,14 +596,16 @@ public struct GalleryView: View {
             AssetThumbnailView(asset: item.asset)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Text(item.lineageStatus)
-                .font(.system(size: 9, weight: .semibold))
-                .padding(.horizontal, 5)
-                .padding(.vertical, 2)
-                .background(statusColor(item.lineageStatus))
-                .foregroundColor(.white)
-                .clipShape(RoundedRectangle(cornerRadius: 4))
-                .padding(4)
+            if item.hasResourceMetadata {
+                Text(item.lineageStatus)
+                    .font(.system(size: 9, weight: .semibold))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(statusColor(item.lineageStatus))
+                    .foregroundColor(.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .padding(4)
+            }
 
             if item.isRaw {
                 HStack {
