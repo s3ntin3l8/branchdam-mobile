@@ -980,6 +980,58 @@ func (e *Engine) GetServerAssets() ([]ServerAssetItem, error) {
 	return out, nil
 }
 
+// listServerAssetsTimeout bounds ListServerAssets: up to 40 server round
+// trips on the shells' small query pool, so it is bounded like a reclaim.
+const listServerAssetsTimeout = 30 * time.Second
+
+// ListServerAssets returns what the branchDAM server holds (every source, not
+// only this device's uploads), annotated with this device's state. Each
+// server item is matched to a local_media_state row by BLAKE3: a match takes
+// that row's LocalID and IsOffloaded; no match means this device has no copy,
+// so LocalID is "" and IsOffloaded is true. An item with no full hash never
+// matches (empty hashes must not pair with each other). A server failure is
+// returned as an error (AUTH_FAILED for 401/403, NETWORK_ERROR otherwise),
+// never as an empty list. The result is display-only: safe reclaim keeps
+// using node-status.
+func (e *Engine) ListServerAssets() ([]ServerAssetItem, error) {
+	if err := e.requireOpen(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), listServerAssetsTimeout)
+	defer cancel()
+	remote, err := e.client.ListAssets(ctx, "")
+	if err != nil {
+		return nil, errToError(err)
+	}
+	local, err := e.queue.LocalStateByBlake3()
+	if err != nil {
+		return nil, newError(CodeDBError, "list server assets: %v", err)
+	}
+	out := make([]ServerAssetItem, 0, len(remote))
+	for _, r := range remote {
+		item := ServerAssetItem{
+			NodeUUID:       r.NodeUUID,
+			Blake3Hash:     r.FullHash,
+			Filename:       r.FileName,
+			SizeBytes:      r.SizeBytes,
+			CapturedAtUnix: r.CapturedAtUnix,
+			IsOffloaded:    true,
+			LifecycleState: r.LifecycleState,
+		}
+		if item.CapturedAtUnix == 0 {
+			item.CapturedAtUnix = r.IndexedAtUnix
+		}
+		if r.FullHash != "" {
+			if l, ok := local[r.FullHash]; ok {
+				item.LocalID = l.LocalID
+				item.IsOffloaded = l.IsOffloaded
+			}
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
 // ---------------------------------------------------------------------------
 // Pending imports
 // ---------------------------------------------------------------------------

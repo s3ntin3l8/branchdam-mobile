@@ -46,6 +46,7 @@ func clientContractCases() map[string]contracttest.Case {
 				"indexingStatus": "not consumed",
 			},
 		},
+		"assets_response": {DTO: &AssetListPage{}},
 		"upload_response": {
 			DTO: &UploadResponse{},
 			ClientOnly: map[string]string{
@@ -77,6 +78,7 @@ var contractNotUsed = map[string]string{
 	"event_virtual_node_created": "virtual nodes are workstation-only",
 	"telemetry_response":         "SendTelemetry reads the response as map[string]any and consumes nothing",
 	"check_content_query":        "checked by TestContractCheckContentQuery",
+	"assets_query":               "checked by TestContractAssetsQuery",
 	"upload_request_headers":     "checked by TestContractUploadHeaders",
 	"frame_set_paths":            "phone media is not a camera frame set; the app never reads frame_set_paths.json",
 	"imports_request":            "the app registers nodes by upload, not bulk imports request",
@@ -141,6 +143,38 @@ func TestContractCheckContentQuery(t *testing.T) {
 		if _, skip := notSent[name]; skip {
 			continue
 		}
+		if q := got[name]; len(q) != 1 || q[0] != v {
+			t.Errorf("query %s = %v, want [%v]", name, q, v)
+		}
+	}
+}
+
+// TestContractAssetsQuery: ListAssetsPage sends the query parameters of the
+// asset-list fixture, under its names, and no other.
+func TestContractAssetsQuery(t *testing.T) {
+	var fx map[string]any
+	if err := json.Unmarshal(contracttest.Read(t, "assets_query"), &fx); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string][]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Query()
+		_, _ = w.Write(contracttest.Read(t, "assets_response"))
+	}))
+	defer srv.Close()
+
+	c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "pixel"})
+	limit := int(fx["limit"].(float64))
+	if _, err := c.ListAssetsPage(context.Background(), mustString(t, fx, "cursor"), limit, mustString(t, fx, "q")); err != nil {
+		t.Fatal(err)
+	}
+	for name := range got {
+		if _, ok := fx[name]; !ok {
+			t.Errorf("ListAssetsPage sends query %s, which the server does not read", name)
+		}
+	}
+	want := map[string]string{"cursor": mustString(t, fx, "cursor"), "q": mustString(t, fx, "q"), "limit": strconv.Itoa(limit)}
+	for name, v := range want {
 		if q := got[name]; len(q) != 1 || q[0] != v {
 			t.Errorf("query %s = %v, want [%v]", name, q, v)
 		}

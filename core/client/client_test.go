@@ -1135,3 +1135,92 @@ func TestErrorCodeKeepsAuthStatus(t *testing.T) {
 		t.Fatalf("transport failure = %v, want NETWORK_ERROR with no status", err)
 	}
 }
+
+func TestListAssetsFollowsCursorAcrossPages(t *testing.T) {
+	var cursors []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/agent/assets" {
+			http.NotFound(w, r)
+			return
+		}
+		cur := r.URL.Query().Get("cursor")
+		cursors = append(cursors, cur)
+		if got := r.URL.Query().Get("limit"); got != "500" {
+			t.Errorf("limit = %q, want 500", got)
+		}
+		switch cur {
+		case "":
+			_, _ = w.Write([]byte(`{"items":[{"nodeUuid":"n1","fullHash":"h1"},{"nodeUuid":"n2","fullHash":"h2"}],"nextCursor":"c2"}`))
+		case "c2":
+			_, _ = w.Write([]byte(`{"items":[{"nodeUuid":"n3","fullHash":"h3"}],"nextCursor":""}`))
+		default:
+			t.Errorf("unexpected cursor %q", cur)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "pixel"})
+	items, err := c.ListAssets(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 3 || items[0].NodeUUID != "n1" || items[2].NodeUUID != "n3" {
+		t.Fatalf("items = %+v, want n1,n2,n3 once each", items)
+	}
+	if len(cursors) != 2 || cursors[0] != "" || cursors[1] != "c2" {
+		t.Fatalf("cursors = %q, want [\"\" c2]", cursors)
+	}
+}
+
+func TestListAssetsStopsOnRepeatedCursor(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		_, _ = w.Write([]byte(`{"items":[{"nodeUuid":"n"}],"nextCursor":"same"}`))
+	}))
+	defer srv.Close()
+
+	c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "pixel"})
+	if _, err := c.ListAssets(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("calls = %d, want 2 (a cursor that does not advance ends the walk)", calls)
+	}
+}
+
+func TestListAssetsMapsAuthRejection(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"rejected"}`))
+	}))
+	defer srv.Close()
+
+	c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "pixel"})
+	_, err := c.ListAssets(context.Background(), "")
+	var ce *ClientError
+	if !errors.As(err, &ce) || ce.Code != CodeAuthFailed {
+		t.Fatalf("err = %v, want a ClientError with code %s", err, CodeAuthFailed)
+	}
+}
+
+func TestListAssetsStopsOnACursorCycle(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		next := "b"
+		if r.URL.Query().Get("cursor") == "b" {
+			next = "a"
+		}
+		_, _ = w.Write([]byte(`{"items":[{"nodeUuid":"n"}],"nextCursor":"` + next + `"}`))
+	}))
+	defer srv.Close()
+
+	c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "pixel"})
+	if _, err := c.ListAssets(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 3 {
+		t.Fatalf("calls = %d, want 3 (first page, then a and b once each)", calls)
+	}
+}

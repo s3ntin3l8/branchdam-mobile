@@ -526,20 +526,24 @@ object EngineHolder {
     }
 
     /**
-     * Queries all server-backed media assets recorded in queue.db.
-     * Returns null when the engine is unavailable or closed.
+     * Lists what the branchDAM server holds (every source, not only this
+     * device's uploads), each item annotated with this device's local state.
+     * Returns null when the engine is unavailable or closed. A server or
+     * credential failure is thrown (the core's error code in the message),
+     * not turned into an empty list, so the caller can show the error rather
+     * than "no assets". Display-only: never feed it to the reclaim gates.
      */
     fun getServerAssets(): List<com.branchdam.mobile.servergallery.ServerAsset>? {
         if (!nativeAvailable.get() || !isInitialized) return null
-        return try {
-            val json = queryExecutor.submit(Callable {
-                Branchdam.bindingGetServerAssets()
+        val json = try {
+            queryExecutor.submit(Callable {
+                Branchdam.bindingListServerAssets()
             }).get()
-            com.branchdam.mobile.servergallery.parseServerAssets(json)
-        } catch (t: Throwable) {
-            Log.w(TAG, "getServerAssets failed: $t")
-            null
+        } catch (e: java.util.concurrent.ExecutionException) {
+            Log.w(TAG, "getServerAssets failed: ${e.cause ?: e}")
+            throw (e.cause ?: e)
         }
+        return com.branchdam.mobile.servergallery.parseServerAssets(json)
     }
 
     /**

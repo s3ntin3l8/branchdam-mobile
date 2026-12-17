@@ -1,0 +1,125 @@
+package branchdam
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const (
+	hashOnDevice  = "aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11" // pragma: allowlist secret
+	hashOffloaded = "bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22" // pragma: allowlist secret
+	hashServerOnl = "cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33" // pragma: allowlist secret
+)
+
+func newListAssetsEngine(t *testing.T, assets http.HandlerFunc) *Engine {
+	t.Helper()
+	srv := httptest.NewServer(assets)
+	t.Cleanup(srv.Close)
+	e, err := NewEngine(EngineOptions{
+		DBPath:            filepath.Join(t.TempDir(), "engine.db"),
+		BaseURL:           srv.URL,
+		APIKey:            "test",
+		AgentID:           "test-agent",
+		ClientVersion:     "test-1.0",
+		DevCleartextHosts: []string{"127.0.0.1"},
+	})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	return e
+}
+
+func TestListServerAssets_MergesLocalStateByHash(t *testing.T) {
+	e := newListAssetsEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/agent/assets" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"items":[
+			{"nodeUuid":"n-device","fullHash":"` + hashOnDevice + `","fileName":"a.jpg","sizeBytes":10,"capturedAtUnix":100,"indexedAtUnix":200,"lifecycleState":"ACTIVE"},
+			{"nodeUuid":"n-off","fullHash":"` + hashOffloaded + `","fileName":"b.jpg","sizeBytes":20,"capturedAtUnix":0,"indexedAtUnix":300,"lifecycleState":"ACTIVE"},
+			{"nodeUuid":"n-srv","fullHash":"` + hashServerOnl + `","fileName":"c.jpg","sizeBytes":30,"capturedAtUnix":400,"indexedAtUnix":500,"lifecycleState":"HIDDEN"},
+			{"nodeUuid":"n-nohash","fullHash":"","fileName":"d.jpg","sizeBytes":40,"indexedAtUnix":600,"lifecycleState":"ACTIVE"}
+		],"nextCursor":""}`))
+	})
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(e.queue.RecordLocalMedia("content://media/1", "n-device", hashOnDevice, "ACTIVE"))
+	must(e.queue.RecordLocalMedia("content://media/2", "n-off", hashOffloaded, "ACTIVE"))
+	must(e.queue.SetMediaOffloaded("content://media/2", true))
+	// A local row with no hash must never pair with a server item that has none.
+	must(e.queue.RecordLocalMedia("content://media/3", "", "", "ACTIVE"))
+	// A local row the server does not list is not returned.
+	must(e.queue.RecordLocalMedia("content://media/4", "n-gone", "dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44", "ACTIVE")) // pragma: allowlist secret
+
+	items, err := e.ListServerAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 4 {
+		t.Fatalf("got %d items, want the server's 4: %+v", len(items), items)
+	}
+	byNode := map[string]ServerAssetItem{}
+	for _, it := range items {
+		byNode[it.NodeUUID] = it
+	}
+	if d := byNode["n-device"]; d.LocalID != "content://media/1" || d.IsOffloaded || d.Filename != "a.jpg" || d.CapturedAtUnix != 100 {
+		t.Errorf("on-device item = %+v", d)
+	}
+	if o := byNode["n-off"]; o.LocalID != "content://media/2" || !o.IsOffloaded || o.CapturedAtUnix != 300 {
+		t.Errorf("offloaded item = %+v (unknown capture time falls back to indexedAt)", o)
+	}
+	if s := byNode["n-srv"]; s.LocalID != "" || !s.IsOffloaded || s.LifecycleState != "HIDDEN" {
+		t.Errorf("server-only item = %+v", s)
+	}
+	if n := byNode["n-nohash"]; n.LocalID != "" || !n.IsOffloaded {
+		t.Errorf("hashless item must not match a hashless local row: %+v", n)
+	}
+}
+
+func TestListServerAssets_AuthRejectionIsAnErrorNotAnEmptyList(t *testing.T) {
+	e := newListAssetsEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"rejected"}`))
+	})
+	items, err := e.ListServerAssets()
+	if items != nil {
+		t.Fatalf("items = %+v, want nil on error", items)
+	}
+	be, ok := err.(*Error)
+	if !ok || be.Code != CodeAuthFailed {
+		t.Fatalf("err = %v, want an *Error with code %s", err, CodeAuthFailed)
+	}
+}
+
+func TestBindingListServerAssets_ReturnsJSONAndErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"items":[{"nodeUuid":"n1","fullHash":"` + hashServerOnl + `","fileName":"c.jpg"}],"nextCursor":""}`))
+	}))
+	defer srv.Close()
+	if err := BindingOpen(filepath.Join(t.TempDir(), "engine.db"), srv.URL, "key", "test", "0.1.0", "127.0.0.1,localhost"); err != nil {
+		t.Fatalf("BindingOpen: %v", err)
+	}
+	defer BindingClose()
+
+	out, err := BindingListServerAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"nodeUuid":"n1"`; !strings.Contains(out, want) {
+		t.Fatalf("json %s lacks %s", out, want)
+	}
+
+	srv.Close()
+	if out, err := BindingListServerAssets(); err == nil || out != "[]" {
+		t.Fatalf("unreachable server: out=%q err=%v, want \"[]\" and an error", out, err)
+	}
+}

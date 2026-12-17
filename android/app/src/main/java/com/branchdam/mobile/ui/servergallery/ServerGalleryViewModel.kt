@@ -7,8 +7,11 @@ import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.branchdam.mobile.EngineHolder
+import com.branchdam.mobile.R
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,15 +62,27 @@ class ServerGalleryViewModel @JvmOverloads constructor(
         }
     }
 
+    private var loadJob: Job? = null
+
     private fun loadServerAssets() {
-        viewModelScope.launch {
+        // A load is a network call now: a slower earlier one must not land
+        // on top of (or fail over) a newer result.
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, loadError = null) }
             try {
                 val serverAssets = withContext(ioDispatcher) {
                     getEngineAssets()
                 }
                 if (serverAssets == null) {
-                    _uiState.update { it.copy(isLoading = false, items = emptyList(), filteredItems = emptyList()) }
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            items = emptyList(),
+                            filteredItems = emptyList(),
+                            loadError = getApplication<Application>().getString(R.string.server_gallery_engine_not_ready),
+                        )
+                    }
                     return@launch
                 }
 
@@ -105,6 +120,8 @@ class ServerGalleryViewModel @JvmOverloads constructor(
                         totalBytes = totalBytes,
                     )
                 }
+            } catch (c: CancellationException) {
+                throw c
             } catch (t: Throwable) {
                 _uiState.update { it.copy(isLoading = false, loadError = t.message ?: t.toString()) }
             }
