@@ -992,20 +992,21 @@ const listServerAssetsTimeout = 30 * time.Second
 // matches (empty hashes must not pair with each other). A server failure is
 // returned as an error (AUTH_FAILED for 401/403, NETWORK_ERROR otherwise),
 // never as an empty list. The result is display-only: safe reclaim keeps
-// using node-status.
-func (e *Engine) ListServerAssets() ([]ServerAssetItem, error) {
+// using node-status. truncated is true when the server holds more than the
+// page cap returned (the list is then a lower bound, newest first).
+func (e *Engine) ListServerAssets() ([]ServerAssetItem, bool, error) {
 	if err := e.requireOpen(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), listServerAssetsTimeout)
 	defer cancel()
-	remote, err := e.client.ListAssets(ctx, "")
+	remote, truncated, err := e.client.ListAssets(ctx, "")
 	if err != nil {
-		return nil, errToError(err)
+		return nil, false, errToError(err)
 	}
 	local, err := e.queue.LocalStateByBlake3()
 	if err != nil {
-		return nil, newError(CodeDBError, "list server assets: %v", err)
+		return nil, false, newError(CodeDBError, "list server assets: %v", err)
 	}
 	out := make([]ServerAssetItem, 0, len(remote))
 	for _, r := range remote {
@@ -1029,7 +1030,7 @@ func (e *Engine) ListServerAssets() ([]ServerAssetItem, error) {
 		}
 		out = append(out, item)
 	}
-	return out, nil
+	return out, truncated, nil
 }
 
 // ---------------------------------------------------------------------------

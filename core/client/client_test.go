@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1160,9 +1161,12 @@ func TestListAssetsFollowsCursorAcrossPages(t *testing.T) {
 	defer srv.Close()
 
 	c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "pixel"})
-	items, err := c.ListAssets(context.Background(), "")
+	items, truncated, err := c.ListAssets(context.Background(), "")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if truncated {
+		t.Fatal("truncated = true for a list that ended on its own")
 	}
 	if len(items) != 3 || items[0].NodeUUID != "n1" || items[2].NodeUUID != "n3" {
 		t.Fatalf("items = %+v, want n1,n2,n3 once each", items)
@@ -1181,7 +1185,7 @@ func TestListAssetsStopsOnRepeatedCursor(t *testing.T) {
 	defer srv.Close()
 
 	c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "pixel"})
-	if _, err := c.ListAssets(context.Background(), ""); err != nil {
+	if _, _, err := c.ListAssets(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 2 {
@@ -1197,7 +1201,7 @@ func TestListAssetsMapsAuthRejection(t *testing.T) {
 	defer srv.Close()
 
 	c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "pixel"})
-	_, err := c.ListAssets(context.Background(), "")
+	_, _, err := c.ListAssets(context.Background(), "")
 	var ce *ClientError
 	if !errors.As(err, &ce) || ce.Code != CodeAuthFailed {
 		t.Fatalf("err = %v, want a ClientError with code %s", err, CodeAuthFailed)
@@ -1217,10 +1221,73 @@ func TestListAssetsStopsOnACursorCycle(t *testing.T) {
 	defer srv.Close()
 
 	c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "pixel"})
-	if _, err := c.ListAssets(context.Background(), ""); err != nil {
+	_, truncated, err := c.ListAssets(context.Background(), "")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if truncated {
+		t.Fatal("truncated = true for a cursor cycle")
 	}
 	if calls != 3 {
 		t.Fatalf("calls = %d, want 3 (first page, then a and b once each)", calls)
+	}
+}
+
+// assetPagesServer serves pages of MaxAssetPageSize items with a fresh cursor
+// each time, ending after lastPage pages (0 = never ends).
+func assetPagesServer(t *testing.T, lastPage int) (*httptest.Server, *int) {
+	t.Helper()
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var b strings.Builder
+		b.WriteString(`{"items":[`)
+		for i := 0; i < MaxAssetPageSize; i++ {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(`{"nodeUuid":"n"}`)
+		}
+		next := fmt.Sprintf("c%d", calls)
+		if lastPage > 0 && calls == lastPage {
+			next = ""
+		}
+		b.WriteString(`],"nextCursor":"` + next + `"}`)
+		_, _ = w.Write([]byte(b.String()))
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &calls
+}
+
+func TestListAssetsFlagsTruncationAtThePageCap(t *testing.T) {
+	srv, calls := assetPagesServer(t, 0)
+	c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "pixel"})
+	items, truncated, err := c.ListAssets(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := maxAssetPages * MaxAssetPageSize; len(items) != want {
+		t.Fatalf("items = %d, want %d", len(items), want)
+	}
+	if !truncated {
+		t.Fatal("truncated = false, want true: the server still offered a cursor")
+	}
+	if *calls != maxAssetPages {
+		t.Fatalf("calls = %d, want %d", *calls, maxAssetPages)
+	}
+}
+
+func TestListAssetsNotTruncatedWhenTheLastAllowedPageEnds(t *testing.T) {
+	srv, _ := assetPagesServer(t, maxAssetPages)
+	c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "pixel"})
+	items, truncated, err := c.ListAssets(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := maxAssetPages * MaxAssetPageSize; len(items) != want {
+		t.Fatalf("items = %d, want %d", len(items), want)
+	}
+	if truncated {
+		t.Fatal("truncated = true, want false: the last allowed page had no next cursor")
 	}
 }

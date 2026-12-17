@@ -356,16 +356,20 @@ func (c *Client) ListAssetsPage(ctx context.Context, cursor string, limit int, q
 
 // ListAssets follows NextCursor from the first page until the server reports
 // the last one, or until maxAssetPages pages have been read (the result is
-// then truncated, newest first). An error on any page fails the whole call:
+// then truncated, newest first). truncated is true only when the page cap
+// was reached while the server still offered a new cursor (a cursor cycle
+// also ends the walk early but is not reported as truncated), so the caller can
+// say the list is a lower bound. An error on any page fails the whole call:
 // a partial list would read as "the server holds only these".
-func (c *Client) ListAssets(ctx context.Context, query string) ([]AssetListItem, error) {
+func (c *Client) ListAssets(ctx context.Context, query string) (items []AssetListItem, truncated bool, err error) {
 	var all []AssetListItem
 	cursor := ""
 	seen := map[string]bool{}
 	for page := 0; page < maxAssetPages; page++ {
+		truncated = false
 		res, err := c.ListAssetsPage(ctx, cursor, MaxAssetPageSize, query)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		all = append(all, res.Items...)
 		// A cursor seen before means the server is cycling: stop, rather
@@ -375,6 +379,7 @@ func (c *Client) ListAssets(ctx context.Context, query string) ([]AssetListItem,
 		}
 		seen[res.NextCursor] = true
 		cursor = res.NextCursor
+		truncated = true
 	}
-	return all, nil
+	return all, truncated, nil
 }
