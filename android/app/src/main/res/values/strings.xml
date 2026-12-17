@@ -306,6 +306,7 @@
     <string name="server_gallery_detail_captured">Captured Date</string>
     <string name="server_gallery_detail_offloaded">Storage Status</string>
     <string name="server_gallery_status_cloud">Cloud Only (Offloaded)</string>
+    <string name="server_gallery_status_backed_up">Backed Up</string>
     <string name="server_gallery_status_local">Backed Up &amp; On Device</string>
 
     <!-- Safe Space -->

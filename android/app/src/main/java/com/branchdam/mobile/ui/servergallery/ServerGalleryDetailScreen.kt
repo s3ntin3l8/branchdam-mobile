@@ -8,7 +8,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -59,7 +58,16 @@ fun ServerGalleryDetailScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = modifier,
     ) { padding ->
-        if (item == null) {
+        if (uiState.isLoading) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator()
+            }
+        } else if (item == null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -180,17 +188,13 @@ fun ServerGalleryDetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Icon(
-                                    imageVector = if (item.isOffloaded) Icons.Default.Cloud else Icons.Default.CloudDone,
+                                    imageVector = storageStatus(item).icon,
                                     contentDescription = null,
-                                    tint = if (item.isOffloaded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+                                    tint = storageStatus(item).tint(),
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
-                                    text = if (item.isOffloaded) {
-                                        stringResource(R.string.server_gallery_status_cloud)
-                                    } else {
-                                        stringResource(R.string.server_gallery_status_local)
-                                    },
+                                    text = stringResource(storageStatus(item).labelRes),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Medium,
                                 )

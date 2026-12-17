@@ -212,6 +212,31 @@ func TestGetServerAssetsDeduplicatesUploadQueueAndLocalMediaState(t *testing.T) 
 	}
 }
 
+func TestGetServerAssetsExcludesLocalOnlyMediaAndIncludesOffloadedMedia(t *testing.T) {
+	q := newTestQueue(t)
+	defer q.Close()
+
+	if err := q.RecordLocalMedia("content://media/external/images/media/7", "", "blake3-unuploaded", "ACTIVE"); err != nil {
+		t.Fatalf("RecordLocalMedia: %v", err)
+	}
+
+	if err := q.SetMediaOffloaded("content://media/external/images/media/9", true); err != nil {
+		t.Fatalf("SetMediaOffloaded: %v", err)
+	}
+
+	assets, err := q.GetServerAssets()
+	if err != nil {
+		t.Fatalf("GetServerAssets: %v", err)
+	}
+
+	if len(assets) != 1 {
+		t.Fatalf("expected 1 server asset (excluding un-uploaded local media), got %d", len(assets))
+	}
+	if assets[0].LocalID != "content://media/external/images/media/9" || !assets[0].IsOffloaded {
+		t.Fatalf("unexpected asset: %+v", assets[0])
+	}
+}
+
 // TestRecordLocalMediaClearsOffloadFlag pins that re-recording a local
 // media item clears the offload flag.
 //

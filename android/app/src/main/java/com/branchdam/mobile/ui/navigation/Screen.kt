@@ -1,5 +1,7 @@
 package com.branchdam.mobile.ui.navigation
 
+import android.net.Uri
+
 sealed class Screen(val route: String) {
     data object Lineage : Screen("lineage")
     data object Gallery : Screen("gallery")
@@ -8,7 +10,7 @@ sealed class Screen(val route: String) {
     }
     data object ServerGallery : Screen("server_gallery")
     data object ServerGalleryDetail : Screen("server_gallery_detail/{nodeUuid}") {
-        fun createRoute(nodeUuid: String): String = "server_gallery_detail/$nodeUuid"
+        fun createRoute(nodeUuid: String): String = "server_gallery_detail/${Uri.encode(nodeUuid)}"
     }
     data object Sync : Screen("sync")
     data object Settings : Screen("settings")

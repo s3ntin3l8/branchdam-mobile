@@ -186,6 +186,7 @@ fun AppNavGraph(
             route = Screen.ServerGalleryDetail.route,
             arguments = listOf(navArgument("nodeUuid") { type = NavType.StringType })
         ) { backStackEntry ->
+            // Navigation has already decoded the path argument.
             val nodeUuid = backStackEntry.arguments?.getString("nodeUuid") ?: ""
             val serverGalleryViewModel: ServerGalleryViewModel = remember(backStackEntry) {
                 try {
