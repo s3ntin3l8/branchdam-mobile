@@ -338,4 +338,57 @@ final class BranchDamCoreBridgeTests: XCTestCase {
         XCTAssertEqual(persistedStatus, "PENDING", "persisted local ID status must be PENDING in queue.db")
         XCTAssertEqual(bridge.getAllMediaStatuses()[localID], "PENDING")
     }
+
+    // MARK: - Server asset list decoding
+
+    func testServerAssetListDecodesCoreJSON() throws {
+        let json = """
+        {"truncated": true, "assets": [
+          {"localId": "", "nodeUuid": "n1", "blake3Hash": "h1", "filename": "a.jpg",
+           "sizeBytes": 42, "capturedAtUnix": 1700000000, "isOffloaded": true, "lifecycleState": "ACTIVE"},
+          {"localId": "L2", "nodeUuid": "n2", "blake3Hash": "h2", "filename": "b.jpg",
+           "sizeBytes": 7, "capturedAtUnix": 5, "isOffloaded": false, "lifecycleState": "HIDDEN"}
+        ]}
+        """
+        let list = try JSONDecoder().decode(ServerAssetList.self, from: Data(json.utf8))
+        XCTAssertTrue(list.truncated)
+        XCTAssertEqual(list.assets.count, 2)
+        XCTAssertEqual(list.assets[0].nodeUuid, "n1")
+        XCTAssertEqual(list.assets[0].sizeBytes, 42)
+        XCTAssertEqual(list.assets[0].capturedAtUnix, 1_700_000_000)
+        XCTAssertEqual(list.assets[0].storageStatus, .cloudOnly)
+        XCTAssertEqual(list.assets[1].localId, "L2")
+        XCTAssertEqual(list.assets[1].lifecycleState, "HIDDEN")
+        XCTAssertEqual(list.assets[1].storageStatus, .onDevice)
+    }
+
+    func testServerAssetListDecodesEmptyAssets() throws {
+        let list = try JSONDecoder().decode(
+            ServerAssetList.self, from: Data(#"{"truncated": false, "assets": []}"#.utf8))
+        XCTAssertFalse(list.truncated)
+        XCTAssertTrue(list.assets.isEmpty)
+        // The binding's failure value.
+        let empty = try JSONDecoder().decode(ServerAssetList.self, from: Data("{}".utf8))
+        XCTAssertEqual(empty, ServerAssetList())
+    }
+
+    func testServerAssetDecodesWithMissingOptionalField() throws {
+        let json = #"{"assets": [{"nodeUuid": "n1", "blake3Hash": "h1", "filename": "a.jpg", "isOffloaded": true}]}"#
+        let list = try JSONDecoder().decode(ServerAssetList.self, from: Data(json.utf8))
+        XCTAssertFalse(list.truncated)
+        XCTAssertEqual(list.assets.first?.localId, "")
+        XCTAssertEqual(list.assets.first?.lifecycleState, "")
+        XCTAssertEqual(list.assets.first?.sizeBytes, 0)
+        XCTAssertEqual(list.assets.first?.storageStatus, .cloudOnly)
+    }
+
+    func testListServerAssetsThrowsNotReadyWhenEngineClosed() async {
+        BranchDamCoreBridge.shared.shutdown()
+        do {
+            _ = try await BranchDamCoreBridge.shared.listServerAssets()
+            XCTFail("expected ServerAssetsEngineNotReady")
+        } catch {
+            XCTAssertTrue(error is ServerAssetsEngineNotReady)
+        }
+    }
 }
