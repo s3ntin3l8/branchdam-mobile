@@ -1222,6 +1222,26 @@ func TestOtherEndpoints404KeepNetworkError(t *testing.T) {
 	if got := CodeForStatus(http.StatusNotFound); got != CodeNetworkError {
 		t.Fatalf("CodeForStatus(404) = %s, want %s", got, CodeNetworkError)
 	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "pixel"})
+	ctx := context.Background()
+
+	_, errStatus := c.GetNodeStatuses(ctx, []string{"node-1"})
+	_, errUpload := c.UploadStream(ctx, strings.NewReader("data"), 4, "a.jpg", UploadOptions{})
+	_, errTus := c.TusCreate(ctx, 4, "a.jpg", UploadOptions{})
+	for name, err := range map[string]error{"GetNodeStatuses": errStatus, "UploadStream": errUpload, "TusCreate": errTus} {
+		var ce *ClientError
+		if !errors.As(err, &ce) {
+			t.Errorf("%s: err = %v, want a ClientError", name, err)
+			continue
+		}
+		if ce.Code != CodeNetworkError {
+			t.Errorf("%s: code = %s, want %s on a 404", name, ce.Code, CodeNetworkError)
+		}
+	}
 }
 
 func TestListAssetsMapsAuthRejection(t *testing.T) {
