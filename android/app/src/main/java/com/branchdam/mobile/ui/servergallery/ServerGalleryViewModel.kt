@@ -6,8 +6,10 @@ import android.net.Uri
 import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.branchdam.mobile.CoreErrorCodes
 import com.branchdam.mobile.EngineHolder
 import com.branchdam.mobile.R
+import com.branchdam.mobile.coreErrorCode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -31,6 +33,8 @@ data class ServerGalleryUiState(
     /** The server holds more than [items]: [totalCount] is a lower bound. */
     val truncated: Boolean = false,
     val loadError: String? = null,
+    /** [loadError] is the device-key rejection: offer the way to Settings → Connection. */
+    val needsRepair: Boolean = false,
 )
 
 class ServerGalleryViewModel @JvmOverloads constructor(
@@ -72,7 +76,7 @@ class ServerGalleryViewModel @JvmOverloads constructor(
         // on top of (or fail over) a newer result.
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, loadError = null) }
+            _uiState.update { it.copy(isLoading = true, loadError = null, needsRepair = false) }
             try {
                 val serverList = withContext(ioDispatcher) {
                     getEngineAssets()
@@ -134,7 +138,15 @@ class ServerGalleryViewModel @JvmOverloads constructor(
                 if (!isActive) throw c
                 _uiState.update { it.copy(isLoading = false, loadError = getApplication<Application>().getString(R.string.server_gallery_listing_superseded)) }
             } catch (t: Throwable) {
-                _uiState.update { it.copy(isLoading = false, loadError = t.message ?: t.toString()) }
+                val repair = coreErrorCode(t.message) == CoreErrorCodes.AUTH_FAILED
+                val app = getApplication<Application>()
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        loadError = if (repair) app.getString(R.string.sync_repair_required) else t.message ?: t.toString(),
+                        needsRepair = repair,
+                    )
+                }
             }
         }
     }
