@@ -286,7 +286,7 @@
     <!-- Navigation -->
     <string name="nav_lineage">Lineage</string>
     <string name="nav_gallery">Gallery</string>
-    <string name="nav_server_gallery">Server Assets</string>
+    <string name="nav_server_gallery">Server</string>
     <string name="nav_sync">Sync</string>
     <string name="nav_settings">Settings</string>
 
