@@ -200,6 +200,13 @@ struct ServerGalleryView: View {
                 viewModel.refresh()
             }
         }
+        // A same-URL re-pair leaves `pairedUrl` as it was, so the task above
+        // does not run again.
+        .onReceive(NotificationCenter.default.publisher(for: .branchdamPairingConnected)) { _ in
+            if viewModel.loadError != nil || viewModel.isLoading {
+                viewModel.refresh()
+            }
+        }
     }
 
     private var gallery: some View {

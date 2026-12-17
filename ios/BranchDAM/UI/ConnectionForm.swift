@@ -123,6 +123,13 @@ final class PairingController: ObservableObject {
 
 // MARK: - After a connection
 
+extension Notification.Name {
+    /// Posted after every successful pairing. A re-pair against the same
+    /// server URL changes no stored pairing key, so screens showing a
+    /// rejected key listen for this.
+    static let branchdamPairingConnected = Notification.Name("com.branchdam.mobile.pairingConnected")
+}
+
 /// What follows a successful pairing, wherever it was made.
 enum PairingPostConnect {
     /// Clears any stale auth-failure banner and kicks off both an immediate
@@ -138,6 +145,7 @@ enum PairingPostConnect {
         scheduleSync()
         triggerSync()
         scanChanges()
+        NotificationCenter.default.post(name: .branchdamPairingConnected, object: nil)
     }
 }
 

@@ -145,26 +145,85 @@ final class ServerGalleryTests: XCTestCase {
         )
     }
 
-    func testEmptyErrorAndTruncatedStatesRender() async throws {
+    /// Hosts the paired view over one listing result and waits for the load.
+    private func render(_ result: Result<ServerAssetList, Error>) async throws -> (UIViewController, FakeServerAssetListing) {
+        try enableAccessibilityAutomation()
         pair()
-        let results: [Result<ServerAssetList, Error>] = [
-            .success(ServerAssetList()),
-            .failure(NSError(
-                domain: "Branchdam", code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "branchdam: AUTH_FAILED: key rejected"]
-            )),
-            .success(ServerAssetList(truncated: true, assets: [ServerAssetItem(nodeUuid: "n", filename: "a.jpg")])),
-        ]
-        for result in results {
-            let fake = FakeServerAssetListing()
-            fake.result = result
-            let model = ServerGalleryViewModel(listing: fake)
-            _ = try host(ServerGalleryView(viewModel: model))
-            try await wait { model.loadTask != nil && !model.isLoading }
-            try await settle()
-            XCTAssertEqual(fake.calls, 1)
-            window?.isHidden = true
+        let fake = FakeServerAssetListing()
+        fake.result = result
+        let model = ServerGalleryViewModel(listing: fake)
+        let controller = try host(ServerGalleryView(viewModel: model))
+        try await wait { model.loadTask != nil && !model.isLoading }
+        try await settle()
+        return (controller, fake)
+    }
+
+    /// SwiftUI builds its accessibility tree only while an assistive client
+    /// is on; this is the switch UI automation uses.
+    private func enableAccessibilityAutomation() throws {
+        let root = ProcessInfo.processInfo.environment["IPHONE_SIMULATOR_ROOT"] ?? ""
+        let library = try XCTUnwrap(dlopen(root + "/usr/lib/libAccessibility.dylib", RTLD_NOW))
+        let symbol = try XCTUnwrap(dlsym(library, "_AXSSetAutomationEnabled"))
+        typealias SetEnabled = @convention(c) (Int32) -> Void
+        unsafeBitCast(symbol, to: SetEnabled.self)(1)
+    }
+
+    private func accessibilityNodes(_ node: NSObject) -> [NSObject] {
+        var children = (node.accessibilityElements as? [NSObject]) ?? []
+        if children.isEmpty {
+            let count = node.accessibilityElementCount()
+            if count != NSNotFound, count > 0 {
+                children = (0..<count).compactMap { node.accessibilityElement(at: $0) as? NSObject }
+            }
         }
+        if children.isEmpty, let view = node as? UIView {
+            children = view.subviews
+        }
+        return [node] + children.flatMap { accessibilityNodes($0) }
+    }
+
+    private func labels(_ controller: UIViewController) -> [String] {
+        accessibilityNodes(controller.view).compactMap { $0.accessibilityLabel }
+    }
+
+    private var authFailed: Result<ServerAssetList, Error> {
+        .failure(NSError(
+            domain: "Branchdam", code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "branchdam: AUTH_FAILED: key rejected"]
+        ))
+    }
+
+    func testEmptyStateRenders() async throws {
+        let (controller, fake) = try await render(.success(ServerAssetList()))
+        XCTAssertEqual(fake.calls, 1)
+        let shown = labels(controller)
+        XCTAssertTrue(shown.contains("No assets stored on branchDAM server yet"), "\(shown)")
+        XCTAssertFalse(shown.contains("Retry"), "\(shown)")
+    }
+
+    func testAuthFailedStateRendersAndLinksToSettings() async throws {
+        let (controller, _) = try await render(authFailed)
+        let shown = labels(controller)
+        XCTAssertTrue(shown.contains { $0.contains("Device not authorised") }, "\(shown)")
+        XCTAssertTrue(shown.contains("Retry"), "\(shown)")
+        XCTAssertFalse(shown.contains("No assets stored on branchDAM server yet"), "\(shown)")
+
+        let button = try XCTUnwrap(
+            accessibilityNodes(controller.view).first { $0.accessibilityLabel == "Go to Settings" },
+            "\(shown)"
+        )
+        let posted = expectation(forNotification: .branchdamSwitchToSettings, object: nil)
+        XCTAssertTrue(button.accessibilityActivate())
+        await fulfillment(of: [posted], timeout: 2)
+    }
+
+    func testTruncatedStateRendersLowerBound() async throws {
+        let asset = ServerAssetItem(nodeUuid: "n", filename: "a.jpg", sizeBytes: 2_000_000_000)
+        let (controller, _) = try await render(.success(ServerAssetList(truncated: true, assets: [asset])))
+        let shown = labels(controller)
+        let size = ServerGalleryFormat.size(2_000_000_000)
+        XCTAssertTrue(shown.contains("1+ assets • \(size)+ stored on server"), "\(shown)")
+        XCTAssertTrue(shown.contains("Showing the newest 1 assets"), "\(shown)")
     }
 
     // MARK: - Pairing
@@ -180,6 +239,22 @@ final class ServerGalleryTests: XCTestCase {
         try await wait { fake.calls == 1 }
         try await settle()
         XCTAssertEqual(fake.calls, 1)
+    }
+
+    func testRepairAtTheSameUrlClearsTheAuthError() async throws {
+        let (_, fake) = try await render(authFailed)
+        XCTAssertEqual(fake.calls, 1)
+
+        fake.result = .success(ServerAssetList())
+        pair()
+        PairingPostConnect.run(defaults: defaults, scheduleSync: {}, triggerSync: {}, scanChanges: {})
+        try await wait { fake.calls == 2 }
+        try await settle()
+
+        // A healthy list is left alone.
+        PairingPostConnect.run(defaults: defaults, scheduleSync: {}, triggerSync: {}, scanChanges: {})
+        try await settle()
+        XCTAssertEqual(fake.calls, 2)
     }
 
     func testRefreshGate() {
