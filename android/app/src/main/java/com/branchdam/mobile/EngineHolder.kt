@@ -44,7 +44,10 @@ object EngineHolder {
     // thread so it can't hold the shared query pool (#426). One thread means a
     // refresh during a slow walk waits for it (core timeout 30 s); that is the
     // price of never taking a second thread from other engine work.
-    private val serverListing = LatestOnlyRunner(Executors.newSingleThreadExecutor())
+    private val serverListing = LatestOnlyRunner(
+        Executors.newSingleThreadExecutor(),
+        cancelRunning = { cancelListServerAssetsBinding() },
+    )
 
     @Volatile
     private var isInitialized = false
@@ -97,6 +100,8 @@ object EngineHolder {
         nativeAvailable.set(nativeLibraryAvailable)
         isInitialized = initializedAtStartup
         enqueueMediaBinding = Branchdam::bindingEnqueueMediaWithBaseline
+        listServerAssetsBinding = Branchdam::bindingListServerAssetsPage
+        cancelListServerAssetsBinding = Branchdam::bindingCancelListServerAssets
     }
 
     fun initialize(
@@ -145,6 +150,12 @@ object EngineHolder {
     }
 
     fun isInitialized(): Boolean = isInitialized
+
+    @androidx.annotation.VisibleForTesting
+    internal var listServerAssetsBinding: () -> String = Branchdam::bindingListServerAssetsPage
+
+    @androidx.annotation.VisibleForTesting
+    internal var cancelListServerAssetsBinding: () -> Unit = Branchdam::bindingCancelListServerAssets
 
     @androidx.annotation.VisibleForTesting
     internal var enqueueMediaBinding: (String, String, String, String, String, Long, Long, Long) -> Long =
@@ -542,7 +553,7 @@ object EngineHolder {
     fun getServerAssets(): com.branchdam.mobile.servergallery.ServerAssetList? {
         if (!nativeAvailable.get() || !isInitialized) return null
         val json = try {
-            serverListing.run { Branchdam.bindingListServerAssetsPage() }
+            serverListing.run { listServerAssetsBinding() }
         } catch (e: java.util.concurrent.CancellationException) {
             throw e // superseded by a newer listing
         } catch (e: Throwable) {

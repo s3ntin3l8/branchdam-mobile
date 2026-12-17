@@ -984,6 +984,41 @@ func (e *Engine) GetServerAssets() ([]ServerAssetItem, error) {
 // trips on the shells' small query pool, so it is bounded like a reclaim.
 const listServerAssetsTimeout = 30 * time.Second
 
+// beginListing derives the listing's context (30 s timeout) and publishes its
+// cancel func so CancelListServerAssets can reach it. The returned done func
+// clears the published cancel only if it is still this listing's, so a stale
+// func can never abort a later listing, and releases the context.
+func (e *Engine) beginListing() (context.Context, func()) {
+	ctx, cancel := context.WithTimeout(context.Background(), listServerAssetsTimeout)
+	e.listMu.Lock()
+	e.listSeq++
+	seq := e.listSeq
+	e.listCancel = cancel
+	e.listMu.Unlock()
+	return ctx, func() {
+		e.listMu.Lock()
+		if e.listSeq == seq {
+			e.listCancel = nil
+		}
+		e.listMu.Unlock()
+		cancel()
+	}
+}
+
+// CancelListServerAssets aborts the ListServerAssets call currently in
+// flight, if any; that call returns promptly with CONTEXT_CANCELED. With no
+// listing running it is a no-op. It touches only the listing's own context,
+// never sync, reclaim or check-content.
+func (e *Engine) CancelListServerAssets() {
+	e.listMu.Lock()
+	cancel := e.listCancel
+	e.listCancel = nil
+	e.listMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
 // ListServerAssets returns what the branchDAM server holds (every source, not
 // only this device's uploads), annotated with this device's state. Each
 // server item is matched to a local_media_state row by BLAKE3: a match takes
@@ -998,10 +1033,13 @@ func (e *Engine) ListServerAssets() ([]ServerAssetItem, bool, error) {
 	if err := e.requireOpen(); err != nil {
 		return nil, false, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), listServerAssetsTimeout)
-	defer cancel()
+	ctx, done := e.beginListing()
+	defer done()
 	remote, truncated, err := e.client.ListAssets(ctx, "")
 	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return nil, false, newError(CodeContextCanceled, "list server assets cancelled")
+		}
 		return nil, false, errToError(err)
 	}
 	local, err := e.queue.LocalStateByBlake3()
@@ -1184,6 +1222,11 @@ type Engine struct {
 	// mu serializes construction / close.
 	mu     sync.Mutex
 	closed bool
+
+	// listMu guards the in-flight listing's cancel func (see beginListing).
+	listMu     sync.Mutex
+	listSeq    uint64
+	listCancel context.CancelFunc
 }
 
 // NewEngine validates opts, opens the SQLite queue, constructs the HTTP
