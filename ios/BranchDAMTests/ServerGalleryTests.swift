@@ -12,7 +12,6 @@ final class ServerGalleryTests: XCTestCase {
     private var window: UIWindow?
 
     override func setUp() async throws {
-        try await super.setUp()
         suiteName = "ServerGalleryTests-\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suiteName)
     }
@@ -21,7 +20,6 @@ final class ServerGalleryTests: XCTestCase {
         window?.isHidden = true
         window = nil
         defaults.removePersistentDomain(forName: suiteName)
-        try await super.tearDown()
     }
 
     private func host<V: View>(_ view: V) throws -> UIViewController {
