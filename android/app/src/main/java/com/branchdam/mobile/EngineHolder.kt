@@ -40,6 +40,12 @@ object EngineHolder {
     private val syncExecutor = Executors.newSingleThreadExecutor()
     private val queryExecutor = Executors.newFixedThreadPool(2)
 
+    // The Server Gallery walk (up to 30 s against a slow server) gets its own
+    // thread so it can't hold the shared query pool (#426). One thread means a
+    // refresh during a slow walk waits for it (core timeout 30 s); that is the
+    // price of never taking a second thread from other engine work.
+    private val serverListing = LatestOnlyRunner(Executors.newSingleThreadExecutor())
+
     @Volatile
     private var isInitialized = false
 
@@ -536,12 +542,12 @@ object EngineHolder {
     fun getServerAssets(): com.branchdam.mobile.servergallery.ServerAssetList? {
         if (!nativeAvailable.get() || !isInitialized) return null
         val json = try {
-            queryExecutor.submit(Callable {
-                Branchdam.bindingListServerAssetsPage()
-            }).get()
-        } catch (e: java.util.concurrent.ExecutionException) {
-            Log.w(TAG, "getServerAssets failed: ${e.cause ?: e}")
-            throw (e.cause ?: e)
+            serverListing.run { Branchdam.bindingListServerAssetsPage() }
+        } catch (e: java.util.concurrent.CancellationException) {
+            throw e // superseded by a newer listing
+        } catch (e: Throwable) {
+            Log.w(TAG, "getServerAssets failed: $e")
+            throw e
         }
         return com.branchdam.mobile.servergallery.parseServerAssetList(json)
     }
