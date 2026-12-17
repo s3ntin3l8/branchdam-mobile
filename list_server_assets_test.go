@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/s3ntin3l8/branchdam-mobile/core/client"
 )
@@ -170,5 +172,141 @@ func TestBindingListServerAssetsPage_CarriesTruncation(t *testing.T) {
 	srv.Close()
 	if out, err := BindingListServerAssetsPage(); err == nil || out != "{}" {
 		t.Fatalf("unreachable server: out=%q err=%v, want \"{}\" and an error", out, err)
+	}
+}
+
+// hangingAssetsEngine serves /assets by blocking until the request ends, and
+// node-status normally, so a listing hangs like a black-holed server.
+func hangingAssetsEngine(t *testing.T, hang *atomic.Bool, entered chan struct{}) *Engine {
+	t.Helper()
+	return newListAssetsEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/agent/assets":
+			if hang.Load() {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-r.Context().Done()
+				return
+			}
+			_, _ = w.Write([]byte(`{"items":[],"nextCursor":""}`))
+		case "/api/v1/agent/node-status":
+			_, _ = w.Write([]byte(`{"statuses":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+}
+
+func TestCancelListServerAssets_AbortsHungListingAndNextWorks(t *testing.T) {
+	var hang atomic.Bool
+	hang.Store(true)
+	entered := make(chan struct{}, 1)
+	e := hangingAssetsEngine(t, &hang, entered)
+
+	done := make(chan error, 1)
+	go func() { _, _, err := e.ListServerAssets(); done <- err }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("listing never reached the server")
+	}
+	e.CancelListServerAssets()
+	select {
+	case err := <-done:
+		be, ok := err.(*Error)
+		if !ok || be.Code != CodeContextCanceled {
+			t.Fatalf("err = %v, want CONTEXT_CANCELED", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("listing did not return after cancel")
+	}
+
+	hang.Store(false)
+	if _, _, err := e.ListServerAssets(); err != nil {
+		t.Fatalf("listing after a cancel: %v", err)
+	}
+}
+
+func TestCancelListServerAssets_NoListingIsNoOpAndLeavesNoStaleCancel(t *testing.T) {
+	var hang atomic.Bool
+	e := hangingAssetsEngine(t, &hang, make(chan struct{}, 1))
+	e.CancelListServerAssets() // nothing running
+	// A completed listing must not leave its cancel func behind either.
+	if _, _, err := e.ListServerAssets(); err != nil {
+		t.Fatal(err)
+	}
+	e.CancelListServerAssets()
+	if _, _, err := e.ListServerAssets(); err != nil {
+		t.Fatalf("listing after no-op cancels: %v", err)
+	}
+	e.listMu.Lock()
+	stale := e.listCancel != nil
+	e.listMu.Unlock()
+	if stale {
+		t.Fatal("cancel func left published after the listing returned")
+	}
+}
+
+func TestCancelListServerAssets_LeavesReclaimAndSyncAlone(t *testing.T) {
+	var hang atomic.Bool
+	hang.Store(true)
+	entered := make(chan struct{}, 1)
+	e := hangingAssetsEngine(t, &hang, entered)
+
+	done := make(chan error, 1)
+	go func() { _, _, err := e.ListServerAssets(); done <- err }()
+	<-entered
+
+	// Cancel the listing while other engine calls run: neither may report a
+	// cancellation caused by it.
+	e.CancelListServerAssets()
+	if _, err := e.ReclaimSafeSpace("content://media/none", 1, 1); err != nil {
+		if be, ok := err.(*Error); ok && be.Code == CodeContextCanceled {
+			t.Fatalf("reclaim aborted by the listing cancel: %v", err)
+		}
+	}
+	if _, err := e.SyncBatch(SyncOptions{}); err != nil {
+		if be, ok := err.(*Error); ok && be.Code == CodeContextCanceled {
+			t.Fatalf("sync aborted by the listing cancel: %v", err)
+		}
+	}
+	<-done
+}
+
+func TestBindingCancelListServerAssets_NoEngineNoOpAndCancelsListing(t *testing.T) {
+	BindingCancelListServerAssets() // no engine open: no-op, no panic
+
+	var hang atomic.Bool
+	hang.Store(true)
+	entered := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hang.Load() {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-r.Context().Done()
+			return
+		}
+	}))
+	defer srv.Close()
+	if err := BindingOpen(filepath.Join(t.TempDir(), "engine.db"), srv.URL, "key", "test", "0.1.0", "127.0.0.1,localhost"); err != nil {
+		t.Fatal(err)
+	}
+	defer BindingClose()
+
+	done := make(chan error, 1)
+	go func() { _, err := BindingListServerAssetsPage(); done <- err }()
+	<-entered
+	BindingCancelListServerAssets()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), CodeContextCanceled) {
+			t.Fatalf("err = %v, want CONTEXT_CANCELED", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("binding listing did not return after cancel")
 	}
 }

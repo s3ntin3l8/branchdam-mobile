@@ -357,6 +357,21 @@ func BindingListServerAssets() (string, error) {
 	return string(b), nil
 }
 
+// BindingCancelListServerAssets aborts the server asset listing in flight, if
+// any: that BindingListServerAssets[Page] call returns promptly with
+// CONTEXT_CANCELED. It is a no-op when no listing runs or the engine is not
+// open, and never affects another engine call. It takes the read lock like
+// every binding, and the cancelled call keeps its own read lock until it
+// leaves the engine, so BindingClose/BindingOpen still wait for it.
+func BindingCancelListServerAssets() {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return
+	}
+	defer release()
+	e.CancelListServerAssets()
+}
+
 // BindingListServerAssetsPage is BindingListServerAssets plus the truncation
 // flag: a JSON object {"truncated":bool,"assets":[...]}. truncated is true when
 // the server holds more assets than the list's page cap returned, so the

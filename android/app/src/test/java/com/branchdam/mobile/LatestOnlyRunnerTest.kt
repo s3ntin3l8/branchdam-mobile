@@ -110,4 +110,37 @@ class LatestOnlyRunnerTest {
             assertEquals("AUTH_FAILED: rejected", e.message)
         }
     }
+
+    @Test
+    fun supersedingARunningCallInvokesCancelOnceAndDoesNotWaitForIt() {
+        val cancelled = AtomicInteger()
+        val firstGate = CountDownLatch(1)
+        val runner = LatestOnlyRunner(listingExecutor) {
+            cancelled.incrementAndGet()
+            firstGate.countDown() // the fake binding returns once cancelled
+        }
+        val started = CountDownLatch(1)
+        var firstError: Throwable? = null
+        val t1 = background {
+            try {
+                runner.run { started.countDown(); awaitIgnoringInterrupts(firstGate); "first" }
+            } catch (t: Throwable) { firstError = t }
+        }
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+
+        val result = runner.run { "second" }
+        t1.join(5000)
+        assertEquals("second", result)
+        assertEquals(1, cancelled.get())
+        assertTrue(firstError is CancellationException)
+    }
+
+    @Test
+    fun cancelIsNotInvokedForQueuedOrFinishedCalls() {
+        val cancelled = AtomicInteger()
+        val runner = LatestOnlyRunner(listingExecutor) { cancelled.incrementAndGet() }
+        assertEquals("a", runner.run { "a" })
+        assertEquals("b", runner.run { "b" })
+        assertEquals(0, cancelled.get())
+    }
 }

@@ -44,7 +44,10 @@ object EngineHolder {
     // thread so it can't hold the shared query pool (#426). One thread means a
     // refresh during a slow walk waits for it (core timeout 30 s); that is the
     // price of never taking a second thread from other engine work.
-    private val serverListing = LatestOnlyRunner(Executors.newSingleThreadExecutor())
+    private val serverListing = LatestOnlyRunner(
+        Executors.newSingleThreadExecutor(),
+        cancelRunning = { Branchdam.bindingCancelListServerAssets() },
+    )
 
     @Volatile
     private var isInitialized = false
