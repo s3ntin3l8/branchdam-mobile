@@ -154,7 +154,7 @@ class ServerGalleryViewModelTest {
         val vm = ServerGalleryViewModel(
             app,
             getEngineAssets = {
-                if (fail) throw java.io.IOException("AUTH_FAILED: rejected")
+                if (fail) throw java.io.IOException("branchdam: AUTH_FAILED: rejected")
                 ServerAssetList(listOf(ServerAsset(nodeUuid = "n1", blake3Hash = "h1", filename = "A.JPG", sizeBytes = 5, isOffloaded = true)))
             },
             localUrisProvider = { emptyMap() },
@@ -169,8 +169,24 @@ class ServerGalleryViewModelTest {
 
         val state = vm.uiState.value
         assertFalse(state.isLoading)
-        assertEquals("AUTH_FAILED: rejected", state.loadError)
+        assertEquals(app.getString(R.string.sync_repair_required), state.loadError)
+        assertTrue(state.needsRepair)
         assertEquals("a failed refresh does not blank the list", 1, state.items.size)
+    }
+
+    @Test
+    fun networkFailureKeepsTheGenericMessage() = runTest(testDispatcher) {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = ServerGalleryViewModel(
+            app,
+            getEngineAssets = { throw java.io.IOException("branchdam: NETWORK_ERROR: unreachable") },
+            localUrisProvider = { emptyMap() },
+            ioDispatcher = testDispatcher,
+        )
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals("branchdam: NETWORK_ERROR: unreachable", vm.uiState.value.loadError)
+        assertFalse(vm.uiState.value.needsRepair)
     }
 
     @Test
