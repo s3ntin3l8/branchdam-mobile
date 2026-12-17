@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"runtime"
@@ -275,11 +276,46 @@ func (c *Client) sendOnce(ctx context.Context, method, path, apiKey string, body
 
 	if out != nil && len(respBody) > 0 {
 		if err := json.Unmarshal(respBody, out); err != nil {
-			return resp.StatusCode, fmt.Errorf("unmarshal response failed: %w", err)
+			uerr := &unmarshalError{err: err}
+			if !looksLikeJSON(resp.Header.Get("Content-Type"), respBody) {
+				uerr.nonJSON = true
+				uerr.status = resp.StatusCode
+				body := respBody
+				if len(body) > MaxErrorBodyBytes {
+					body = body[:MaxErrorBodyBytes]
+				}
+				uerr.body = strings.TrimSpace(strings.ToValidUTF8(string(body), ""))
+			}
+			return resp.StatusCode, uerr
 		}
 	}
 
 	return resp.StatusCode, nil
+}
+
+// unmarshalError is sendOnce's failure to decode a 2xx body. Its text is the
+// historical "unmarshal response failed: ..." so every caller keeps today's
+// error; only ListAssetsPage inspects nonJSON to report SERVER_UNSUPPORTED.
+type unmarshalError struct {
+	err     error
+	nonJSON bool // Content-Type is not JSON, or the body starts with '<'
+	status  int
+	body    string
+}
+
+func (e *unmarshalError) Error() string { return "unmarshal response failed: " + e.err.Error() }
+func (e *unmarshalError) Unwrap() error { return e.err }
+
+// looksLikeJSON reports false for a response that is evidently not JSON: a
+// Content-Type other than application/json (parameters ignored), or a body
+// whose first non-space byte is '<' (an HTML page).
+func looksLikeJSON(contentType string, body []byte) bool {
+	mt, _, err := mime.ParseMediaType(contentType)
+	if err != nil || mt != "application/json" {
+		return false
+	}
+	trimmed := bytes.TrimLeft(body, " \t\r\n")
+	return len(trimmed) == 0 || trimmed[0] != '<'
 }
 
 func (c *Client) postJSON(ctx context.Context, path string, reqData any, respData any) error {
@@ -359,6 +395,17 @@ func (c *Client) ListAssetsPage(ctx context.Context, cursor string, limit int, q
 				Cause:      ce.Cause,
 				StatusCode: ce.StatusCode,
 				Body:       ce.Body,
+			}
+		}
+		// A server without the route may answer 200 with its web app's
+		// HTML (SPA catch-all), as may a proxy or captive portal.
+		var ue *unmarshalError
+		if errors.As(err, &ue) && ue.nonJSON {
+			return AssetListPage{}, &ClientError{
+				Code:       CodeServerUnsupported,
+				Message:    "server does not support the asset list endpoint (non-JSON response)",
+				StatusCode: ue.status,
+				Body:       ue.body,
 			}
 		}
 		return AssetListPage{}, err
