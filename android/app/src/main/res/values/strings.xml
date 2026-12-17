@@ -286,7 +286,7 @@
     <!-- Navigation -->
     <string name="nav_lineage">Lineage</string>
     <string name="nav_gallery">Gallery</string>
-    <string name="nav_server_gallery">Server Assets</string>
+    <string name="nav_server_gallery">Server</string>
     <string name="nav_sync">Sync</string>
     <string name="nav_settings">Settings</string>
 
@@ -388,6 +388,7 @@
     <string name="connection_connecting">Connecting...</string>
     <string name="connection_save_connect">Save and Connect</string>
     <string name="connection_scan_qr">Scan QR Code</string>
+    <string name="connection_done">Done</string>
     <string name="connection_key_storage_unavailable">Secure key storage (Android Keystore) is unavailable on this device, so the API key can\'t be saved. branchDAM never stores it unencrypted.</string>
     <string name="connection_write_failed">Could not save the connection settings. Try again.</string>
 

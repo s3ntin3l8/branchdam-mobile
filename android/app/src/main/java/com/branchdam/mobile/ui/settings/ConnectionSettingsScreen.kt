@@ -52,6 +52,10 @@ fun ConnectionSettingsScreen(
     val urlError by viewModel.urlError.collectAsStateWithLifecycle()
     val keyStorageError by viewModel.keyStorageError.collectAsStateWithLifecycle()
 
+    // Until a field is edited, a live connection has nothing left to save,
+    // so the primary action is "Done".
+    val edited by viewModel.hasUnsavedEdits.collectAsStateWithLifecycle()
+
     LaunchedEffect(Unit) {
         viewModel.checkConnection()
     }
@@ -104,7 +108,9 @@ fun ConnectionSettingsScreen(
 
             OutlinedTextField(
                 value = serverUrl,
-                onValueChange = { viewModel.updateServerUrl(it) },
+                onValueChange = {
+                    viewModel.updateServerUrl(it)
+                },
                 label = { Text(stringResource(R.string.connection_server_url)) },
                 isError = urlError != null,
                 supportingText = urlError?.let { err -> { Text(err) } },
@@ -113,7 +119,9 @@ fun ConnectionSettingsScreen(
 
             OutlinedTextField(
                 value = apiKey,
-                onValueChange = { viewModel.updateApiKey(it) },
+                onValueChange = {
+                    viewModel.updateApiKey(it)
+                },
                 label = { Text(stringResource(R.string.connection_api_key)) },
                 // Only a key that can't be stored is an error; with no key
                 // entered the message is just information.
@@ -131,12 +139,23 @@ fun ConnectionSettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Button(
-                onClick = { viewModel.connect() },
-                enabled = !isConnecting,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(if (isConnecting) R.string.connection_connecting else R.string.connection_save_connect))
+            if (isConnected && !edited && !isConnecting) {
+                Button(
+                    onClick = onNavigateBack,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.connection_done))
+                }
+            } else {
+                Button(
+                    onClick = {
+                        viewModel.connect()
+                    },
+                    enabled = !isConnecting,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(if (isConnecting) R.string.connection_connecting else R.string.connection_save_connect))
+                }
             }
 
             OutlinedButton(

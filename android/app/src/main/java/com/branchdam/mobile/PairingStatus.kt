@@ -3,6 +3,10 @@ package com.branchdam.mobile
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
@@ -101,6 +105,25 @@ fun rememberIsPaired(): State<Boolean> {
     }
     val flow = remember(prefs) { pairedFlow(prefs) }
     return flow.collectAsState(initial = remember(prefs) { isPaired(prefs) })
+}
+
+/**
+ * Runs [onPaired] when [paired] turns true while the screen is composed, so
+ * a screen whose view model read the connection state once at creation
+ * re-reads it instead of showing the pre-pairing state until a manual
+ * refresh. When the screen opens already paired (the pairing happened on
+ * another tab, whose view model this screen kept), it runs once only if
+ * [stale] says what the view model holds is a failure; a healthy screen is
+ * left alone.
+ */
+@Composable
+fun OnPaired(paired: Boolean, stale: Boolean = false, onPaired: () -> Unit) {
+    var previous by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(paired) {
+        val before = previous
+        previous = paired
+        if (paired && (before == false || (before == null && stale))) onPaired()
+    }
 }
 
 /** What onboarding's pairing page shows for the outcome of a pairing attempt. */

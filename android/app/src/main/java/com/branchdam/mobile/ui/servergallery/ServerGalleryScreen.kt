@@ -33,6 +33,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.branchdam.mobile.R
+import com.branchdam.mobile.OnPaired
 import com.branchdam.mobile.rememberIsPaired
 import com.branchdam.mobile.ui.components.ConnectionActionPrompt
 
@@ -46,6 +47,7 @@ fun ServerGalleryScreen(
 ) {
     val paired by rememberIsPaired()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    OnPaired(paired, stale = uiState.loadError != null || (!uiState.isLoading && uiState.items.isEmpty())) { viewModel.refresh() }
     val context = LocalContext.current
 
     Scaffold(
