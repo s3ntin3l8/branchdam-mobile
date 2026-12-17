@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.7.19](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.18...branchdam-mobile-v0.7.19) (2026-12-17)
+
+
+### Features
+
+* **android:** add Server Asset Gallery tab ([#417](https://github.com/s3ntin3l8/branchdam-mobile/issues/417)) ([cd386ab](https://github.com/s3ntin3l8/branchdam-mobile/commit/cd386ab6365ce13ae94660b26a7b0c42f6d73367))
+
+
+### Bug Fixes
+
+* **android:** refine Server Asset Gallery filter, detail loading and route fallbacks ([#419](https://github.com/s3ntin3l8/branchdam-mobile/issues/419)) ([a13dd9a](https://github.com/s3ntin3l8/branchdam-mobile/commit/a13dd9ad2144a3ffe330a31b2d907d203c742864))
+
 ## [0.7.18](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.17...branchdam-mobile-v0.7.18) (2026-12-14)
 
 
