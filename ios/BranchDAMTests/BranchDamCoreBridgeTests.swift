@@ -391,4 +391,56 @@ final class BranchDamCoreBridgeTests: XCTestCase {
             XCTAssertTrue(error is ServerAssetsEngineNotReady)
         }
     }
+
+    func testCancellingRunningListingCallCancelsItBeforeTheNextStarts() async throws {
+        let started = DispatchSemaphore(value: 0)
+        let aborted = DispatchSemaphore(value: 0)
+        let runner = CancellableCallRunner { aborted.signal() }
+        let first = Task {
+            try await runner.run { () -> Bool in
+                started.signal()
+                return signalled(aborted)
+            }
+        }
+        await Task.detached { XCTAssertTrue(signalled(started)) }.value
+        first.cancel()
+        let wasAborted = try await first.value
+        XCTAssertTrue(wasAborted)
+        let next = try await runner.run { 1 }
+        XCTAssertEqual(next, 1)
+    }
+
+    func testCancelledQueuedListingCallNeverRunsAndAbortsNothing() async throws {
+        let started = DispatchSemaphore(value: 0)
+        let finish = DispatchSemaphore(value: 0)
+        let cancels = DispatchSemaphore(value: 0)
+        let runner = CancellableCallRunner { cancels.signal() }
+        let first = Task {
+            try await runner.run { () -> Bool in
+                started.signal()
+                return signalled(finish)
+            }
+        }
+        await Task.detached { XCTAssertTrue(signalled(started)) }.value
+        let queued = Task {
+            try await runner.run { XCTFail("a cancelled queued call ran") }
+        }
+        queued.cancel()
+        finish.signal()
+        let finished = try await first.value
+        XCTAssertTrue(finished)
+        do {
+            try await queued.value
+            XCTFail("expected CancellationError")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+        XCTAssertFalse(signalled(cancels, within: 0))
+    }
+}
+
+/// Blocks for a semaphore from a synchronous context, which async test
+/// bodies may not do directly.
+private func signalled(_ semaphore: DispatchSemaphore, within seconds: Double = 5) -> Bool {
+    semaphore.wait(timeout: .now() + seconds) == .success
 }

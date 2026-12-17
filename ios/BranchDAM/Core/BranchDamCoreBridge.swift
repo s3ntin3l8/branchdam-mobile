@@ -191,6 +191,63 @@ final class KeychainRotatedKeyStore: NSObject, BranchdamKeyStoreProtocol {
 }
 #endif
 
+/// Runs blocking native calls one at a time, so cancelling a caller's task
+/// ends its own call and never another's: a queued call never starts, and a
+/// running one gets `cancelRunning`, which finishes before the next call
+/// starts. A cancel that lands before the core has published its own cancel
+/// func finds nothing, and that call runs to the core's timeout.
+final class CancellableCallRunner: @unchecked Sendable {
+    private final class Call: @unchecked Sendable {
+        var cancelled = false
+        var running = false
+        let cancelSent = DispatchGroup()
+    }
+
+    private let queue = DispatchQueue(label: "com.branchdam.mobile.bridge.listing", qos: .userInitiated)
+    private let lock = NSLock()
+    private let cancelRunning: @Sendable () -> Void
+
+    init(cancelRunning: @escaping @Sendable () -> Void) {
+        self.cancelRunning = cancelRunning
+    }
+
+    func run<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        let call = Call()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                queue.async {
+                    continuation.resume(with: Result { try self.execute(call, work) })
+                }
+            }
+        } onCancel: {
+            self.cancel(call)
+        }
+    }
+
+    private func execute<T>(_ call: Call, _ work: () throws -> T) throws -> T {
+        try lock.withLock {
+            if call.cancelled { throw CancellationError() }
+            call.running = true
+        }
+        defer {
+            lock.withLock { call.running = false }
+            call.cancelSent.wait()
+        }
+        return try work()
+    }
+
+    /// Never blocks the canceller: the native cancel takes the binding lock,
+    /// which a pending re-pair can hold up, so it runs on a global queue.
+    private func cancel(_ call: Call) {
+        lock.withLock {
+            call.cancelled = true
+            if call.running {
+                DispatchQueue.global(qos: .userInitiated).async(group: call.cancelSent, execute: cancelRunning)
+            }
+        }
+    }
+}
+
 /// Bridge between the Swift shells (camera-roll observer, BGTask manager,
 /// audit UI) and the gomobile-bound `branchdam` Go engine.
 ///
@@ -224,6 +281,12 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         qos: .userInitiated,
         attributes: .concurrent
     )
+
+    private let listingRunner = CancellableCallRunner {
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        BranchdamBindingCancelListServerAssets()
+        #endif
+    }
 
     private let stateLock = NSLock()
     private var initializedFlag = false
@@ -985,18 +1048,15 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     /// The assets the server holds, merged with this device's queue by
-    /// BLAKE3. A network walk that can take a while, so it runs on a global
+    /// BLAKE3. A network walk that can take a while, so it runs on its own
     /// background queue: never the main actor, and never `queryQueue` or
     /// `syncQueue`, which it would hold up for every other engine call.
+    /// Cancelling the calling task aborts the walk.
     /// Throws `ServerAssetsEngineNotReady` when the engine is not open;
     /// other failures keep the core's `branchdam: <CODE>:` text, so
     /// `coreErrorCode(_:)` works on `error.localizedDescription`.
     public func listServerAssets() async throws -> ServerAssetList {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(with: Result { try self.listServerAssetsBlocking() })
-            }
-        }
+        try await listingRunner.run { try self.listServerAssetsBlocking() }
     }
 
     private func listServerAssetsBlocking() throws -> ServerAssetList {
