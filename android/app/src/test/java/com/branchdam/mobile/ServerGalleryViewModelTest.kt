@@ -116,4 +116,58 @@ class ServerGalleryViewModelTest {
         assertEquals(1, searchState.filteredItems.size)
         assertEquals("node-2", searchState.filteredItems[0].nodeUuid)
     }
+
+    @Test
+    fun serverOnlyAssetsAreCloudOnlyAndNotOnDevice() = runTest(testDispatcher) {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val assets = listOf(
+            // Held by another device: the core hands it over with no local id.
+            ServerAsset(nodeUuid = "n-server", blake3Hash = "h1", filename = "Elsewhere.JPG", sizeBytes = 10, isOffloaded = true),
+            ServerAsset(localId = "content://media/external/images/media/7", nodeUuid = "n-here", blake3Hash = "h2", filename = "Here.JPG", sizeBytes = 20),
+        )
+        val vm = ServerGalleryViewModel(
+            app,
+            getEngineAssets = { assets },
+            localUrisProvider = {
+                mapOf(
+                    "content://media/external/images/media/7" to
+                        android.net.Uri.parse("content://media/external/images/media/7"),
+                )
+            },
+            ioDispatcher = testDispatcher,
+        )
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(setOf("n-server", "n-here"), vm.uiState.value.filteredItems.map { it.nodeUuid }.toSet())
+        vm.setFilter(ServerGalleryFilter.OFFLOADED_ONLY)
+        assertEquals(listOf("n-server"), vm.uiState.value.filteredItems.map { it.nodeUuid })
+        vm.setFilter(ServerGalleryFilter.ON_DEVICE_ONLY)
+        assertEquals(listOf("n-here"), vm.uiState.value.filteredItems.map { it.nodeUuid })
+    }
+
+    @Test
+    fun failedFetchShowsTheErrorAndKeepsThePreviousList() = runTest(testDispatcher) {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        var fail = false
+        val vm = ServerGalleryViewModel(
+            app,
+            getEngineAssets = {
+                if (fail) throw java.io.IOException("AUTH_FAILED: rejected")
+                listOf(ServerAsset(nodeUuid = "n1", blake3Hash = "h1", filename = "A.JPG", sizeBytes = 5, isOffloaded = true))
+            },
+            localUrisProvider = { emptyMap() },
+            ioDispatcher = testDispatcher,
+        )
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.items.size)
+
+        fail = true
+        vm.refresh()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertFalse(state.isLoading)
+        assertEquals("AUTH_FAILED: rejected", state.loadError)
+        assertEquals("a failed refresh does not blank the list", 1, state.items.size)
+    }
 }

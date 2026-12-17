@@ -452,3 +452,45 @@ func (q *Queue) GetServerAssets() ([]ServerAssetRow, error) {
 	}
 	return out, nil
 }
+
+// LocalHashState is what this device knows about a local media row that
+// carries a BLAKE3 hash.
+type LocalHashState struct {
+	LocalID     string
+	IsOffloaded bool
+}
+
+// LocalStateByBlake3 maps each non-empty BLAKE3 hash in local_media_state to
+// the row that holds it. Where several rows share a hash, a row that is not
+// offloaded wins (a copy is still on the device), then the lowest local_id,
+// so the answer does not depend on row order.
+func (q *Queue) LocalStateByBlake3() (map[string]LocalHashState, error) {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+
+	rows, err := q.db.Query(`
+	SELECT local_id, blake3_hash, is_offloaded
+	FROM local_media_state
+	WHERE blake3_hash != ''
+	ORDER BY is_offloaded ASC, local_id ASC
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("query local media by hash failed: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string]LocalHashState)
+	for rows.Next() {
+		var localID, hash string
+		var offloaded int
+		if err := rows.Scan(&localID, &hash, &offloaded); err != nil {
+			return nil, fmt.Errorf("read local media by hash failed: %w", err)
+		}
+		if _, ok := out[hash]; !ok {
+			out[hash] = LocalHashState{LocalID: localID, IsOffloaded: offloaded == 1}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read local media by hash failed: %w", err)
+	}
+	return out, nil
+}

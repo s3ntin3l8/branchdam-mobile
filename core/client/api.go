@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -318,4 +319,58 @@ func (c *Client) CheckContent(ctx context.Context, fastHash, fullHash string) (C
 		return ContentCheckResult{}, err
 	}
 	return out, nil
+}
+
+// MaxAssetPageSize is the largest page the server's asset list accepts.
+const MaxAssetPageSize = 500
+
+// maxAssetPages bounds ListAssets: 40 pages of MaxAssetPageSize is 20,000
+// assets, far past what the gallery shows, so a server that keeps handing
+// out cursors cannot hold the call open without end.
+const maxAssetPages = 40
+
+// ListAssetsPage calls GET /api/v1/agent/assets once. cursor is the previous
+// page's NextCursor ("" for the first page), limit the page size (0 = the
+// server's default) and query an optional file-name substring.
+func (c *Client) ListAssetsPage(ctx context.Context, cursor string, limit int, query string) (AssetListPage, error) {
+	params := url.Values{}
+	if cursor != "" {
+		params.Set("cursor", cursor)
+	}
+	if limit > 0 {
+		params.Set("limit", strconv.Itoa(limit))
+	}
+	if query != "" {
+		params.Set("q", query)
+	}
+	path := "/api/v1/agent/assets"
+	if q := params.Encode(); q != "" {
+		path += "?" + q
+	}
+	var out AssetListPage
+	if err := c.doRequest(ctx, http.MethodGet, path, nil, nil, &out); err != nil {
+		return AssetListPage{}, err
+	}
+	return out, nil
+}
+
+// ListAssets follows NextCursor from the first page until the server reports
+// the last one, or until maxAssetPages pages have been read (the result is
+// then truncated, newest first). An error on any page fails the whole call:
+// a partial list would read as "the server holds only these".
+func (c *Client) ListAssets(ctx context.Context, query string) ([]AssetListItem, error) {
+	var all []AssetListItem
+	cursor := ""
+	for page := 0; page < maxAssetPages; page++ {
+		res, err := c.ListAssetsPage(ctx, cursor, MaxAssetPageSize, query)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, res.Items...)
+		if res.NextCursor == "" || res.NextCursor == cursor {
+			break
+		}
+		cursor = res.NextCursor
+	}
+	return all, nil
 }

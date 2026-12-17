@@ -337,6 +337,26 @@ func BindingGetServerAssets() (string, error) {
 	return string(b), nil
 }
 
+// BindingListServerAssets returns a JSON array of the assets the server holds,
+// annotated with this device's local state (see Engine.ListServerAssets). It
+// returns an error, never an empty array, when the server cannot be read.
+func BindingListServerAssets() (string, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return "[]", err
+	}
+	defer release()
+	assets, err := e.ListServerAssets()
+	if err != nil {
+		return "[]", err
+	}
+	b, err := json.Marshal(assets)
+	if err != nil {
+		return "[]", err
+	}
+	return string(b), nil
+}
+
 func splitIDs(s string) []string {
 	var out []string
 	for _, p := range strings.Split(s, ",") {

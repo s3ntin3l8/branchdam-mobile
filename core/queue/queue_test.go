@@ -684,3 +684,29 @@ func TestNodeLookupAndOffload(t *testing.T) {
 		t.Fatalf("IsNodeOffloaded after reclaiming b = %v, %v; want true", off, err)
 	}
 }
+
+func TestLocalStateByBlake3(t *testing.T) {
+	q := newTestQueue(t)
+	h := "aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11" // pragma: allowlist secret
+	for _, id := range []string{"content://2", "content://1"} {
+		if err := q.RecordLocalMedia(id, "", h, "ACTIVE"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := q.RecordLocalMedia("content://nohash", "", "", "ACTIVE"); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.SetMediaOffloaded("content://1", true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := q.LocalStateByBlake3()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("got %+v, want only the hashed rows, one entry per hash", got)
+	}
+	if s := got[h]; s.LocalID != "content://2" || s.IsOffloaded {
+		t.Fatalf("a row that still has a local copy wins over an offloaded one: %+v", s)
+	}
+}

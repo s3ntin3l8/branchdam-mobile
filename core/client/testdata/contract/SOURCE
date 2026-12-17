@@ -1,1 +1,1 @@
-branchdam 4a26b949099653e856702e822e79e691ddd0b089 feat(upload): keep a timelapse or panorama's camera folder when naming an upload
+branchdam 0538e8d4ac164ca9e2eb824b15738cf76ea4541c feat(agent): list live assets for a paired device (GET /api/v1/agent/assets)

@@ -177,3 +177,26 @@ type ContentCheckResult struct {
 	RelativePath   string `json:"relativePath,omitempty"`
 	LifecycleState string `json:"lifecycleState,omitempty"`
 }
+
+// AssetListItem is one entry of GET /api/v1/agent/assets: a live node the
+// server holds, from any source. FullHash is "" while the server has no full
+// hash for the node; CapturedAtUnix is 0 when the capture time is unknown.
+type AssetListItem struct {
+	NodeUUID       string `json:"nodeUuid"`
+	FullHash       string `json:"fullHash"`
+	FileName       string `json:"fileName"`
+	SizeBytes      int64  `json:"sizeBytes"`
+	MimeType       string `json:"mimeType"`
+	CapturedAtUnix int64  `json:"capturedAtUnix"`
+	IndexedAtUnix  int64  `json:"indexedAtUnix"`
+	LifecycleState string `json:"lifecycleState"`
+	Verified       bool   `json:"verified"`
+	Tier           string `json:"tier"`
+}
+
+// AssetListPage is the response body for GET /api/v1/agent/assets.
+// NextCursor is "" on the last page.
+type AssetListPage struct {
+	Items      []AssetListItem `json:"items"`
+	NextCursor string          `json:"nextCursor"`
+}
