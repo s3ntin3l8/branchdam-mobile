@@ -1,7 +1,6 @@
 package com.branchdam.mobile.ui.servergallery
 
 import android.text.format.Formatter
-import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -9,7 +8,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,17 +27,6 @@ import com.branchdam.mobile.R
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-/**
- * No local copy found does not mean offloaded: an upload-queue row is keyed by a file path,
- * so whether the original is still on the device is unknown.
- */
-@StringRes
-internal fun storageStatusRes(item: ServerAssetItem): Int = when {
-    item.isOffloaded -> R.string.server_gallery_status_cloud
-    item.hasLocalCopy -> R.string.server_gallery_status_local
-    else -> R.string.server_gallery_status_backed_up
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -201,13 +188,13 @@ fun ServerGalleryDetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Icon(
-                                    imageVector = if (item.isOffloaded) Icons.Default.Cloud else Icons.Default.CloudDone,
+                                    imageVector = storageStatus(item).icon,
                                     contentDescription = null,
-                                    tint = if (item.isOffloaded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+                                    tint = storageStatus(item).tint(),
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
-                                    text = stringResource(storageStatusRes(item)),
+                                    text = stringResource(storageStatus(item).labelRes),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Medium,
                                 )

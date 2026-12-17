@@ -302,9 +302,9 @@ private fun ServerAssetGridCard(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Icon(
-                        imageVector = if (item.isOffloaded) Icons.Default.Cloud else Icons.Default.CloudDone,
+                        imageVector = storageStatus(item).icon,
                         contentDescription = null,
-                        tint = if (item.isOffloaded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+                        tint = storageStatus(item).tint(),
                         modifier = Modifier.size(14.dp),
                     )
                 }

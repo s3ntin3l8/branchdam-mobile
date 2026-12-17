@@ -1,6 +1,5 @@
 package com.branchdam.mobile.ui.servergallery
 
-import com.branchdam.mobile.R
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -20,8 +19,9 @@ class ServerGalleryStorageStatusTest {
 
     @Test
     fun testStorageStatusNeverClaimsOnDeviceWithoutALocalCopy() {
-        assertEquals(R.string.server_gallery_status_cloud, storageStatusRes(item(isOffloaded = true, hasLocalCopy = false)))
-        assertEquals(R.string.server_gallery_status_local, storageStatusRes(item(isOffloaded = false, hasLocalCopy = true)))
-        assertEquals(R.string.server_gallery_status_backed_up, storageStatusRes(item(isOffloaded = false, hasLocalCopy = false)))
+        assertEquals(StorageStatus.CLOUD_ONLY, storageStatus(item(isOffloaded = true, hasLocalCopy = false)))
+        assertEquals(StorageStatus.CLOUD_ONLY, storageStatus(item(isOffloaded = true, hasLocalCopy = true)))
+        assertEquals(StorageStatus.ON_DEVICE, storageStatus(item(isOffloaded = false, hasLocalCopy = true)))
+        assertEquals(StorageStatus.BACKED_UP, storageStatus(item(isOffloaded = false, hasLocalCopy = false)))
     }
 }
