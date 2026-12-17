@@ -82,6 +82,9 @@ class ServerGalleryViewModel @JvmOverloads constructor(
                             isLoading = false,
                             items = emptyList(),
                             filteredItems = emptyList(),
+                            totalCount = 0,
+                            totalBytes = 0L,
+                            truncated = false,
                             loadError = getApplication<Application>().getString(R.string.server_gallery_engine_not_ready),
                         )
                     }

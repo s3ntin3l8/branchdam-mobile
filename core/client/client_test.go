@@ -1221,8 +1221,12 @@ func TestListAssetsStopsOnACursorCycle(t *testing.T) {
 	defer srv.Close()
 
 	c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "pixel"})
-	if _, _, err := c.ListAssets(context.Background(), ""); err != nil {
+	_, truncated, err := c.ListAssets(context.Background(), "")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if truncated {
+		t.Fatal("truncated = true for a cursor cycle")
 	}
 	if calls != 3 {
 		t.Fatalf("calls = %d, want 3 (first page, then a and b once each)", calls)
