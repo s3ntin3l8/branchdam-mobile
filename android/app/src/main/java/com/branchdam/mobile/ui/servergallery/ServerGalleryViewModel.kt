@@ -9,6 +9,8 @@ import androidx.lifecycle.viewModelScope
 import com.branchdam.mobile.EngineHolder
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,15 +61,27 @@ class ServerGalleryViewModel @JvmOverloads constructor(
         }
     }
 
+    private var loadJob: Job? = null
+
     private fun loadServerAssets() {
-        viewModelScope.launch {
+        // A load is a network call now: a slower earlier one must not land
+        // on top of (or fail over) a newer result.
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, loadError = null) }
             try {
                 val serverAssets = withContext(ioDispatcher) {
                     getEngineAssets()
                 }
                 if (serverAssets == null) {
-                    _uiState.update { it.copy(isLoading = false, items = emptyList(), filteredItems = emptyList()) }
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            items = emptyList(),
+                            filteredItems = emptyList(),
+                            loadError = ENGINE_NOT_READY,
+                        )
+                    }
                     return@launch
                 }
 
@@ -105,6 +119,8 @@ class ServerGalleryViewModel @JvmOverloads constructor(
                         totalBytes = totalBytes,
                     )
                 }
+            } catch (c: CancellationException) {
+                throw c
             } catch (t: Throwable) {
                 _uiState.update { it.copy(isLoading = false, loadError = t.message ?: t.toString()) }
             }
@@ -160,5 +176,10 @@ class ServerGalleryViewModel @JvmOverloads constructor(
                     item.blake3Hash.lowercase().contains(q)
             matchesFilter && matchesQuery
         }
+    }
+
+    companion object {
+        /** Shown when the engine is not open (not paired yet, or shutting down). */
+        const val ENGINE_NOT_READY = "Engine not ready"
     }
 }

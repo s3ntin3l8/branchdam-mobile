@@ -981,8 +981,8 @@ func (e *Engine) GetServerAssets() ([]ServerAssetItem, error) {
 }
 
 // listServerAssetsTimeout bounds ListServerAssets: up to 40 server round
-// trips, run on the shells' small query pool.
-const listServerAssetsTimeout = 60 * time.Second
+// trips on the shells' small query pool, so it is bounded like a reclaim.
+const listServerAssetsTimeout = 30 * time.Second
 
 // ListServerAssets returns what the branchDAM server holds (every source, not
 // only this device's uploads), annotated with this device's state. Each

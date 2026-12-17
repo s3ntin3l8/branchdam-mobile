@@ -170,4 +170,39 @@ class ServerGalleryViewModelTest {
         assertEquals("AUTH_FAILED: rejected", state.loadError)
         assertEquals("a failed refresh does not blank the list", 1, state.items.size)
     }
+
+    @Test
+    fun unavailableEngineIsAnErrorNotAnEmptyServer() = runTest(testDispatcher) {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = ServerGalleryViewModel(
+            app,
+            getEngineAssets = { null },
+            localUrisProvider = { emptyMap() },
+            ioDispatcher = testDispatcher,
+        )
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(ServerGalleryViewModel.ENGINE_NOT_READY, vm.uiState.value.loadError)
+    }
+
+    @Test
+    fun aSupersededLoadDoesNotOverwriteTheNewerOne() = runTest(testDispatcher) {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        var call = 0
+        val vm = ServerGalleryViewModel(
+            app,
+            getEngineAssets = {
+                call++
+                listOf(ServerAsset(nodeUuid = "load-$call", blake3Hash = "h$call", filename = "F$call.JPG", isOffloaded = true))
+            },
+            localUrisProvider = { emptyMap() },
+            ioDispatcher = testDispatcher,
+        )
+        // Second load starts before the first has run.
+        vm.refresh()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(listOf("load-1"), vm.uiState.value.items.map { it.nodeUuid })
+        assertEquals("the cancelled first load never fetched", 1, call)
+    }
 }
