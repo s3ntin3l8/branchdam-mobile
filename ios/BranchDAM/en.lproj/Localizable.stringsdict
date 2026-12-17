@@ -11,9 +11,26 @@
   plural variable, and each variable lists its CLDR forms (one, other,
   and whatever else a translation's language needs).
 
-  Used by: AppleCameraRollImportNotifier (import confirmation notification).
+  Used by: AppleCameraRollImportNotifier (import confirmation notification),
+  ServerGalleryView (summary).
 -->
 <dict>
+	<key>%lld assets • %@ stored on server</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@assets@ • %2$@ stored on server</string>
+		<key>assets</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld asset</string>
+			<key>other</key>
+			<string>%lld assets</string>
+		</dict>
+	</dict>
 	<key>%lld new photos ready to import to branchDAM</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>

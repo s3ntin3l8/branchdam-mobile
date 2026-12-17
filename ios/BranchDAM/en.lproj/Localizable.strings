@@ -301,3 +301,23 @@
 /* Server Gallery: the device key was rejected / the engine is not open yet */
 "Device not authorised — re-pair it in Settings" = "Device not authorised — re-pair it in Settings";
 "branchDAM is not ready yet. Try again in a moment." = "branchDAM is not ready yet. Try again in a moment.";
+
+/* Server Gallery: grid and detail screens; %@ is a formatted count or size */
+"Server Gallery" = "Server Gallery";
+"Pair this device to view your branchDAM server gallery" = "Pair this device to view your branchDAM server gallery";
+"Filter" = "Filter";
+"All" = "All";
+"Cloud Only" = "Cloud Only";
+"On Device" = "On Device";
+"Search server assets…" = "Search server assets…";
+"No assets stored on branchDAM server yet" = "No assets stored on branchDAM server yet";
+"No matching assets" = "No matching assets";
+"Cloud Only (Offloaded)" = "Cloud Only (Offloaded)";
+"Backed Up & On Device" = "Backed Up & On Device";
+"Server Asset Details" = "Server Asset Details";
+"Node UUID" = "Node UUID";
+"File Size" = "File Size";
+"Lifecycle State" = "Lifecycle State";
+"Storage Status" = "Storage Status";
+"%@+ assets • %@+ stored on server" = "%1$@+ assets • %2$@+ stored on server";
+"Showing the newest %@ assets" = "Showing the newest %@ assets";

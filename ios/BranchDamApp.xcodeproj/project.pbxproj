@@ -13,7 +13,10 @@
 		B1000001 /* GalleryDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000001 /* GalleryDetailView.swift */; };
 		B1000002 /* VisualLineageComparisonView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000002 /* VisualLineageComparisonView.swift */; };
 		B1000101 /* GalleryViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000101 /* GalleryViewModelTests.swift */; };
+		E3000001 /* ServerGalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4000001 /* ServerGalleryView.swift */; };
+		E3000002 /* ServerGalleryDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4000002 /* ServerGalleryDetailView.swift */; };
 		E1000001 /* ServerGalleryViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2000001 /* ServerGalleryViewModel.swift */; };
+		E3000003 /* ServerGalleryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4000003 /* ServerGalleryTests.swift */; };
 		E1000002 /* ServerGalleryViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2000002 /* ServerGalleryViewModelTests.swift */; };
 		11ADCA413051CD3A00D4BB7D /* GalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11ADCA403051CD3A00D4BB7D /* GalleryView.swift */; };
 		11ADCA433051CD4700D4BB7D /* SyncStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11ADCA423051CD4700D4BB7D /* SyncStatusView.swift */; };
@@ -115,7 +118,10 @@
 		C2000101 /* LineageViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LineageViewModelTests.swift; sourceTree = "<group>"; };
 		B2000001 /* GalleryDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryDetailView.swift; sourceTree = "<group>"; };
 		B2000002 /* VisualLineageComparisonView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisualLineageComparisonView.swift; sourceTree = "<group>"; };
+		E4000001 /* ServerGalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerGalleryView.swift; sourceTree = "<group>"; };
+		E4000002 /* ServerGalleryDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerGalleryDetailView.swift; sourceTree = "<group>"; };
 		E2000001 /* ServerGalleryViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerGalleryViewModel.swift; sourceTree = "<group>"; };
+		E4000003 /* ServerGalleryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerGalleryTests.swift; sourceTree = "<group>"; };
 		E2000002 /* ServerGalleryViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerGalleryViewModelTests.swift; sourceTree = "<group>"; };
 		B2000101 /* GalleryViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryViewModelTests.swift; sourceTree = "<group>"; };
 		11ADCA403051CD3A00D4BB7D /* GalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryView.swift; sourceTree = "<group>"; };
@@ -310,6 +316,8 @@
 				B2000002 /* VisualLineageComparisonView.swift */,
 				11ADCA423051CD4700D4BB7D /* SyncStatusView.swift */,
 				E2000001 /* ServerGalleryViewModel.swift */,
+				E4000002 /* ServerGalleryDetailView.swift */,
+				E4000001 /* ServerGalleryView.swift */,
 				11ADCA983051CD4700D4BB7D /* PairingPromptCard.swift */,
 				11ADCA443051CF0100D4BB7D /* QrScanView.swift */,
 			);
@@ -357,6 +365,7 @@
 				A2000118 /* RunningTimeWaitTests.swift */,
 				B2000101 /* GalleryViewModelTests.swift */,
 				E2000002 /* ServerGalleryViewModelTests.swift */,
+				E4000003 /* ServerGalleryTests.swift */,
 				C2000101 /* LineageViewModelTests.swift */,
 				D2000101 /* SyncStatusViewModelTests.swift */,
 				11ADCA9A3051CD4700D4BB7D /* SafeSpaceCandidatesFetchTests.swift */,
@@ -487,6 +496,8 @@
 				A1000013 /* AppleOtgIngestManager.swift in Sources */,
 				11ADCA433051CD4700D4BB7D /* SyncStatusView.swift in Sources */,
 				E1000001 /* ServerGalleryViewModel.swift in Sources */,
+				E3000002 /* ServerGalleryDetailView.swift in Sources */,
+				E3000001 /* ServerGalleryView.swift in Sources */,
 				11ADCA993051CD4700D4BB7D /* PairingPromptCard.swift in Sources */,
 				A1000014 /* AppleOtgImportConfirmationView.swift in Sources */,
 				A1000015 /* AppleCameraRollImportNotifier.swift in Sources */,
@@ -534,6 +545,7 @@
 				A1000111 /* PhotoKitObserverSerialTests.swift in Sources */,
 				B1000101 /* GalleryViewModelTests.swift in Sources */,
 				E1000002 /* ServerGalleryViewModelTests.swift in Sources */,
+				E3000003 /* ServerGalleryTests.swift in Sources */,
 				C1000101 /* LineageViewModelTests.swift in Sources */,
 				D1000101 /* SyncStatusViewModelTests.swift in Sources */,
 			);

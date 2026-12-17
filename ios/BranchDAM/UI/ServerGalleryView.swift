@@ -1,0 +1,334 @@
+import SwiftUI
+import Photos
+
+/// Decides when the Server Gallery reloads on its own, mirroring Android's
+/// `OnPaired`: on a transition to paired, and when the tab (re)appears
+/// paired while what it holds is stale.
+struct PairedRefreshGate {
+    /// The last evaluated URL: nil before the first evaluation, "" unpaired.
+    private var previous: String?
+
+    mutating func shouldRefresh(pairedUrl: String, stale: Bool) -> Bool {
+        defer { previous = pairedUrl }
+        guard !pairedUrl.isEmpty else { return false }
+        return stale || (previous != nil && previous != pairedUrl)
+    }
+}
+
+/// What the Server Gallery shows below its filter and error card.
+enum ServerGalleryContent: Equatable {
+    case loading
+    /// The server answered and holds nothing.
+    case empty
+    /// The list has items, but none passes the filter and search.
+    case noMatches
+    case grid
+    /// Nothing loaded and nothing loading: the error card says why.
+    case nothing
+
+    static func of(
+        hasLoadStarted: Bool,
+        isLoading: Bool,
+        hasError: Bool,
+        itemCount: Int,
+        filteredCount: Int
+    ) -> ServerGalleryContent {
+        if itemCount > 0 { return filteredCount > 0 ? .grid : .noMatches }
+        if isLoading || !hasLoadStarted { return .loading }
+        return hasError ? .nothing : .empty
+    }
+}
+
+enum ServerGalleryFormat {
+    static func size(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    /// Item count and total size. A truncated list makes both a lower bound.
+    static func summary(count: Int, totalBytes: Int64, truncated: Bool) -> String {
+        let bytes = size(totalBytes)
+        if truncated {
+            let formattedCount = count.formatted()
+            return String(localized: "\(formattedCount)+ assets • \(bytes)+ stored on server")
+        }
+        return String(localized: "\(count) assets • \(bytes) stored on server")
+    }
+
+    static func truncatedNotice(count: Int) -> String {
+        let formattedCount = count.formatted()
+        return String(localized: "Showing the newest \(formattedCount) assets")
+    }
+}
+
+extension ServerStorageStatus {
+    var label: String {
+        switch self {
+        case .cloudOnly: return String(localized: "Cloud Only (Offloaded)")
+        case .onDevice: return String(localized: "Backed Up & On Device")
+        case .backedUp: return String(localized: "Backed Up")
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .cloudOnly: return "cloud.fill"
+        case .onDevice: return "checkmark.icloud.fill"
+        case .backedUp: return "icloud"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .cloudOnly: return .accentColor
+        case .onDevice: return .green
+        case .backedUp: return .secondary
+        }
+    }
+}
+
+extension ServerAssetItem {
+    /// The library asset whose thumbnail may stand for this item: only one
+    /// that is on device. A cloud-only asset never has one, whatever
+    /// `localId` it still carries.
+    var thumbnailAssetID: String? {
+        guard storageStatus == .onDevice else { return nil }
+        let bare = localId.hasPrefix("ph://") ? String(localId.dropFirst(5)) : localId
+        return AssetResourcePlan.parentAssetID(of: bare)
+    }
+
+    fileprivate var gridID: String { "\(nodeUuid)_\(localId)_\(blake3Hash)" }
+}
+
+/// The PhotoKit thumbnail of an on-device asset, else a cloud placeholder.
+@MainActor
+struct ServerAssetPreview: View {
+    let item: ServerAssetItem
+    var contentMode: ContentMode = .fill
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image, item.thumbnailAssetID != nil {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: contentMode)
+            } else {
+                VStack(spacing: 4) {
+                    Image(systemName: "cloud.fill")
+                        .font(.title)
+                        .foregroundColor(.accentColor)
+                    Text(item.filename)
+                        .font(.caption2)
+                        .lineLimit(1)
+                        .padding(.horizontal, 4)
+                }
+            }
+        }
+        .task(id: item.thumbnailAssetID) {
+            image = await Self.thumbnail(assetID: item.thumbnailAssetID)
+        }
+    }
+
+    private static func thumbnail(assetID: String?) async -> UIImage? {
+        // Never prompt for library access from here.
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard let assetID, status == .authorized || status == .limited,
+              let asset = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil).firstObject else {
+            return nil
+        }
+        return await withCheckedContinuation { continuation in
+            let options = PHImageRequestOptions()
+            // Calls the handler exactly once.
+            options.deliveryMode = .highQualityFormat
+            options.isNetworkAccessAllowed = false
+            PHImageManager.default().requestImage(
+                for: asset,
+                targetSize: CGSize(width: 600, height: 600),
+                contentMode: .aspectFit,
+                options: options
+            ) { image, _ in
+                continuation.resume(returning: image)
+            }
+        }
+    }
+}
+
+/// The server's assets with their storage status. Display only.
+@MainActor
+struct ServerGalleryView: View {
+    @StateObject private var viewModel: ServerGalleryViewModel
+    @AppStorage(BranchDamKeys.serverUrl.rawValue) private var serverUrl = ""
+    @AppStorage(BranchDamKeys.pairedServerUrl.rawValue) private var pairedServerUrl = ""
+    @State private var refreshGate = PairedRefreshGate()
+
+    init(viewModel: @autoclosure @escaping () -> ServerGalleryViewModel = ServerGalleryViewModel()) {
+        _viewModel = StateObject(wrappedValue: viewModel())
+    }
+
+    private var isPaired: Bool {
+        PairingStatus.isPaired(serverUrl: serverUrl, pairedServerUrl: pairedServerUrl)
+    }
+
+    /// The server URL while paired, else "".
+    private var pairedUrl: String { isPaired ? pairedServerUrl : "" }
+
+    private var isStale: Bool {
+        viewModel.loadTask == nil
+            || viewModel.loadError != nil
+            || (!viewModel.isLoading && viewModel.items.isEmpty)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if isPaired {
+                    gallery
+                } else {
+                    ScrollView {
+                        PairingPromptCard(
+                            title: "Pair this device",
+                            message: "Pair this device to view your branchDAM server gallery"
+                        )
+                        .padding()
+                    }
+                }
+            }
+            .navigationTitle("Server Gallery")
+        }
+        .task(id: pairedUrl) {
+            if refreshGate.shouldRefresh(pairedUrl: pairedUrl, stale: isStale) {
+                viewModel.refresh()
+            }
+        }
+    }
+
+    private var gallery: some View {
+        let filtered = viewModel.filteredItems
+        return ScrollView {
+            VStack(spacing: 12) {
+                if !viewModel.items.isEmpty {
+                    summary
+                }
+
+                Picker("Filter", selection: $viewModel.filter) {
+                    Text("All").tag(ServerGalleryFilter.all)
+                    Text("Cloud Only").tag(ServerGalleryFilter.cloudOnly)
+                    Text("On Device").tag(ServerGalleryFilter.onDevice)
+                }
+                .pickerStyle(.segmented)
+
+                if let error = viewModel.loadError {
+                    errorCard(error)
+                }
+
+                content(filtered)
+            }
+            .padding()
+        }
+        .searchable(
+            text: $viewModel.searchQuery,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: "Search server assets…"
+        )
+        .refreshable {
+            viewModel.refresh()
+            await viewModel.loadTask?.value
+        }
+    }
+
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(ServerGalleryFormat.summary(
+                count: viewModel.items.count,
+                totalBytes: viewModel.items.reduce(0) { $0 + $1.sizeBytes },
+                truncated: viewModel.truncated
+            ))
+            .font(.headline)
+            if viewModel.truncated {
+                Text(ServerGalleryFormat.truncatedNotice(count: viewModel.items.count))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func errorCard(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .font(.subheadline)
+                .foregroundColor(.red)
+            HStack(spacing: 12) {
+                Button("Retry") { viewModel.refresh() }
+                if viewModel.needsRepair {
+                    Button("Go to Settings") {
+                        NotificationCenter.default.post(name: .branchdamSwitchToSettings, object: nil)
+                    }
+                }
+            }
+            .buttonStyle(.bordered)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemBackground))
+        .cornerRadius(12)
+    }
+
+    @ViewBuilder
+    private func content(_ filtered: [ServerAssetItem]) -> some View {
+        switch ServerGalleryContent.of(
+            hasLoadStarted: viewModel.loadTask != nil,
+            isLoading: viewModel.isLoading,
+            hasError: viewModel.loadError != nil,
+            itemCount: viewModel.items.count,
+            filteredCount: filtered.count
+        ) {
+        case .loading:
+            ProgressView()
+                .padding(.top, 48)
+        case .empty:
+            placeholderText("No assets stored on branchDAM server yet")
+        case .noMatches:
+            placeholderText("No matching assets")
+        case .grid:
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], spacing: 8) {
+                ForEach(filtered, id: \.gridID) { item in
+                    NavigationLink {
+                        ServerGalleryDetailView(item: item)
+                    } label: {
+                        cell(item)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        case .nothing:
+            EmptyView()
+        }
+    }
+
+    private func placeholderText(_ text: LocalizedStringKey) -> some View {
+        Text(text)
+            .foregroundColor(.secondary)
+            .multilineTextAlignment(.center)
+            .padding(.top, 48)
+    }
+
+    private func cell(_ item: ServerAssetItem) -> some View {
+        let status = item.storageStatus
+        return Color(.secondarySystemBackground)
+            .aspectRatio(1, contentMode: .fit)
+            .overlay { ServerAssetPreview(item: item) }
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(alignment: .topLeading) {
+                Image(systemName: status.systemImage)
+                    .font(.caption)
+                    .foregroundColor(status.tint)
+                    .padding(4)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+                    .padding(4)
+            }
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: "\(item.filename), \(status.label)"))
+    }
+}

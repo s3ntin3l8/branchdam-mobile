@@ -4,10 +4,12 @@ import Photos
 public struct ContentView: View {
     @ObservedObject private var otgManager = AppleOtgIngestManager.shared
     @State private var authorizationStatus: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-    @State private var selectedTab = 0
+    @State private var selectedTab: Int
     @State private var limitedBannerDismissed = false
 
-    public init() {}
+    public init(initialTab: Int = 0) {
+        _selectedTab = State(initialValue: initialTab)
+    }
 
     public var body: some View {
         ZStack {
@@ -35,6 +37,12 @@ public struct ContentView: View {
                         Label("Safe Space", systemImage: "sparkles.rectangle.stack")
                     }
                     .tag(3)
+
+                ServerGalleryView()
+                    .tabItem {
+                        Label("Server", systemImage: "cloud.fill")
+                    }
+                    .tag(5)
 
                 QrPairingView()
                     .tabItem {
