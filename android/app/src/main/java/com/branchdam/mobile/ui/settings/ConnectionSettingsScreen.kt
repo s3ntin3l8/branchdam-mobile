@@ -28,9 +28,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -55,9 +52,9 @@ fun ConnectionSettingsScreen(
     val urlError by viewModel.urlError.collectAsStateWithLifecycle()
     val keyStorageError by viewModel.keyStorageError.collectAsStateWithLifecycle()
 
-    // Set once the user edits a field; until then a live connection has
-    // nothing left to save, so the primary action is "Done".
-    var edited by remember { mutableStateOf(false) }
+    // Until a field is edited, a live connection has nothing left to save,
+    // so the primary action is "Done".
+    val edited by viewModel.hasUnsavedEdits.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         viewModel.checkConnection()
@@ -112,7 +109,6 @@ fun ConnectionSettingsScreen(
             OutlinedTextField(
                 value = serverUrl,
                 onValueChange = {
-                    edited = true
                     viewModel.updateServerUrl(it)
                 },
                 label = { Text(stringResource(R.string.connection_server_url)) },
@@ -124,7 +120,6 @@ fun ConnectionSettingsScreen(
             OutlinedTextField(
                 value = apiKey,
                 onValueChange = {
-                    edited = true
                     viewModel.updateApiKey(it)
                 },
                 label = { Text(stringResource(R.string.connection_api_key)) },
@@ -154,7 +149,6 @@ fun ConnectionSettingsScreen(
             } else {
                 Button(
                     onClick = {
-                        edited = false
                         viewModel.connect()
                     },
                     enabled = !isConnecting,

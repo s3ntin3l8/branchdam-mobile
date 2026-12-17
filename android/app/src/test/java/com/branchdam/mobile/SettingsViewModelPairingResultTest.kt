@@ -102,6 +102,22 @@ class SettingsViewModelPairingResultTest {
     }
 
     @Test
+    fun editsAreUnsavedUntilTheNextConnect() = runTest(testDispatcher) {
+        SettingsViewModel.testConnectionFn = { true }
+
+        val viewModel = SettingsViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        assertFalse(viewModel.hasUnsavedEdits.value)
+
+        viewModel.updateApiKey("another-key")
+        assertTrue("typing marks the form edited", viewModel.hasUnsavedEdits.value)
+
+        viewModel.applyPairingConfig(config)
+        advanceUntilIdle()
+        assertFalse("connecting saves what was typed", viewModel.hasUnsavedEdits.value)
+    }
+
+    @Test
     fun failedHandshakeLeavesTheDeviceUnpaired() = runTest(testDispatcher) {
         SettingsViewModel.testConnectionFn = { false }
         SettingsViewModel.testConnectionDetailedFn = { "connection refused" }

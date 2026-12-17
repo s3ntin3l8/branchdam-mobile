@@ -47,7 +47,7 @@ fun ServerGalleryScreen(
 ) {
     val paired by rememberIsPaired()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    OnPaired(paired, stale = uiState.loadError != null) { viewModel.refresh() }
+    OnPaired(paired, stale = uiState.loadError != null || (!uiState.isLoading && uiState.items.isEmpty())) { viewModel.refresh() }
     val context = LocalContext.current
 
     Scaffold(

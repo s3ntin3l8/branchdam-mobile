@@ -165,6 +165,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
+    /**
+     * The URL or key was edited since the last connect. Lives here, not in
+     * the screen, so rotation or a QR-scan round trip keeps it: the
+     * Connection screen offers "Done" only for a live, unedited connection.
+     */
+    private val _hasUnsavedEdits = MutableStateFlow(false)
+    val hasUnsavedEdits: StateFlow<Boolean> = _hasUnsavedEdits.asStateFlow()
+
     private val _isConnecting = MutableStateFlow(false)
     val isConnecting: StateFlow<Boolean> = _isConnecting.asStateFlow()
 
@@ -295,11 +303,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun updateServerUrl(url: String) {
         _serverUrl.value = url
+        _hasUnsavedEdits.value = true
         _urlError.value = validateUrl(url, BuildConfig.DEBUG)
     }
 
     fun updateApiKey(key: String) {
         _apiKey.value = key
+        _hasUnsavedEdits.value = true
     }
 
     /**
@@ -429,6 +439,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             return
         }
         _urlError.value = null
+        _hasUnsavedEdits.value = false
         _isConnecting.value = true
         _connectionError.value = null
         viewModelScope.launch(testIoDispatcher) {
