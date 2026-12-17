@@ -24,7 +24,7 @@ Android shell (Kotlin, Jetpack Compose, WorkManager) over the gomobile-bound Go 
   `apply()`, with no plaintext fallback. `StoreAPIKey` is called on a Go thread and must not block on the engine
   executor (deadlock). Credentials live in EncryptedSharedPreferences; `PrefKeyMigration` moves plain prefs into it.
 - **Errors:** gomobile hands Kotlin only the message, so the code is parsed from `branchdam: <CODE>: ...` by
-  `EngineHolder.coreErrorCode` (skill §5). `DB_ERROR`/`INTERNAL` are transient (retry), `AUTH_FAILED` means re-pair,
+  `EngineHolder.coreErrorCode` (skill §5). `DB_ERROR`/`INTERNAL` are transient (retry), `AUTH_FAILED` means re-pair, `SERVER_UNSUPPORTED` means the server is too old for the asset list (update it),
   `VERIFIED_REQUIRED` is an ineligible verdict. Don't match on any other part of the message.
 - **`EngineHolder` mocks only when `!nativeAvailable`.** When the native library is loaded but the engine isn't open
   yet, return the failure value (0 / `""` / `false`), as `enqueueMedia` does. Returning a fake UUID or `true` makes

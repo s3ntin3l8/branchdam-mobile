@@ -349,6 +349,18 @@ func (c *Client) ListAssetsPage(ctx context.Context, cursor string, limit int, q
 	}
 	var out AssetListPage
 	if err := c.doRequest(ctx, http.MethodGet, path, nil, nil, &out); err != nil {
+		// A server that predates the list route answers 404. Only this
+		// route reads it as "too old"; other endpoints keep CodeForStatus.
+		var ce *ClientError
+		if errors.As(err, &ce) && ce.StatusCode == http.StatusNotFound {
+			return AssetListPage{}, &ClientError{
+				Code:       CodeServerUnsupported,
+				Message:    "server does not support the asset list endpoint (http error 404)",
+				Cause:      ce.Cause,
+				StatusCode: ce.StatusCode,
+				Body:       ce.Body,
+			}
+		}
 		return AssetListPage{}, err
 	}
 	return out, nil

@@ -138,15 +138,15 @@ class ServerGalleryViewModel @JvmOverloads constructor(
                 if (!isActive) throw c
                 _uiState.update { it.copy(isLoading = false, loadError = getApplication<Application>().getString(R.string.server_gallery_listing_superseded)) }
             } catch (t: Throwable) {
-                val repair = coreErrorCode(t.message) == CoreErrorCodes.AUTH_FAILED
+                val code = coreErrorCode(t.message)
+                val repair = code == CoreErrorCodes.AUTH_FAILED
                 val app = getApplication<Application>()
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        loadError = if (repair) app.getString(R.string.sync_repair_required) else t.message ?: t.toString(),
-                        needsRepair = repair,
-                    )
+                val message = when {
+                    repair -> app.getString(R.string.sync_repair_required)
+                    code == CoreErrorCodes.SERVER_UNSUPPORTED -> app.getString(R.string.server_gallery_server_unsupported)
+                    else -> t.message ?: t.toString()
                 }
+                _uiState.update { it.copy(isLoading = false, loadError = message, needsRepair = repair) }
             }
         }
     }

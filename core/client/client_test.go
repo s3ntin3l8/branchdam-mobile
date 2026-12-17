@@ -1193,6 +1193,37 @@ func TestListAssetsStopsOnRepeatedCursor(t *testing.T) {
 	}
 }
 
+func TestListAssetsMapsStatuses(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		code   string
+	}{
+		{http.StatusNotFound, CodeServerUnsupported},
+		{http.StatusInternalServerError, CodeNetworkError},
+		{http.StatusUnauthorized, CodeAuthFailed},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.status)
+		}))
+		c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "pixel"})
+		_, errPage := c.ListAssetsPage(context.Background(), "", 0, "")
+		_, _, errAll := c.ListAssets(context.Background(), "")
+		srv.Close()
+		for name, err := range map[string]error{"ListAssetsPage": errPage, "ListAssets": errAll} {
+			var ce *ClientError
+			if !errors.As(err, &ce) || ce.Code != tc.code || ce.StatusCode != tc.status {
+				t.Errorf("%s status %d: err = %v, want code %s with that status", name, tc.status, err, tc.code)
+			}
+		}
+	}
+}
+
+func TestOtherEndpoints404KeepNetworkError(t *testing.T) {
+	if got := CodeForStatus(http.StatusNotFound); got != CodeNetworkError {
+		t.Fatalf("CodeForStatus(404) = %s, want %s", got, CodeNetworkError)
+	}
+}
+
 func TestListAssetsMapsAuthRejection(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
