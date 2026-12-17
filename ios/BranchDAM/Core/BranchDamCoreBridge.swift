@@ -26,6 +26,7 @@ public func coreErrorCode(_ message: String) -> String? {
 /// Well-known error codes returned by the Go core (root `branchdam.go`).
 public enum CoreErrorCodes {
     public static let authFailed = "AUTH_FAILED"
+    public static let serverUnsupported = "SERVER_UNSUPPORTED"
     public static let contextCanceled = "CONTEXT_CANCELED"
     public static let verifiedRequired = "VERIFIED_REQUIRED"
 }

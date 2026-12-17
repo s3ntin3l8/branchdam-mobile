@@ -109,6 +109,22 @@ func TestListServerAssets_AuthRejectionIsAnErrorNotAnEmptyList(t *testing.T) {
 	}
 }
 
+func TestBindingListServerAssets_OldServerIsServerUnsupported(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	if err := BindingOpen(filepath.Join(t.TempDir(), "engine.db"), srv.URL, "key", "test", "0.1.0", "127.0.0.1,localhost"); err != nil {
+		t.Fatalf("BindingOpen: %v", err)
+	}
+	defer BindingClose()
+
+	_, err := BindingListServerAssets()
+	if err == nil || !strings.HasPrefix(err.Error(), "branchdam: SERVER_UNSUPPORTED:") {
+		t.Fatalf("err = %v, want text starting branchdam: SERVER_UNSUPPORTED:", err)
+	}
+}
+
 func TestBindingListServerAssets_ReturnsJSONAndErrors(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"items":[{"nodeUuid":"n1","fullHash":"` + hashServerOnl + `","fileName":"c.jpg"}],"nextCursor":""}`))

@@ -47,6 +47,11 @@ const (
 	// credentials were rejected (key revoked or rotated, pairing removed,
 	// agent ID mismatch); retrying will not help until it is re-paired.
 	CodeAuthFailed = "AUTH_FAILED"
+	// CodeServerUnsupported: the server answered 404 on the asset list
+	// route, i.e. it predates GET /api/v1/agent/assets. Retrying will not
+	// help until the server is updated. Only ListAssetsPage reports it;
+	// a 404 on any other endpoint keeps the CodeForStatus mapping.
+	CodeServerUnsupported = "SERVER_UNSUPPORTED"
 )
 
 // CodeForStatus returns the ClientError code for a non-2xx HTTP status:

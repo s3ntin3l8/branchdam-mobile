@@ -792,6 +792,9 @@ object CoreErrorCodes {
     /** The server rejected this device's credentials: re-pair it. */
     const val AUTH_FAILED = "AUTH_FAILED"
 
+    /** The server predates the asset list endpoint: update the server. */
+    const val SERVER_UNSUPPORTED = "SERVER_UNSUPPORTED"
+
     /** The batch was cancelled (SetCancelFlag) or ran out of time. */
     const val CONTEXT_CANCELED = "CONTEXT_CANCELED"
 }

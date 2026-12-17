@@ -190,6 +190,29 @@ class ServerGalleryViewModelTest {
     }
 
     @Test
+    fun serverUnsupportedShowsTheUpdateServerMessageAndKeepsThePreviousList() = runTest(testDispatcher) {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        var fail = false
+        val vm = ServerGalleryViewModel(
+            app,
+            getEngineAssets = {
+                if (fail) throw java.io.IOException("branchdam: SERVER_UNSUPPORTED: server does not support the asset list endpoint")
+                ServerAssetList(listOf(ServerAsset(nodeUuid = "n1", blake3Hash = "h1", filename = "A.JPG", sizeBytes = 5, isOffloaded = true)))
+            },
+            localUrisProvider = { emptyMap() },
+            ioDispatcher = testDispatcher,
+        )
+        testDispatcher.scheduler.advanceUntilIdle()
+        fail = true
+        vm.refresh()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertEquals(app.getString(R.string.server_gallery_server_unsupported), state.loadError)
+        assertEquals(1, state.items.size)
+    }
+
+    @Test
     fun unavailableEngineIsAnErrorNotAnEmptyServer() = runTest(testDispatcher) {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val vm = ServerGalleryViewModel(
