@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.branchdam.mobile.R
+import com.branchdam.mobile.OnPaired
 import com.branchdam.mobile.rememberIsPaired
 import com.branchdam.mobile.ui.AuditQueueScreen
 import com.branchdam.mobile.ui.components.ConnectionActionPrompt
@@ -43,6 +44,7 @@ fun LineageScreen(
     val loadError by viewModel.loadError.collectAsStateWithLifecycle()
     val isEngineUnavailable by viewModel.isEngineUnavailable.collectAsStateWithLifecycle()
     val actionError by viewModel.actionError.collectAsStateWithLifecycle()
+    OnPaired(paired, stale = isEngineUnavailable || loadError != null) { viewModel.loadCandidates() }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 

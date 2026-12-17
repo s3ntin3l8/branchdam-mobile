@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.branchdam.mobile.R
+import com.branchdam.mobile.OnPaired
 import com.branchdam.mobile.rememberIsPaired
 import com.branchdam.mobile.ui.components.quantityStringResource
 import com.branchdam.mobile.ui.theme.BranchDamTheme
@@ -42,6 +43,7 @@ fun SyncStatusScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val paired by rememberIsPaired()
+    OnPaired(paired, stale = uiState.connectionError != null) { viewModel.refresh() }
 
     Scaffold(
         topBar = { CenterAlignedTopAppBar(title = { Text(stringResource(R.string.sync_title)) }) },

@@ -28,6 +28,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -51,6 +54,10 @@ fun ConnectionSettingsScreen(
     val connectionError by viewModel.connectionError.collectAsStateWithLifecycle()
     val urlError by viewModel.urlError.collectAsStateWithLifecycle()
     val keyStorageError by viewModel.keyStorageError.collectAsStateWithLifecycle()
+
+    // Set once the user edits a field; until then a live connection has
+    // nothing left to save, so the primary action is "Done".
+    var edited by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.checkConnection()
@@ -104,7 +111,10 @@ fun ConnectionSettingsScreen(
 
             OutlinedTextField(
                 value = serverUrl,
-                onValueChange = { viewModel.updateServerUrl(it) },
+                onValueChange = {
+                    edited = true
+                    viewModel.updateServerUrl(it)
+                },
                 label = { Text(stringResource(R.string.connection_server_url)) },
                 isError = urlError != null,
                 supportingText = urlError?.let { err -> { Text(err) } },
@@ -113,7 +123,10 @@ fun ConnectionSettingsScreen(
 
             OutlinedTextField(
                 value = apiKey,
-                onValueChange = { viewModel.updateApiKey(it) },
+                onValueChange = {
+                    edited = true
+                    viewModel.updateApiKey(it)
+                },
                 label = { Text(stringResource(R.string.connection_api_key)) },
                 // Only a key that can't be stored is an error; with no key
                 // entered the message is just information.
@@ -131,12 +144,24 @@ fun ConnectionSettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Button(
-                onClick = { viewModel.connect() },
-                enabled = !isConnecting,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(if (isConnecting) R.string.connection_connecting else R.string.connection_save_connect))
+            if (isConnected && !edited && !isConnecting) {
+                Button(
+                    onClick = onNavigateBack,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.connection_done))
+                }
+            } else {
+                Button(
+                    onClick = {
+                        edited = false
+                        viewModel.connect()
+                    },
+                    enabled = !isConnecting,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(if (isConnecting) R.string.connection_connecting else R.string.connection_save_connect))
+                }
             }
 
             OutlinedButton(
