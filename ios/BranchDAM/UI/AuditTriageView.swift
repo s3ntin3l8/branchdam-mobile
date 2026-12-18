@@ -14,6 +14,8 @@ public struct AppleAuditCandidate: Identifiable, Equatable, Sendable {
     public let derivativeFilename: String
     public let confidence: Double
     public let resolver: String
+    public let masterIsVideo: Bool
+    public let derivativeIsVideo: Bool
 
     public init(
         id: String,
@@ -22,7 +24,9 @@ public struct AppleAuditCandidate: Identifiable, Equatable, Sendable {
         masterFilename: String,
         derivativeFilename: String,
         confidence: Double,
-        resolver: String
+        resolver: String,
+        masterIsVideo: Bool = false,
+        derivativeIsVideo: Bool = false
     ) {
         self.id = id
         self.masterLocalId = masterLocalId
@@ -31,6 +35,8 @@ public struct AppleAuditCandidate: Identifiable, Equatable, Sendable {
         self.derivativeFilename = derivativeFilename
         self.confidence = confidence
         self.resolver = resolver
+        self.masterIsVideo = masterIsVideo
+        self.derivativeIsVideo = derivativeIsVideo
     }
 }
 
@@ -144,7 +150,8 @@ public class LineageViewModel: ObservableObject {
                     throw LineageReviewError.decisionsUnavailable
                 }
                 return LineageViewModel.pendingReview(
-                    pairs: found.pairs, edits: found.edits, filenames: found.filenames, decided: decided)
+                    pairs: found.pairs, edits: found.edits, filenames: found.filenames,
+                    videoIds: found.videoIds, decided: decided)
             }.value
             guard loadGeneration == currentGeneration else { return }
             candidates = result
@@ -199,11 +206,13 @@ public class LineageViewModel: ObservableObject {
     /// in-phone edits below confidence 1.00 (exact ones are sent
     /// automatically) that are not already confirmed or rejected. An edit
     /// found by filename (0.95) has no other way to reach the server.
-    /// `filenames` maps local IDs to the names shown for an edit.
+    /// `filenames` maps local IDs to the names shown for an edit, and
+    /// `videoIds` holds the local IDs that are videos.
     nonisolated static func pendingReview(
         pairs: [AppleLineagePair],
         edits: [AppleInPhoneEdit] = [],
         filenames: [String: String] = [:],
+        videoIds: Set<String> = [],
         decided: Set<String>
     ) -> [AppleAuditCandidate] {
         let pairCandidates = pairs
@@ -216,7 +225,9 @@ public class LineageViewModel: ObservableObject {
                     masterFilename: pair.masterFilename,
                     derivativeFilename: pair.derivativeFilename,
                     confidence: pair.confidence,
-                    resolver: pair.resolver
+                    resolver: pair.resolver,
+                    masterIsVideo: videoIds.contains(pair.masterLocalId),
+                    derivativeIsVideo: videoIds.contains(pair.derivativeLocalId)
                 )
             }
         let editCandidates = edits
@@ -229,7 +240,9 @@ public class LineageViewModel: ObservableObject {
                     masterFilename: filenames[edit.originalMasterId] ?? edit.originalMasterId,
                     derivativeFilename: filenames[edit.editedDerivativeId] ?? edit.editedDerivativeId,
                     confidence: edit.confidence,
-                    resolver: AppleEditCorrelator.resolver(for: edit)
+                    resolver: AppleEditCorrelator.resolver(for: edit),
+                    masterIsVideo: videoIds.contains(edit.originalMasterId),
+                    derivativeIsVideo: videoIds.contains(edit.editedDerivativeId)
                 )
             }
         var seen = Set<String>()
@@ -239,7 +252,8 @@ public class LineageViewModel: ObservableObject {
     }
 
     nonisolated private static func fetchCandidates() async throws
-        -> (pairs: [AppleLineagePair], edits: [AppleInPhoneEdit], filenames: [String: String]) {
+        -> (pairs: [AppleLineagePair], edits: [AppleInPhoneEdit], filenames: [String: String],
+            videoIds: Set<String>) {
         let options = PhotoKitAssetFetch.options(for: .discovery)
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         options.fetchLimit = 200
@@ -247,7 +261,9 @@ public class LineageViewModel: ObservableObject {
         let assets = PHAsset.fetchAssets(with: options)
         var assetMetas: [(id: String, filename: String, dateUnix: Int64, isRaw: Bool, hasAlternatePhoto: Bool)] = []
 
+        var videoIds = Set<String>()
         assets.enumerateObjects { asset, _, _ in
+            if asset.mediaType == .video { videoIds.insert(asset.localIdentifier) }
             let resources = PHAssetResource.assetResources(for: asset)
             let types = resources.map(\.type)
             let primary = AssetResourcePlan.primaryIndex(of: types).map { resources[$0] } ?? resources.first
@@ -268,7 +284,7 @@ public class LineageViewModel: ObservableObject {
         let edits = AppleEditCorrelator.findEdits(in: assetMetas.map { (id: $0.id, filename: $0.filename) })
         var filenames = [String: String]()
         for meta in assetMetas { filenames[meta.id] = meta.filename }
-        return (pairs: pairs, edits: edits, filenames: filenames)
+        return (pairs: pairs, edits: edits, filenames: filenames, videoIds: videoIds)
     }
 }
 
@@ -290,6 +306,8 @@ public struct AuditTriageView: View {
 
     public init() {}
 
+    @State private var playing: LineageVideoSource? = nil
+
     private var isPaired: Bool {
         PairingStatus.isPaired(serverUrl: serverUrl, pairedServerUrl: pairedServerUrl)
     }
@@ -308,48 +326,9 @@ public struct AuditTriageView: View {
                             .font(.caption)
                             .foregroundColor(.secondary)
 
-                        RoundedRectangle(cornerRadius: 16)
-                            .fill(Color(.secondarySystemBackground))
-                            .frame(height: 220)
-                            .overlay(
-                                VStack(alignment: .leading, spacing: 12) {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "camera.fill")
-                                            .foregroundColor(.accentColor)
-                                            .font(.subheadline)
-                                        Text("RAW + JPEG Pair")
-                                            .font(.caption.bold())
-                                            .foregroundColor(.accentColor)
-                                        Spacer()
-                                        Text("\(Int(current.confidence * 100))%")
-                                            .font(.caption.bold())
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 3)
-                                            .background(confidenceColor(current.confidence))
-                                            .foregroundColor(.white)
-                                            .clipShape(Capsule())
-                                    }
-
-                                    Divider()
-
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        Label(current.masterFilename, systemImage: "doc.fill")
-                                            .font(.subheadline.bold())
-                                            .lineLimit(1)
-                                        Label(current.derivativeFilename, systemImage: "photo.fill")
-                                            .font(.subheadline)
-                                            .foregroundColor(.secondary)
-                                            .lineLimit(1)
-                                    }
-
-                                    Spacer()
-
-                                    Text("via \(current.resolver)")
-                                        .font(.caption2)
-                                        .foregroundColor(.secondary)
-                                }
-                                .padding()
-                            )
+                        candidateCard(current)
+                            // Fresh thumbnail state for every candidate.
+                            .id(current.id)
 
                         HStack(spacing: 16) {
                             Button(action: {
@@ -408,6 +387,9 @@ public struct AuditTriageView: View {
                     )
                 }
             }
+            .sheet(item: $playing) { source in
+                LineageVideoSheet(source: source)
+            }
             .navigationTitle("Lineage Audit")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -432,9 +414,104 @@ public struct AuditTriageView: View {
         }
     }
 
+    private func candidateCard(_ current: AppleAuditCandidate) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: current.masterIsVideo || current.derivativeIsVideo ? "video.fill" : "camera.fill")
+                    .foregroundColor(.accentColor)
+                    .font(.subheadline)
+                Text(LineageLabels.header(
+                    resolver: current.resolver,
+                    masterIsVideo: current.masterIsVideo,
+                    derivativeIsVideo: current.derivativeIsVideo))
+                    .font(.caption.bold())
+                    .foregroundColor(.accentColor)
+                Spacer()
+                Text("\(Int(current.confidence * 100))%")
+                    .font(.caption.bold())
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(confidenceColor(current.confidence))
+                    .foregroundColor(.white)
+                    .clipShape(Capsule())
+            }
+
+            Divider()
+
+            HStack(alignment: .top, spacing: 12) {
+                LineageSideThumbnail(
+                    localId: current.masterLocalId,
+                    filename: current.masterFilename,
+                    isVideo: current.masterIsVideo,
+                    onPlay: { playing = .asset(localId: current.masterLocalId) })
+                LineageSideThumbnail(
+                    localId: current.derivativeLocalId,
+                    filename: current.derivativeFilename,
+                    isVideo: current.derivativeIsVideo,
+                    onPlay: { playing = .asset(localId: current.derivativeLocalId) })
+            }
+
+            Text("via \(current.resolver)")
+                .font(.caption2)
+                .foregroundColor(.secondary)
+        }
+        .padding()
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+
     private func confidenceColor(_ value: Double) -> Color {
         if value >= 0.95 { return .green }
         if value >= 0.80 { return .orange }
         return .red
+    }
+}
+
+/// One side of the pair under review. Tapping a video plays it.
+private struct LineageSideThumbnail: View {
+    let localId: String
+    let filename: String
+    let isVideo: Bool
+    let onPlay: () -> Void
+
+    @State private var image: UIImage? = nil
+    @State private var failed = false
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Color(.tertiarySystemBackground)
+                .frame(height: 150)
+                .overlay {
+                    if let image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                    } else if failed {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundColor(.secondary)
+                            .accessibilityLabel(Text("Could not load"))
+                    } else {
+                        ProgressView()
+                    }
+                }
+                .overlay {
+                    if isVideo { LineagePlayBadge() }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if isVideo { onPlay() }
+                }
+                .accessibilityAddTraits(isVideo ? .isButton : [])
+
+            Text(filename)
+                .font(.caption)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .frame(maxWidth: .infinity)
+        .task(id: localId) {
+            image = await PhotoKitLineageMediaLibrary().image(localId: localId)
+            failed = image == nil
+        }
     }
 }

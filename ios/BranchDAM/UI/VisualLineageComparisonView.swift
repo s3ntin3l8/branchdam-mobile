@@ -1,15 +1,107 @@
 import SwiftUI
 import Photos
 
+/// One side of the comparison.
+struct LineageSide {
+    enum State {
+        case loading
+        case loaded(UIImage)
+        case failed
+    }
+
+    var state: State = .loading
+    var label: String
+    /// Set when the side is a video: `state` then holds its poster.
+    var video: LineageVideoSource? = nil
+}
+
+@MainActor
+final class LineageComparisonViewModel: ObservableObject {
+    @Published private(set) var master = LineageSide(label: String(localized: "Master"))
+    @Published private(set) var derivative = LineageSide(label: String(localized: "Derivative"))
+
+    private let library: LineageMediaLibrary
+
+    init(library: LineageMediaLibrary = PhotoKitLineageMediaLibrary()) {
+        self.library = library
+    }
+
+    /// `derivativeLocalId` names a separate paired asset; without it the
+    /// other side is a companion resource of the item itself. Every path
+    /// ends loaded or failed.
+    func load(itemId: String, derivativeLocalId: String?) async {
+        async let masterDone: Void = loadMaster(localId: itemId)
+        if let derivativeLocalId {
+            await loadDerivativeAsset(localId: derivativeLocalId)
+        } else {
+            await loadCompanion(localId: itemId)
+        }
+        await masterDone
+    }
+
+    private func loadMaster(localId: String) async {
+        master = await assetSide(localId: localId, fallback: master)
+    }
+
+    private func loadDerivativeAsset(localId: String) async {
+        derivative = await assetSide(localId: localId, fallback: derivative)
+    }
+
+    private func assetSide(localId: String, fallback: LineageSide) async -> LineageSide {
+        var side = fallback
+        guard let info = library.assetInfo(localId: localId) else {
+            side.state = .failed
+            return side
+        }
+        let primary = info.resources.first(where: {
+            $0.type == .photo || $0.type == .video || $0.type == .alternatePhoto
+        }) ?? info.resources.first
+        if let primary {
+            side.label = LineageLabels.side(filename: primary.filename, isVideo: info.isVideo)
+        }
+        if info.isVideo {
+            side.video = .asset(localId: localId)
+        }
+        side.state = await library.image(localId: localId).map { .loaded($0) } ?? .failed
+        return side
+    }
+
+    private func loadCompanion(localId: String) async {
+        var side = derivative
+        defer { derivative = side }
+        guard let info = library.assetInfo(localId: localId),
+              let index = Self.companionIndex(in: info) else {
+            side.state = .failed
+            return
+        }
+        let companion = info.resources[index]
+        side.label = LineageLabels.side(filename: companion.filename, isVideo: companion.isVideo)
+        let image: UIImage?
+        if companion.isVideo {
+            // A video is not an image: show the parent's poster and play the resource.
+            side.video = .resource(localId: localId, index: index)
+            image = await library.image(localId: localId)
+        } else {
+            image = await library.requestData(localId: localId, resourceIndex: index).flatMap(UIImage.init(data:))
+        }
+        side.state = image.map { .loaded($0) } ?? .failed
+    }
+
+    /// A second still if there is one, else a second video. Never the
+    /// primary still, which is the master side.
+    static func companionIndex(in info: LineageAssetInfo) -> Int? {
+        AssetResourcePlan.alternatePhotoIndex(of: info.resources.map(\.type))
+            ?? info.resources.firstIndex(where: { $0.isVideo && !(info.isVideo && $0.type == .video) })
+    }
+}
+
 @MainActor
 public struct VisualLineageComparisonView: View {
     public let item: GalleryItem
     @Environment(\.dismiss) private var dismiss
 
-    @State private var masterImage: UIImage? = nil
-    @State private var derivativeImage: UIImage? = nil
-    @State private var masterFilename: String = "Master (RAW)"
-    @State private var derivativeFilename: String = "Derivative (JPEG)"
+    @StateObject private var viewModel = LineageComparisonViewModel()
+    @State private var playing: LineageVideoSource? = nil
     @State private var viewMode: Int = 0 // 0: Side-by-Side, 1: Master, 2: Derivative
 
     // Synchronized Zoom & Offset
@@ -37,55 +129,19 @@ public struct VisualLineageComparisonView: View {
                     if viewMode == 0 {
                         HStack(spacing: 2) {
                             // Left: Master (RAW/Original)
-                            VStack(spacing: 4) {
-                                Text(masterFilename)
-                                    .font(.caption.bold())
-                                    .padding(.vertical, 4)
-                                    .frame(maxWidth: .infinity)
-                                    .background(Color.orange.opacity(0.85))
-                                    .foregroundColor(.white)
-
-                                ImageContainerView(image: masterImage, scale: syncScale, offset: syncOffset)
-                            }
-                            .frame(width: geometry.size.width / 2 - 1)
+                            sideView(viewModel.master, color: .orange)
+                                .frame(width: geometry.size.width / 2 - 1)
 
                             Divider()
 
                             // Right: Derivative (JPEG/Edit)
-                            VStack(spacing: 4) {
-                                Text(derivativeFilename)
-                                    .font(.caption.bold())
-                                    .padding(.vertical, 4)
-                                    .frame(maxWidth: .infinity)
-                                    .background(Color.blue.opacity(0.85))
-                                    .foregroundColor(.white)
-
-                                ImageContainerView(image: derivativeImage, scale: syncScale, offset: syncOffset)
-                            }
-                            .frame(width: geometry.size.width / 2 - 1)
+                            sideView(viewModel.derivative, color: .blue)
+                                .frame(width: geometry.size.width / 2 - 1)
                         }
                     } else if viewMode == 1 {
-                        VStack(spacing: 4) {
-                            Text(masterFilename)
-                                .font(.caption.bold())
-                                .padding(.vertical, 4)
-                                .frame(maxWidth: .infinity)
-                                .background(Color.orange.opacity(0.85))
-                                .foregroundColor(.white)
-
-                            ImageContainerView(image: masterImage, scale: syncScale, offset: syncOffset)
-                        }
+                        sideView(viewModel.master, color: .orange)
                     } else {
-                        VStack(spacing: 4) {
-                            Text(derivativeFilename)
-                                .font(.caption.bold())
-                                .padding(.vertical, 4)
-                                .frame(maxWidth: .infinity)
-                                .background(Color.blue.opacity(0.85))
-                                .foregroundColor(.white)
-
-                            ImageContainerView(image: derivativeImage, scale: syncScale, offset: syncOffset)
-                        }
+                        sideView(viewModel.derivative, color: .blue)
                     }
                 }
                 .background(Color.black)
@@ -98,95 +154,59 @@ public struct VisualLineageComparisonView: View {
                 }
             }
             .task {
-                await loadPairedImages()
+                await viewModel.load(itemId: item.id, derivativeLocalId: item.derivativeLocalId)
+            }
+            .sheet(item: $playing) { source in
+                LineageVideoSheet(source: source)
             }
         }
     }
 
-    private func loadPairedImages() async {
-        // Load master RAW asset
-        let resources = PHAssetResource.assetResources(for: item.asset)
-        let primaryRes = resources.first(where: { $0.type == .photo || $0.type == .alternatePhoto }) ?? resources.first
-        let primaryName = primaryRes?.originalFilename ?? "Master"
+    private func sideView(_ side: LineageSide, color: Color) -> some View {
+        VStack(spacing: 4) {
+            Text(side.label)
+                .font(.caption.bold())
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity)
+                .background(color.opacity(0.85))
+                .foregroundColor(.white)
 
-        let options = PHImageRequestOptions()
-        options.deliveryMode = .highQualityFormat
-        options.isNetworkAccessAllowed = true
-
-        PHImageManager.default().requestImage(
-            for: item.asset,
-            targetSize: CGSize(width: 1024, height: 1024),
-            contentMode: .aspectFit,
-            options: options
-        ) { image, _ in
-            DispatchQueue.main.async {
-                self.masterImage = image
-                self.masterFilename = "\(primaryName) (RAW)"
-            }
-        }
-
-        // Load paired derivative asset if derivativeLocalId exists
-        if let derivativeId = item.derivativeLocalId {
-            let cleanId = derivativeId.hasPrefix("ph://") ? String(derivativeId.dropFirst(5)) : derivativeId
-            let fetchResult = PHAsset.fetchAssets(
-                withLocalIdentifiers: [cleanId], options: PhotoKitAssetFetch.options(for: .lookupOrTracking)
-            )
-            if let derivativeAsset = fetchResult.firstObject {
-                let derivResources = PHAssetResource.assetResources(for: derivativeAsset)
-                let derivName = derivResources.first?.originalFilename ?? "Derivative.JPG"
-
-                PHImageManager.default().requestImage(
-                    for: derivativeAsset,
-                    targetSize: CGSize(width: 1024, height: 1024),
-                    contentMode: .aspectFit,
-                    options: options
-                ) { image, _ in
-                    DispatchQueue.main.async {
-                        self.derivativeImage = image
-                        self.derivativeFilename = "\(derivName) (JPEG Derivative)"
+            ImageContainerView(state: side.state, scale: syncScale, offset: syncOffset)
+                .overlay {
+                    if let video = side.video {
+                        Button {
+                            playing = video
+                        } label: {
+                            LineagePlayBadge()
+                        }
                     }
                 }
-            }
-        } else {
-            // Search for companion resource within the same PHAsset
-            let cleanId = item.id.hasPrefix("ph://") ? String(item.id.dropFirst(5)) : item.id
-            let allAssets = PHAsset.fetchAssets(
-                withLocalIdentifiers: [cleanId], options: PhotoKitAssetFetch.options(for: .lookupOrTracking)
-            )
-            if let asset = allAssets.firstObject {
-                let resList = PHAssetResource.assetResources(for: asset)
-                if let companionRes = resList.first(where: { $0.type == .alternatePhoto || ($0.type == .photo && item.isRaw) }) {
-                    let buffer = NSMutableData()
-                    PHAssetResourceManager.default().requestData(for: companionRes, options: nil, dataReceivedHandler: { chunk in
-                        buffer.append(chunk)
-                    }, completionHandler: { error in
-                        if error == nil, let compImg = UIImage(data: buffer as Data) {
-                            DispatchQueue.main.async {
-                                self.derivativeImage = compImg
-                                self.derivativeFilename = "\(companionRes.originalFilename) (JPEG)"
-                            }
-                        }
-                    })
-                }
-            }
         }
     }
 }
 
 private struct ImageContainerView: View {
-    let image: UIImage?
+    let state: LineageSide.State
     let scale: CGFloat
     let offset: CGSize
 
     var body: some View {
         Group {
-            if let image {
+            switch state {
+            case .loaded(let image):
                 Image(uiImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .scaleEffect(scale)
                     .offset(offset)
-            } else {
+            case .failed:
+                VStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle")
+                    Text("Could not load")
+                        .font(.caption)
+                }
+                .foregroundColor(.white)
+            case .loading:
                 ProgressView()
                     .tint(.white)
             }
