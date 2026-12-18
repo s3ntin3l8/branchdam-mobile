@@ -328,6 +328,17 @@
     <string name="server_gallery_detail_verified">Verified</string>
     <string name="server_gallery_detail_tier">Storage Tier</string>
     <string name="server_gallery_detail_lifecycle">Lifecycle State</string>
+    <string name="server_gallery_detail_section">Details</string>
+    <string name="server_gallery_detail_captured_at">Captured</string>
+    <string name="server_gallery_detail_capture_source_fmt">%1$s · source: %2$s</string>
+    <string name="server_gallery_detail_camera">Camera</string>
+    <string name="server_gallery_detail_lens">Lens</string>
+    <string name="server_gallery_detail_dimensions">Dimensions</string>
+    <string name="server_gallery_detail_dimensions_fmt">%1$s (%2$s)</string>
+    <string name="server_gallery_detail_duration">Duration</string>
+    <string name="server_gallery_detail_tags">Tags</string>
+    <string name="server_gallery_detail_server_unsupported">Update the branchDAM server to see more details</string>
+    <string name="server_gallery_detail_load_failed">Couldn\'t load more details from the server.</string>
     <string name="server_gallery_detail_yes">Yes</string>
     <string name="server_gallery_detail_no">No</string>
     <string name="server_gallery_status_server_only">Only on server</string>

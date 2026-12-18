@@ -10,6 +10,7 @@ import com.branchdam.mobile.CoreErrorCodes
 import com.branchdam.mobile.EngineHolder
 import com.branchdam.mobile.R
 import com.branchdam.mobile.coreErrorCode
+import com.branchdam.mobile.servergallery.ServerAssetDetail
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -20,7 +21,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+
+/** The camera/dimensions/tags section of the detail screen. */
+sealed interface ServerAssetDetailState {
+    data object Idle : ServerAssetDetailState
+    data class Loading(val nodeUuid: String) : ServerAssetDetailState
+    data class Loaded(val nodeUuid: String, val detail: ServerAssetDetail) : ServerAssetDetailState
+
+    /** [message] is the one-line note shown under the list fields. */
+    data class Failed(val nodeUuid: String, val message: String) : ServerAssetDetailState
+}
 
 data class ServerGalleryUiState(
     val isLoading: Boolean = true,
@@ -35,11 +47,13 @@ data class ServerGalleryUiState(
     val loadError: String? = null,
     /** [loadError] is the device-key rejection: offer the way to Settings → Connection. */
     val needsRepair: Boolean = false,
+    val detail: ServerAssetDetailState = ServerAssetDetailState.Idle,
 )
 
 class ServerGalleryViewModel @JvmOverloads constructor(
     application: Application,
     private val getEngineAssets: () -> com.branchdam.mobile.servergallery.ServerAssetList? = { EngineHolder.getServerAssets() },
+    private val getEngineAssetDetail: (String) -> ServerAssetDetail? = { EngineHolder.getServerAssetDetail(it) },
     private val localUrisProvider: (() -> Map<String, Uri>)? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : AndroidViewModel(application) {
@@ -70,6 +84,56 @@ class ServerGalleryViewModel @JvmOverloads constructor(
     }
 
     private var loadJob: Job? = null
+    private var detailJob: Job? = null
+
+    /**
+     * Loads [nodeUuid]'s camera, dimensions and tags when the detail screen
+     * opens. It runs on the engine query pool and is cancelled when another
+     * asset is opened or [cancelDetail] is called. A detail already loaded
+     * for the same asset is kept; a failed one is retried.
+     */
+    fun loadDetail(nodeUuid: String) {
+        val current = _uiState.value.detail
+        val same = when (current) {
+            is ServerAssetDetailState.Loading -> current.nodeUuid == nodeUuid
+            is ServerAssetDetailState.Loaded -> current.nodeUuid == nodeUuid
+            else -> false
+        }
+        if (same) return
+        detailJob?.cancel()
+        _uiState.update { it.copy(detail = ServerAssetDetailState.Loading(nodeUuid)) }
+        detailJob = viewModelScope.launch {
+            val result: ServerAssetDetailState = try {
+                val detail = runInterruptible(ioDispatcher) { getEngineAssetDetail(nodeUuid) }
+                if (detail == null) {
+                    ServerAssetDetailState.Failed(
+                        nodeUuid,
+                        getApplication<Application>().getString(R.string.server_gallery_engine_not_ready),
+                    )
+                } else {
+                    ServerAssetDetailState.Loaded(nodeUuid, detail)
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                val app = getApplication<Application>()
+                val message = when (coreErrorCode(t.message)) {
+                    CoreErrorCodes.AUTH_FAILED -> app.getString(R.string.sync_repair_required)
+                    CoreErrorCodes.SERVER_UNSUPPORTED -> app.getString(R.string.server_gallery_detail_server_unsupported)
+                    else -> app.getString(R.string.server_gallery_detail_load_failed)
+                }
+                ServerAssetDetailState.Failed(nodeUuid, message)
+            }
+            _uiState.update { it.copy(detail = result) }
+        }
+    }
+
+    /** Stops an in-flight detail load (the detail screen left composition). */
+    fun cancelDetail() {
+        detailJob?.cancel()
+        detailJob = null
+        _uiState.update { if (it.detail is ServerAssetDetailState.Loading) it.copy(detail = ServerAssetDetailState.Idle) else it }
+    }
 
     private fun loadServerAssets() {
         // A load is a network call now: a slower earlier one must not land

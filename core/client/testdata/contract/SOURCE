@@ -1,1 +1,1 @@
-branchdam 0538e8d4ac164ca9e2eb824b15738cf76ea4541c feat(agent): list live assets for a paired device (GET /api/v1/agent/assets)
+branchdam 77db5c71cbf272d93f5e6a7d8aebb9a29bfff14c feat(agent): list collections and their capture-date ranges for a paired device

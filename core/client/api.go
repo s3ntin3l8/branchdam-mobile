@@ -458,6 +458,63 @@ func (c *Client) ListAssets(ctx context.Context, query string) (items []AssetLis
 	return all, truncated, nil
 }
 
+// ErrAssetNotFound is GetAssetDetail's answer when the server says no such
+// live asset exists: a 404 whose body is the agent JSON error envelope.
+var ErrAssetNotFound = errors.New("asset not found")
+
+// isJSONObject reports whether body is a JSON object (the agent error
+// envelope), as opposed to text/plain or an HTML page.
+func isJSONObject(body string) bool {
+	var m map[string]json.RawMessage
+	return json.Unmarshal([]byte(body), &m) == nil && m != nil
+}
+
+// GetAssetDetail calls GET /api/v1/agent/assets/{nodeUUID}. A 404 whose body
+// is the agent JSON error envelope returns ErrAssetNotFound; any other 404
+// (text/plain) and a non-JSON 2xx (an old server's SPA HTML) are
+// SERVER_UNSUPPORTED, because an older server answers both for a route it
+// does not have. A 401 or 403 is AUTH_FAILED; a bad UUID is INVALID_INPUT.
+func (c *Client) GetAssetDetail(ctx context.Context, nodeUUID string) (*AssetDetail, error) {
+	if !uuidPattern.MatchString(nodeUUID) {
+		return nil, &ClientError{Code: CodeInvalidInput, Message: "node uuid is not a UUID"}
+	}
+	path := "/api/v1/agent/assets/" + url.PathEscape(nodeUUID)
+	var out AssetDetail
+	if err := c.doRequest(ctx, http.MethodGet, path, nil, nil, &out); err != nil {
+		var ce *ClientError
+		if errors.As(err, &ce) && ce.StatusCode == http.StatusNotFound {
+			if isJSONObject(ce.Body) {
+				return nil, ErrAssetNotFound
+			}
+			return nil, &ClientError{
+				Code:       CodeServerUnsupported,
+				Message:    "server does not support the asset detail endpoint (http error 404)",
+				Cause:      ce.Cause,
+				StatusCode: ce.StatusCode,
+				Body:       ce.Body,
+			}
+		}
+		var ue *unmarshalError
+		if errors.As(err, &ue) && ue.nonJSON {
+			return nil, &ClientError{
+				Code:       CodeServerUnsupported,
+				Message:    "server does not support the asset detail endpoint (non-JSON response)",
+				StatusCode: ue.status,
+				Body:       ue.body,
+			}
+		}
+		return nil, err
+	}
+	// An empty 2xx body is not decoded (sendOnce skips it); it is no detail.
+	if out.NodeUUID == "" {
+		return nil, &ClientError{
+			Code:    CodeServerUnsupported,
+			Message: "server answered the asset detail endpoint without a node",
+		}
+	}
+	return &out, nil
+}
+
 // MaxThumbnailBytes caps the thumbnail body FetchThumbnail writes. The
 // server's thumbnails are small JPEGs; anything larger is refused rather than
 // buffered or stored.

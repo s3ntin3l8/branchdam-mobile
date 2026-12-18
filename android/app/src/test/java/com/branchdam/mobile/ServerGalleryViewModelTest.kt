@@ -3,9 +3,17 @@ package com.branchdam.mobile
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.branchdam.mobile.servergallery.ServerAsset
+import com.branchdam.mobile.servergallery.ServerAssetDetail
 import com.branchdam.mobile.servergallery.ServerAssetList
+import com.branchdam.mobile.servergallery.formatCamera
+import com.branchdam.mobile.servergallery.formatCapturedAt
+import com.branchdam.mobile.servergallery.formatDimensions
+import com.branchdam.mobile.servergallery.formatDuration
+import com.branchdam.mobile.servergallery.formatMegapixels
+import com.branchdam.mobile.servergallery.parseServerAssetDetail
 import com.branchdam.mobile.servergallery.parseServerAssetList
 import com.branchdam.mobile.servergallery.parseServerAssets
+import com.branchdam.mobile.ui.servergallery.ServerAssetDetailState
 import com.branchdam.mobile.ui.servergallery.ServerGalleryFilter
 import com.branchdam.mobile.ui.servergallery.ServerGalleryViewModel
 import kotlinx.coroutines.Dispatchers
@@ -326,5 +334,90 @@ class ServerGalleryViewModelTest {
         vm.refresh()
         testDispatcher.scheduler.advanceUntilIdle()
         assertFalse("a complete refresh clears the flag", vm.uiState.value.truncated)
+    }
+
+    private fun detailVm(app: Application, load: (String) -> ServerAssetDetail?) = ServerGalleryViewModel(
+        app,
+        getEngineAssets = { ServerAssetList(emptyList()) },
+        getEngineAssetDetail = load,
+        localUrisProvider = { emptyMap() },
+        ioDispatcher = testDispatcher,
+    )
+
+    @Test
+    fun detail_loadedState() = runTest(testDispatcher) {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val detail = parseServerAssetDetail(
+            """{"nodeUuid":"n1","capturedAt":"2025-10-09T08:06:40+02:00","captureTimeSource":"exif_local",
+               "cameraMake":"Canon","cameraModel":"EOS R5","lensModel":"RF24-70mm","width":1920,"height":1080,
+               "durationMs":12500,"thumbState":"READY","tags":["holiday","sunset"]}""",
+        )!!
+        val vm = detailVm(app) { detail }
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(ServerAssetDetailState.Idle, vm.uiState.value.detail)
+
+        vm.loadDetail("n1")
+        assertEquals(ServerAssetDetailState.Loading("n1"), vm.uiState.value.detail)
+        testDispatcher.scheduler.advanceUntilIdle()
+        val state = vm.uiState.value.detail as ServerAssetDetailState.Loaded
+        assertEquals("EOS R5", state.detail.cameraModel)
+        assertEquals(listOf("holiday", "sunset"), state.detail.tags)
+    }
+
+    @Test
+    fun detail_errorKeepsTheListFieldsAndShowsANote() = runTest(testDispatcher) {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = detailVm(app) { throw RuntimeException("branchdam: NETWORK_ERROR: boom") }
+        testDispatcher.scheduler.advanceUntilIdle()
+        vm.loadDetail("n1")
+        testDispatcher.scheduler.advanceUntilIdle()
+        val state = vm.uiState.value.detail as ServerAssetDetailState.Failed
+        assertEquals(app.getString(R.string.server_gallery_detail_load_failed), state.message)
+        assertFalse(vm.uiState.value.isLoading)
+    }
+
+    @Test
+    fun detail_serverUnsupportedMessage() = runTest(testDispatcher) {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = detailVm(app) { throw RuntimeException("branchdam: SERVER_UNSUPPORTED: no detail route") }
+        testDispatcher.scheduler.advanceUntilIdle()
+        vm.loadDetail("n1")
+        testDispatcher.scheduler.advanceUntilIdle()
+        val state = vm.uiState.value.detail as ServerAssetDetailState.Failed
+        assertEquals("Update the branchDAM server to see more details", state.message)
+    }
+
+    @Test
+    fun detail_cancelDropsTheLoadAndASecondOpenReloads() = runTest(testDispatcher) {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        var calls = 0
+        val vm = detailVm(app) { calls++; ServerAssetDetail(nodeUuid = it) }
+        testDispatcher.scheduler.advanceUntilIdle()
+        vm.loadDetail("n1")
+        vm.cancelDetail()
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(ServerAssetDetailState.Idle, vm.uiState.value.detail)
+        vm.loadDetail("n1")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertTrue(vm.uiState.value.detail is ServerAssetDetailState.Loaded)
+        vm.loadDetail("n1") // already loaded: kept
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun detailFormatting() {
+        assertEquals("4032 × 3024", formatDimensions(4032, 3024))
+        assertEquals("12.2 MP", formatMegapixels(4032, 3024))
+        assertNull(formatDimensions(0, 10))
+        assertEquals("0:12", formatDuration(12_500))
+        assertEquals("1:02:03", formatDuration(3_723_000))
+        assertNull(formatDuration(0))
+        assertEquals("Canon EOS R5", formatCamera("Canon", "EOS R5"))
+        assertEquals("Canon EOS R5", formatCamera("Canon", "Canon EOS R5"))
+        assertNull(formatCamera("", ""))
+        assertEquals("2025-10-09 08:06:40 UTC+02:00", formatCapturedAt("2025-10-09T08:06:40+02:00"))
+        assertNull(formatCapturedAt(""))
+        assertEquals("garbage", formatCapturedAt("garbage"))
     }
 }

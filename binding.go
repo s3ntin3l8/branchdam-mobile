@@ -484,6 +484,30 @@ func BindingForgetDownloadedMedia(localID string) error {
 	return e.ForgetDownloadedMedia(localID)
 }
 
+// BindingGetServerAssetDetail returns the server's detail for nodeUuid as a
+// JSON object (the fields of the agent asset detail response: capturedAt,
+// captureTimeSource, cameraMake, cameraModel, lensModel, width, height,
+// durationMs, thumbState, tags and the list fields). The binding read lock is
+// held for the whole call, bounded by a 20 s timeout. Errors: INVALID_INPUT
+// (bad UUID, or "asset not found"), AUTH_FAILED, SERVER_UNSUPPORTED (an older
+// server without the route), NETWORK_ERROR. Errors return "{}".
+func BindingGetServerAssetDetail(nodeUuid string) (string, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return "{}", err
+	}
+	defer release()
+	d, err := e.GetServerAssetDetail(nodeUuid)
+	if err != nil {
+		return "{}", err
+	}
+	b, err := json.Marshal(d)
+	if err != nil {
+		return "{}", err
+	}
+	return string(b), nil
+}
+
 func splitIDs(s string) []string {
 	var out []string
 	for _, p := range strings.Split(s, ",") {
