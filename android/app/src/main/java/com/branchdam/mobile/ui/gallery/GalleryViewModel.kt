@@ -258,6 +258,12 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private val _selectedSortDirection = MutableStateFlow(GallerySortDirection.DESC)
     val selectedSortDirection: StateFlow<GallerySortDirection> = _selectedSortDirection.asStateFlow()
 
+    private val _grouping = MutableStateFlow(
+        GalleryGrouping.entries.firstOrNull { it.name == prefs.getString(BranchDamKeys.GALLERY_GROUPING, null) }
+            ?: GalleryGrouping.DAY
+    )
+    val grouping: StateFlow<GalleryGrouping> = _grouping.asStateFlow()
+
     private data class Filters(
         val types: Set<GalleryMediaType>,
         val folders: Set<String>,
@@ -546,6 +552,12 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         _selectedItemIds.value = displayedItems.value.filter { !it.isOffloaded }.map { it.mediaItem.id }.toSet()
     }
 
+    /** Adds the selectable (not offloaded) items of one date section to the selection. */
+    fun selectSection(items: List<GalleryItem>) {
+        val ids = items.filter { !it.isOffloaded }.map { it.mediaItem.id }
+        _selectedItemIds.update { it + ids }
+    }
+
     fun clearSelection() {
         _selectedItemIds.value = emptySet()
     }
@@ -774,6 +786,11 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             _selectedFolders.value = kept
             prefs.edit().putStringSet(BranchDamKeys.GALLERY_FILTER_FOLDERS, kept).apply()
         }
+    }
+
+    fun setGrouping(grouping: GalleryGrouping) {
+        _grouping.value = grouping
+        prefs.edit().putString(BranchDamKeys.GALLERY_GROUPING, grouping.name).apply()
     }
 
     fun setSort(property: GallerySortProperty, direction: GallerySortDirection) {

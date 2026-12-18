@@ -24,6 +24,7 @@ class HardcodedUiStringsTest {
         "ui/OtgImportConfirmationDialog.kt",
         "ui/gallery/GalleryScreen.kt",
         "ui/gallery/GalleryFilterSheet.kt",
+        "ui/gallery/GalleryDateScrubber.kt",
         "ui/gallery/GalleryDetailScreen.kt",
         "ui/lineage/LineageScreen.kt",
         "ui/navigation/NavigationItems.kt",

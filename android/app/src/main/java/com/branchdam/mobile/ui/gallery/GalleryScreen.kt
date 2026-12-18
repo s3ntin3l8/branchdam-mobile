@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -42,6 +43,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
@@ -94,6 +96,15 @@ fun GalleryScreen(
     val availableFolders by viewModel.availableFolders.collectAsStateWithLifecycle()
     val selectedSortProperty by viewModel.selectedSortProperty.collectAsStateWithLifecycle()
     val selectedSortDirection by viewModel.selectedSortDirection.collectAsStateWithLifecycle()
+    val grouping by viewModel.grouping.collectAsStateWithLifecycle()
+    val gridState = rememberLazyGridState()
+    val groupLabels = GalleryGroupLabels(
+        today = stringResource(R.string.gallery_group_today),
+        yesterday = stringResource(R.string.gallery_group_yesterday),
+    )
+    val gridEntries = remember(displayedItems, selectedSortProperty, grouping, groupLabels) {
+        buildGridEntries(displayedItems, selectedSortProperty, grouping, ZoneId.systemDefault(), labels = groupLabels)
+    }
 
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
 
@@ -322,6 +333,27 @@ fun GalleryScreen(
                                         showSortMenu = false
                                     }
                                 )
+                                HorizontalDivider()
+                                // Grouping only applies under date sort.
+                                val dateSort = selectedSortProperty == GallerySortProperty.DATE
+                                for ((option, labelRes) in listOf(
+                                    GalleryGrouping.DAY to R.string.gallery_group_by_day,
+                                    GalleryGrouping.MONTH to R.string.gallery_group_by_month,
+                                )) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(labelRes)) },
+                                        enabled = dateSort,
+                                        trailingIcon = {
+                                            if (grouping == option) {
+                                                Icon(Icons.Default.Check, contentDescription = null)
+                                            }
+                                        },
+                                        onClick = {
+                                            viewModel.setGrouping(option)
+                                            showSortMenu = false
+                                        }
+                                    )
+                                }
                             }
                         }
 
@@ -404,16 +436,14 @@ fun GalleryScreen(
                         }
                     }
                     else -> {
-                        val gridState = rememberLazyGridState()
-                        LazyVerticalGrid(
-                            state = gridState,
-                            columns = GridCells.Adaptive(minSize = 110.dp),
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(2.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            items(displayedItems, key = { it.mediaItem.id }) { galleryItem ->
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            GalleryEntriesGrid(
+                                entries = gridEntries,
+                                gridState = gridState,
+                                isSelectionMode = isSelectionMode,
+                                onHeaderClick = { viewModel.selectSection(it.items) },
+                                modifier = Modifier.fillMaxSize(),
+                            ) { galleryItem ->
                                 val isSelected = selectedItemIds.contains(galleryItem.mediaItem.id)
                                 GalleryItemCard(
                                     galleryItem = galleryItem,
@@ -423,6 +453,11 @@ fun GalleryScreen(
                                     onClick = { onNavigateToDetail(galleryItem.mediaItem.id) }
                                 )
                             }
+                            GalleryDateScrubber(
+                                gridState = gridState,
+                                entries = gridEntries,
+                                modifier = Modifier.align(Alignment.CenterEnd),
+                            )
                         }
                     }
                 }
@@ -441,6 +476,65 @@ fun GalleryScreen(
         }
         }
     }
+}
+
+const val GALLERY_HEADER_TAG = "gallery_section_header"
+
+/**
+ * The Gallery grid: each date section is a full-width header followed by its
+ * items. Header keys are Strings and item keys the media Long ids, so they
+ * cannot collide. In selection mode a header is clickable and selects its
+ * section (via [onHeaderClick]).
+ */
+@Composable
+internal fun GalleryEntriesGrid(
+    entries: List<GalleryGridEntry>,
+    gridState: LazyGridState,
+    isSelectionMode: Boolean,
+    onHeaderClick: (GallerySection) -> Unit,
+    modifier: Modifier = Modifier,
+    itemContent: @Composable (GalleryItem) -> Unit,
+) {
+    LazyVerticalGrid(
+        state = gridState,
+        columns = GridCells.Adaptive(minSize = 110.dp),
+        modifier = modifier,
+        contentPadding = PaddingValues(2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        items(
+            entries,
+            key = { it.key },
+            span = { entry ->
+                if (entry is GalleryGridEntry.Header) GridItemSpan(maxLineSpan) else GridItemSpan(1)
+            },
+            contentType = { if (it is GalleryGridEntry.Header) "header" else "item" },
+        ) { entry ->
+            when (entry) {
+                is GalleryGridEntry.Header -> GallerySectionHeader(
+                    label = entry.section.label,
+                    onClick = if (isSelectionMode) ({ onHeaderClick(entry.section) }) else null,
+                )
+                is GalleryGridEntry.Item -> itemContent(entry.item)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GallerySectionHeader(label: String, onClick: (() -> Unit)?) {
+    val clickLabel = stringResource(R.string.gallery_group_select_section)
+    Text(
+        text = label,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(GALLERY_HEADER_TAG)
+            .then(if (onClick != null) Modifier.clickable(onClickLabel = clickLabel, onClick = onClick) else Modifier)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+    )
 }
 
 /** The active date filter, with a clear icon, shown above the grid. */
