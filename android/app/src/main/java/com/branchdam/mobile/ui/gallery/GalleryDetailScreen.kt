@@ -5,11 +5,9 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -17,7 +15,6 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.*
@@ -28,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import com.branchdam.mobile.R
 import com.branchdam.mobile.ui.components.ExifOrientationHelper
+import com.branchdam.mobile.ui.components.VideoPlayerSurface
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -36,12 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.media3.common.MediaItem as Media3Item
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
-import coil.decode.VideoFrameDecoder
 import coil.request.ImageRequest
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -198,8 +192,6 @@ fun GalleryDetailScreen(
                     galleryItem.primaryMediaItem
                 }
 
-                var isPlayingVideo by remember(activeItem.contentUri) { mutableStateOf(false) }
-
                 // Dynamic Aspect Media Preview
                 Box(
                     modifier = Modifier
@@ -208,77 +200,11 @@ fun GalleryDetailScreen(
                         .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (activeItem.isVideo && isPlayingVideo) {
-                        val exoPlayer = remember(context, activeItem.contentUri) {
-                            ExoPlayer.Builder(context).build().apply {
-                                setMediaItem(Media3Item.fromUri(Uri.parse(activeItem.contentUri)))
-                                prepare()
-                                playWhenReady = true
-                            }
-                        }
-
-                        val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-                        DisposableEffect(exoPlayer, lifecycleOwner) {
-                            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                                if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) {
-                                    exoPlayer.playWhenReady = false
-                                }
-                            }
-                            lifecycleOwner.lifecycle.addObserver(observer)
-                            onDispose {
-                                lifecycleOwner.lifecycle.removeObserver(observer)
-                                exoPlayer.release()
-                            }
-                        }
-
-                        AndroidView(
-                            factory = { ctx ->
-                                PlayerView(ctx).apply {
-                                    player = exoPlayer
-                                    useController = true
-                                    setShowNextButton(false)
-                                    setShowPreviousButton(false)
-                                    setShowFastForwardButton(false)
-                                    setShowRewindButton(false)
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
+                    if (activeItem.isVideo) {
+                        VideoPlayerSurface(
+                            contentUri = activeItem.contentUri,
+                            contentDescription = activeItem.displayName,
                         )
-                    } else if (activeItem.isVideo) {
-                        val videoRequest = remember(activeItem.contentUri) {
-                            ImageRequest.Builder(context)
-                                .data(Uri.parse(activeItem.contentUri))
-                                .decoderFactory(VideoFrameDecoder.Factory())
-                                .crossfade(true)
-                                .build()
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clickable { isPlayingVideo = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AsyncImage(
-                                model = videoRequest,
-                                contentDescription = activeItem.displayName,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.6f),
-                                modifier = Modifier.size(64.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.PlayArrow,
-                                        contentDescription = stringResource(R.string.gallery_detail_play_video),
-                                        tint = Color.White,
-                                        modifier = Modifier.size(40.dp)
-                                    )
-                                }
-                            }
-                        }
                     } else {
                         val imageRequest = remember(activeItem.contentUri) {
                             val builder = ImageRequest.Builder(context)

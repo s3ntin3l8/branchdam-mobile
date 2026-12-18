@@ -220,6 +220,10 @@ dependencies {
     // is the seam that opts a single class out of the module-wide
     // default.
     testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation(platform("androidx.compose:compose-bom:2026.12.00"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    // Hosts the empty ComponentActivity createComposeRule needs under Robolectric.
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation("androidx.test:core:1.6.1")
     testImplementation("androidx.test.ext:junit:1.2.1")
     // work-testing is the in-test seam for WorkManager.getInstance.

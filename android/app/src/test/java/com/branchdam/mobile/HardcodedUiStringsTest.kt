@@ -19,6 +19,7 @@ class HardcodedUiStringsTest {
     private val extractedScreens = listOf(
         "ui/AuditQueueScreen.kt",
         "ui/components/ConnectionActionPrompt.kt",
+        "ui/components/VideoPlayerSurface.kt",
         "ui/OtgCardAccess.kt",
         "ui/OtgImportConfirmationDialog.kt",
         "ui/gallery/GalleryScreen.kt",
