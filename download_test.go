@@ -154,6 +154,9 @@ func TestDownloadServerAsset_InputAndServerErrors(t *testing.T) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
+	if _, err := os.Stat(dest + ".part"); !os.IsNotExist(err) {
+		t.Errorf("invalid input left a part file behind: %v", err)
+	}
 	err := e.DownloadServerAsset(dlNodeUUID, sum, dest)
 	if be, ok := err.(*Error); !ok || be.Code != CodeNotFound {
 		t.Fatalf("404 envelope: err = %v", err)
@@ -354,6 +357,16 @@ func TestBindingIsDownloadedCopyAndForget(t *testing.T) {
 	}
 	if _, err := BindingIsDownloadedCopy(""); err == nil {
 		t.Error("empty id accepted")
+	}
+	// Enqueueing a localID that was once a downloaded copy clears the mark.
+	if err := BindingRecordDownloadedMedia("dl://2", dlNodeUUID, sum, 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := bindingEngine.queue.RecordLocalMediaWithBaseline("dl://2", dlNodeUUID, sum, "ACTIVE", 10, 20); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := BindingIsDownloadedCopy("dl://2"); ok {
+		t.Fatal("re-recorded row still marked as a downloaded copy")
 	}
 	if err := BindingForgetDownloadedMedia("up://1"); err != nil {
 		t.Fatal(err)

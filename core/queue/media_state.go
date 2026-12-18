@@ -46,6 +46,7 @@ func (q *Queue) RecordLocalMediaWithBaseline(localID, nodeUUID, blake3Hash, life
 		blake3_hash = excluded.blake3_hash,
 		lifecycle_state = excluded.lifecycle_state,
 		is_offloaded = excluded.is_offloaded,
+		downloaded = 0,
 		updated_at_unix = excluded.updated_at_unix,
 		size_bytes = excluded.size_bytes,
 		modified_unix = excluded.modified_unix

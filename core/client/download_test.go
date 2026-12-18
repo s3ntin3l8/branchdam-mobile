@@ -104,6 +104,7 @@ func TestDownloadContent_StatusMapping(t *testing.T) {
 		want   string
 	}{
 		{"404 envelope is not found", 404, "application/json", `{"error":"not found"}`, CodeNotFound},
+		{"404 problem+json envelope is not found", 404, "application/problem+json", `{"status":404,"title":"Not Found","detail":"asset not found","code":"NOT_FOUND"}`, CodeNotFound},
 		{"404 text is unsupported", 404, "text/plain; charset=utf-8", "404 page not found\n", CodeServerUnsupported},
 		{"404 empty is unsupported", 404, "", "", CodeServerUnsupported},
 		{"401", 401, "application/json", `{"error":"x"}`, CodeAuthFailed},

@@ -319,11 +319,12 @@ func (e *unmarshalError) Error() string { return "unmarshal response failed: " +
 func (e *unmarshalError) Unwrap() error { return e.err }
 
 // looksLikeJSON reports false for a response that is evidently not JSON: a
-// Content-Type other than application/json (parameters ignored), or a body
+// Content-Type other than application/json or a +json type such as the
+// server's application/problem+json envelope (parameters ignored), or a body
 // whose first non-space byte is '<' (an HTML page).
 func looksLikeJSON(contentType string, body []byte) bool {
 	mt, _, err := mime.ParseMediaType(contentType)
-	if err != nil || mt != "application/json" {
+	if err != nil || (mt != "application/json" && !strings.HasSuffix(mt, "+json")) {
 		return false
 	}
 	trimmed := bytes.TrimLeft(body, " \t\r\n")

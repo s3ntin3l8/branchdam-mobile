@@ -23,6 +23,10 @@ const CodeNotFound = client.CodeNotFound
 
 var blake3HexPattern = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 
+// nodeUUIDPattern mirrors the client's check so bad input is rejected before
+// the download slot is claimed or any file is touched.
+var nodeUUIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
 // serverDownload is the one in-flight download. It is process-wide, not
 // per-engine, so BindingCancelServerDownload and
 // BindingGetServerDownloadProgress never take the binding lock: a
@@ -134,6 +138,9 @@ func (e *Engine) DownloadServerAsset(nodeUUID, expectedBlake3, destPath string) 
 	}
 	if !blake3HexPattern.MatchString(expectedBlake3) {
 		return newError(CodeInvalidInput, "download server asset: expected hash is not 64 hex characters")
+	}
+	if !nodeUUIDPattern.MatchString(nodeUUID) {
+		return newError(CodeInvalidInput, "download server asset: node uuid is not a UUID")
 	}
 	ctx, done, berr := beginServerDownload(nodeUUID)
 	if berr != nil {
