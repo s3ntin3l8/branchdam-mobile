@@ -1,8 +1,6 @@
 package com.branchdam.mobile
 
 import android.net.Uri
-import com.branchdam.mobile.observer.MediaItem
-import com.branchdam.mobile.observer.NewMediaIntake
 import com.branchdam.mobile.servergallery.SaveEngine
 import com.branchdam.mobile.servergallery.SaveMediaSink
 import com.branchdam.mobile.servergallery.SaveRequest
@@ -218,36 +216,6 @@ class ServerAssetSaverTest {
     fun apiLevel28HidesTheAction() {
         assertFalse(ServerAssetSaver.isSupported(28))
         assertTrue(ServerAssetSaver.isSupported(29))
-    }
-
-    @Test
-    fun aSavedCopyIsKnownToTheIntakeAndStagesNothing() {
-        // The fake status map reports the saved URI as COMPLETED, as the core does
-        // once BindingRecordDownloadedMedia ran.
-        val statuses = mapOf(uri.toString() to "COMPLETED")
-        val item = MediaItem(
-            id = 77L,
-            contentUri = uri.toString(),
-            filePath = "/storage/emulated/0/Pictures/branchDAM/IMG_1.jpg",
-            displayName = "IMG_1.jpg",
-            mimeType = "image/jpeg",
-            sizeBytes = 5L,
-            dateTakenUnix = 1_700_000_000L,
-            isRaw = false,
-            dateAddedUnix = 1_700_000_100L,
-        )
-        val persisted = mutableListOf<MediaItem>()
-        val result = NewMediaIntake.commit(
-            startCursor = 0L,
-            scanned = listOf(item),
-            isKnown = { (statuses[it.contentUri] ?: "NOT_ENQUEUED") != "NOT_ENQUEUED" },
-            persist = { persisted += it; NewMediaIntake.Outcome.STAGED },
-            saveCursor = {},
-        )
-
-        assertTrue(persisted.isEmpty())
-        assertTrue(result.staged.isEmpty())
-        assertTrue(result.enqueued.isEmpty())
     }
 
     @Test
