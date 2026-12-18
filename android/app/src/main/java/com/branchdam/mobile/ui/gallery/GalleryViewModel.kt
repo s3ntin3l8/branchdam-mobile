@@ -636,15 +636,15 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             onComplete(0)
             return
         }
-        val ids = itemsToUpload.map { it.mediaItem.id }.toSet()
 
         viewModelScope.launch(ioDispatcher) {
-            var successCount = 0
+            val ids = mutableSetOf<Long>()
             for (item in itemsToUpload) {
                 if (enqueueGalleryItem(context, item)) {
-                    successCount++
+                    ids.add(item.mediaItem.id)
                 }
             }
+            val successCount = ids.size
             if (successCount > 0) {
                 _items.update { list ->
                     list.map { item ->

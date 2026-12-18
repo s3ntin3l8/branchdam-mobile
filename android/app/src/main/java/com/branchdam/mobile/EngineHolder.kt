@@ -118,6 +118,7 @@ object EngineHolder {
         recordDownloadedMediaBinding = Branchdam::bindingRecordDownloadedMedia
         isDownloadedCopyBinding = Branchdam::bindingIsDownloadedCopy
         forgetDownloadedMediaBinding = Branchdam::bindingForgetDownloadedMedia
+        listServerCollectionsBinding = Branchdam::bindingListServerCollections
         thumbnailCacheDirProvider = { BranchDamApplication.instance.cacheDir }
         thumbnailMisses.clear()
     }
