@@ -5,7 +5,7 @@ import org.junit.Test
 
 class ServerGalleryStorageStatusTest {
 
-    private fun item(isOffloaded: Boolean, hasLocalCopy: Boolean) = ServerAssetItem(
+    private fun item(isOffloaded: Boolean, hasLocalCopy: Boolean, serverOnly: Boolean = false) = ServerAssetItem(
         nodeUuid = "node",
         localId = "/staged/photo.jpg",
         blake3Hash = "",
@@ -15,6 +15,7 @@ class ServerGalleryStorageStatusTest {
         isOffloaded = isOffloaded,
         hasLocalCopy = hasLocalCopy,
         contentUri = null,
+        serverOnly = serverOnly,
     )
 
     @Test
@@ -23,5 +24,11 @@ class ServerGalleryStorageStatusTest {
         assertEquals(StorageStatus.CLOUD_ONLY, storageStatus(item(isOffloaded = true, hasLocalCopy = true)))
         assertEquals(StorageStatus.ON_DEVICE, storageStatus(item(isOffloaded = false, hasLocalCopy = true)))
         assertEquals(StorageStatus.BACKED_UP, storageStatus(item(isOffloaded = false, hasLocalCopy = false)))
+    }
+
+    @Test
+    fun testServerOnlyIsSeparateFromCloudOnly() {
+        assertEquals(StorageStatus.SERVER_ONLY, storageStatus(item(isOffloaded = true, hasLocalCopy = false, serverOnly = true)))
+        assertEquals(StorageStatus.CLOUD_ONLY, storageStatus(item(isOffloaded = true, hasLocalCopy = false, serverOnly = false)))
     }
 }

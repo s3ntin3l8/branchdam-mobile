@@ -4,7 +4,9 @@ import android.text.format.Formatter
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -142,7 +144,7 @@ fun ServerGalleryScreen(
 
                 // Filter Chips
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilterChip(
@@ -173,6 +175,11 @@ fun ServerGalleryScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                         },
+                    )
+                    FilterChip(
+                        selected = uiState.filter == ServerGalleryFilter.SERVER_ONLY,
+                        onClick = { viewModel.setFilter(ServerGalleryFilter.SERVER_ONLY) },
+                        label = { Text(stringResource(R.string.server_gallery_filter_server_only)) },
                     )
                 }
 

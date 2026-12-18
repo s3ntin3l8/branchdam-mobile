@@ -9,6 +9,7 @@ enum class ServerGalleryFilter {
     ALL,
     OFFLOADED_ONLY,
     ON_DEVICE_ONLY,
+    SERVER_ONLY,
 }
 
 /**
@@ -24,4 +25,9 @@ data class ServerAssetItem(
     val isOffloaded: Boolean,
     val hasLocalCopy: Boolean,
     val contentUri: Uri? = null,
+    val mimeType: String = "",
+    val verified: Boolean = false,
+    val tier: String = "",
+    val lifecycleState: String = "",
+    val serverOnly: Boolean = false,
 )

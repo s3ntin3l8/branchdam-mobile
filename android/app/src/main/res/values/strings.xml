@@ -299,8 +299,9 @@
     <string name="server_gallery_empty">No assets stored on branchDAM server yet</string>
     <string name="server_gallery_unpaired">Pair this device to view your branchDAM server gallery</string>
     <string name="server_gallery_filter_all">All</string>
-    <string name="server_gallery_filter_offloaded">Cloud Only</string>
+    <string name="server_gallery_filter_offloaded">Removed from phone</string>
     <string name="server_gallery_filter_on_device">On Device</string>
+    <string name="server_gallery_filter_server_only">Only on Server</string>
     <string name="server_gallery_search_placeholder">Search server assets…</string>
     <string name="server_gallery_summary_fmt">%1$d assets • %2$s stored on server</string>
     <string name="server_gallery_summary_truncated_fmt">%1$s+ assets • %2$s+ stored on server</string>
@@ -311,6 +312,13 @@
     <string name="server_gallery_detail_size">File Size</string>
     <string name="server_gallery_detail_captured">Captured Date</string>
     <string name="server_gallery_detail_offloaded">Storage Status</string>
+    <string name="server_gallery_detail_type">Type</string>
+    <string name="server_gallery_detail_verified">Verified</string>
+    <string name="server_gallery_detail_tier">Storage Tier</string>
+    <string name="server_gallery_detail_lifecycle">Lifecycle State</string>
+    <string name="server_gallery_detail_yes">Yes</string>
+    <string name="server_gallery_detail_no">No</string>
+    <string name="server_gallery_status_server_only">Only on server</string>
     <string name="server_gallery_status_cloud">Cloud Only (Offloaded)</string>
     <string name="server_gallery_status_backed_up">Backed Up</string>
     <string name="server_gallery_status_local">Backed Up &amp; On Device</string>

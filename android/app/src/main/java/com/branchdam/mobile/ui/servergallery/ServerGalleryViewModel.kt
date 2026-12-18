@@ -114,6 +114,11 @@ class ServerGalleryViewModel @JvmOverloads constructor(
                         isOffloaded = isOffloaded,
                         hasLocalCopy = hasLocalCopy,
                         contentUri = uri,
+                        mimeType = asset.mimeType,
+                        verified = asset.verified,
+                        tier = asset.tier,
+                        lifecycleState = asset.lifecycleState,
+                        serverOnly = asset.serverOnly,
                     )
                 }
 
@@ -191,8 +196,9 @@ class ServerGalleryViewModel @JvmOverloads constructor(
         return items.filter { item ->
             val matchesFilter = when (filter) {
                 ServerGalleryFilter.ALL -> true
-                ServerGalleryFilter.OFFLOADED_ONLY -> item.isOffloaded
+                ServerGalleryFilter.OFFLOADED_ONLY -> item.isOffloaded && !item.serverOnly
                 ServerGalleryFilter.ON_DEVICE_ONLY -> item.hasLocalCopy
+                ServerGalleryFilter.SERVER_ONLY -> item.serverOnly
             }
             val matchesQuery = q.isEmpty() ||
                     item.filename.lowercase().contains(q) ||

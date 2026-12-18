@@ -173,6 +173,25 @@ fun ServerGalleryDetailScreen(
                             value = capturedDate,
                         )
 
+                        MetadataRow(
+                            label = stringResource(R.string.server_gallery_detail_type),
+                            value = item.mimeType.ifEmpty { "—" },
+                        )
+                        MetadataRow(
+                            label = stringResource(R.string.server_gallery_detail_verified),
+                            value = stringResource(
+                                if (item.verified) R.string.server_gallery_detail_yes else R.string.server_gallery_detail_no,
+                            ),
+                        )
+                        MetadataRow(
+                            label = stringResource(R.string.server_gallery_detail_tier),
+                            value = item.tier.ifEmpty { "—" },
+                        )
+                        MetadataRow(
+                            label = stringResource(R.string.server_gallery_detail_lifecycle),
+                            value = item.lifecycleState.ifEmpty { "—" },
+                        )
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,

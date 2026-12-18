@@ -959,6 +959,16 @@ type ServerAssetItem struct {
 	CapturedAtUnix int64  `json:"capturedAtUnix"`
 	IsOffloaded    bool   `json:"isOffloaded"`
 	LifecycleState string `json:"lifecycleState"`
+	// MimeType, Verified and Tier come from the server's asset list;
+	// GetServerAssets (queue.db only) leaves them zero-valued.
+	MimeType string `json:"mimeType"`
+	Verified bool   `json:"verified"`
+	Tier     string `json:"tier"`
+	// ServerOnly is true when no local_media_state row matched the asset's
+	// BLAKE3: this device never had it. IsOffloaded is also true then; it
+	// stays for compatibility, and a reclaimed file is IsOffloaded without
+	// ServerOnly.
+	ServerOnly bool `json:"serverOnly"`
 }
 
 // GetServerAssets returns all server-backed media assets recorded in queue.db.
@@ -1063,6 +1073,10 @@ func (e *Engine) ListServerAssets() ([]ServerAssetItem, bool, error) {
 			CapturedAtUnix: r.CapturedAtUnix,
 			IsOffloaded:    true,
 			LifecycleState: r.LifecycleState,
+			MimeType:       r.MimeType,
+			Verified:       r.Verified,
+			Tier:           r.Tier,
+			ServerOnly:     true,
 		}
 		if item.CapturedAtUnix == 0 {
 			item.CapturedAtUnix = r.IndexedAtUnix
@@ -1071,6 +1085,7 @@ func (e *Engine) ListServerAssets() ([]ServerAssetItem, bool, error) {
 			if l, ok := local[r.FullHash]; ok {
 				item.LocalID = l.LocalID
 				item.IsOffloaded = l.IsOffloaded
+				item.ServerOnly = false
 			}
 		}
 		out = append(out, item)
