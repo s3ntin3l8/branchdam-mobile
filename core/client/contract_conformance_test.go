@@ -46,7 +46,8 @@ func clientContractCases() map[string]contracttest.Case {
 				"indexingStatus": "not consumed",
 			},
 		},
-		"assets_response": {DTO: &AssetListPage{}},
+		"assets_response":       {DTO: &AssetListPage{}},
+		"asset_detail_response": {DTO: &AssetDetail{}},
 		"upload_response": {
 			DTO: &UploadResponse{},
 			ClientOnly: map[string]string{
@@ -78,6 +79,7 @@ var contractNotUsed = map[string]string{
 	"event_virtual_node_created": "virtual nodes are workstation-only",
 	"telemetry_response":         "SendTelemetry reads the response as map[string]any and consumes nothing",
 	"check_content_query":        "checked by TestContractCheckContentQuery",
+	"collections_response":       "the app does not list collections",
 	"assets_query":               "checked by TestContractAssetsQuery",
 	"upload_request_headers":     "checked by TestContractUploadHeaders",
 	"frame_set_paths":            "phone media is not a camera frame set; the app never reads frame_set_paths.json",

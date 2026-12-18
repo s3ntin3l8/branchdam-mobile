@@ -200,3 +200,30 @@ type AssetListPage struct {
 	Items      []AssetListItem `json:"items"`
 	NextCursor string          `json:"nextCursor"`
 }
+
+// AssetDetail is the response body for GET /api/v1/agent/assets/{nodeUuid}:
+// every AssetListItem field plus capture, camera, dimension and tag detail.
+// Optional fields are zero when the server has no value (CapturedAt and
+// CaptureTimeSource "", Width/Height/DurationMs 0, Tags empty).
+type AssetDetail struct {
+	NodeUUID          string   `json:"nodeUuid"`
+	FullHash          string   `json:"fullHash"`
+	FileName          string   `json:"fileName"`
+	SizeBytes         int64    `json:"sizeBytes"`
+	MimeType          string   `json:"mimeType"`
+	CapturedAtUnix    int64    `json:"capturedAtUnix"`
+	IndexedAtUnix     int64    `json:"indexedAtUnix"`
+	LifecycleState    string   `json:"lifecycleState"`
+	Verified          bool     `json:"verified"`
+	Tier              string   `json:"tier"`
+	CapturedAt        string   `json:"capturedAt"`
+	CaptureTimeSource string   `json:"captureTimeSource"`
+	CameraMake        string   `json:"cameraMake"`
+	CameraModel       string   `json:"cameraModel"`
+	LensModel         string   `json:"lensModel"`
+	Width             int      `json:"width"`
+	Height            int      `json:"height"`
+	DurationMs        int64    `json:"durationMs"`
+	ThumbState        string   `json:"thumbState"`
+	Tags              []string `json:"tags"`
+}

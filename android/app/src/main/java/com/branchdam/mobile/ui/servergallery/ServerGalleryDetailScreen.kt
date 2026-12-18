@@ -10,6 +10,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,6 +26,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.branchdam.mobile.R
+import com.branchdam.mobile.servergallery.formatCamera
+import com.branchdam.mobile.servergallery.formatCapturedAt
+import com.branchdam.mobile.servergallery.formatDimensions
+import com.branchdam.mobile.servergallery.formatDuration
+import com.branchdam.mobile.servergallery.formatMegapixels
 import com.branchdam.mobile.ui.components.ServerThumbnail
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -41,6 +48,18 @@ fun ServerGalleryDetailScreen(
     val item = uiState.items.find { it.nodeUuid == nodeUuid || it.blake3Hash == nodeUuid || it.localId == nodeUuid }
         ?: uiState.filteredItems.find { it.nodeUuid == nodeUuid || it.blake3Hash == nodeUuid || it.localId == nodeUuid }
     val context = LocalContext.current
+
+    // Load the camera/dimensions/tags once the list resolved the asset's UUID;
+    // leaving the screen cancels the load.
+    // Only a real UUID is requested: a local-only row has an empty nodeUuid and
+    // the view model maps a missing one to the blake3 hash.
+    val detailUuid = item?.nodeUuid?.takeIf { detailUuidPattern.matches(it) }
+    LaunchedEffect(detailUuid) {
+        if (detailUuid != null) viewModel.loadDetail(detailUuid)
+    }
+    DisposableEffect(Unit) {
+        onDispose { viewModel.cancelDetail() }
+    }
 
     Scaffold(
         topBar = {
@@ -207,6 +226,107 @@ fun ServerGalleryDetailScreen(
                                     fontWeight = FontWeight.Medium,
                                 )
                             }
+                        }
+                    }
+                }
+
+                // The view model is shared across detail entries, so a state
+                // for another asset must not render here.
+                val detailForThisAsset = detailStateForAsset(uiState.detail, detailUuid)
+                if (detailForThisAsset != null) DetailsCard(detailForThisAsset)
+            }
+        }
+    }
+}
+
+private val detailUuidPattern =
+    Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+/**
+ * The view model is shared across detail entries, so only a state for the
+ * opened asset renders: null for no real UUID, Idle, or another asset's state.
+ */
+internal fun detailStateForAsset(state: ServerAssetDetailState, detailUuid: String?): ServerAssetDetailState? {
+    if (detailUuid == null) return null
+    return when (state) {
+        is ServerAssetDetailState.Idle -> null
+        is ServerAssetDetailState.Loading -> state.takeIf { it.nodeUuid == detailUuid }
+        is ServerAssetDetailState.Loaded -> state.takeIf { it.nodeUuid == detailUuid }
+        is ServerAssetDetailState.Failed -> state.takeIf { it.nodeUuid == detailUuid }
+    }
+}
+
+/** The "Details" section: a placeholder while loading (Idle never reaches it), a note when the detail is unavailable. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DetailsCard(state: ServerAssetDetailState) {
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.server_gallery_detail_section),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold,
+            )
+            HorizontalDivider()
+            when (state) {
+                is ServerAssetDetailState.Idle, is ServerAssetDetailState.Loading -> {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                is ServerAssetDetailState.Failed -> {
+                    Text(
+                        text = state.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                is ServerAssetDetailState.Loaded -> {
+                    val d = state.detail
+                    formatCapturedAt(d.capturedAt)?.let { at ->
+                        MetadataRow(
+                            label = stringResource(R.string.server_gallery_detail_captured_at),
+                            value = if (d.captureTimeSource.isNotEmpty()) {
+                                stringResource(R.string.server_gallery_detail_capture_source_fmt, at, d.captureTimeSource)
+                            } else {
+                                at
+                            },
+                        )
+                    }
+                    formatCamera(d.cameraMake, d.cameraModel)?.let {
+                        MetadataRow(label = stringResource(R.string.server_gallery_detail_camera), value = it)
+                    }
+                    if (d.lensModel.isNotEmpty()) {
+                        MetadataRow(label = stringResource(R.string.server_gallery_detail_lens), value = d.lensModel)
+                    }
+                    formatDimensions(d.width, d.height)?.let { dims ->
+                        val mp = formatMegapixels(d.width, d.height)
+                        MetadataRow(
+                            label = stringResource(R.string.server_gallery_detail_dimensions),
+                            value = if (mp != null) stringResource(R.string.server_gallery_detail_dimensions_fmt, dims, mp) else dims,
+                        )
+                    }
+                    formatDuration(d.durationMs)?.let {
+                        MetadataRow(label = stringResource(R.string.server_gallery_detail_duration), value = it)
+                    }
+                    if (d.tags.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.server_gallery_detail_tags),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            d.tags.forEach { tag -> SuggestionChip(onClick = {}, label = { Text(tag) }) }
                         }
                     }
                 }

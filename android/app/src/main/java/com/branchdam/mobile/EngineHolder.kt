@@ -576,6 +576,34 @@ object EngineHolder {
     }
 
     @androidx.annotation.VisibleForTesting
+    internal var getServerAssetDetailBinding: (String) -> String = Branchdam::bindingGetServerAssetDetail
+
+    /**
+     * The server's detail (camera, dimensions, tags) for [nodeUuid], run on
+     * the engine query pool. Returns null when the engine is unavailable or
+     * closed. A core failure is thrown with its code in the message (see
+     * [coreErrorCode]: SERVER_UNSUPPORTED for an older server, INVALID_INPUT
+     * "asset not found"). Interrupting the calling thread (a cancelled
+     * coroutine under runInterruptible) cancels the queued task and returns
+     * promptly; a call already inside the core finishes on its own, bounded
+     * by the binding's 20 s timeout.
+     */
+    fun getServerAssetDetail(nodeUuid: String): com.branchdam.mobile.servergallery.ServerAssetDetail? {
+        if (!nativeAvailable.get() || !isInitialized) return null
+        val future = queryExecutor.submit(Callable { getServerAssetDetailBinding(nodeUuid) })
+        val json = try {
+            future.get()
+        } catch (e: InterruptedException) {
+            future.cancel(true)
+            throw e
+        } catch (e: java.util.concurrent.ExecutionException) {
+            Log.w(TAG, "getServerAssetDetail failed: ${e.cause}")
+            throw e.cause ?: e
+        }
+        return com.branchdam.mobile.servergallery.parseServerAssetDetail(json)
+    }
+
+    @androidx.annotation.VisibleForTesting
     internal var fetchServerThumbnailBinding: (String, String) -> Boolean =
         Branchdam::bindingFetchServerThumbnail
 
@@ -863,7 +891,7 @@ object CoreErrorCodes {
     /** The server rejected this device's credentials: re-pair it. */
     const val AUTH_FAILED = "AUTH_FAILED"
 
-    /** The server predates the asset list endpoint: update the server. */
+    /** The server predates the asset list or asset detail endpoint: update the server. */
     const val SERVER_UNSUPPORTED = "SERVER_UNSUPPORTED"
 
     /** The batch was cancelled (SetCancelFlag) or ran out of time. */

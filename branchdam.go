@@ -153,6 +153,7 @@ const (
 	CodeAuthFailed = "AUTH_FAILED"
 	// CodeServerUnsupported: the server answered 404, or a non-JSON 2xx
 	// (e.g. its web app's HTML), on the asset list route (ListServerAssets),
+	// the thumbnail route, the asset detail route (BindingGetServerAssetDetail),
 	// or a non-JSON 404 / HTML 2xx on the content download
 	// (DownloadServerAsset), i.e. it predates that endpoint. Retrying
 	// cannot help until the server is updated. Same string as
@@ -1379,4 +1380,28 @@ func (e *Engine) FetchServerThumbnail(nodeUUID, destPath string) (found bool, er
 	}
 	ok = true
 	return true, nil
+}
+
+// getServerAssetDetailTimeout bounds GetServerAssetDetail: one small GET.
+const getServerAssetDetailTimeout = 20 * time.Second
+
+// GetServerAssetDetail returns the server's detail for nodeUUID: camera,
+// lens, dimensions, duration, capture time and tags. Errors: INVALID_INPUT
+// (bad UUID, or "asset not found" when the server has no such live asset),
+// AUTH_FAILED, SERVER_UNSUPPORTED (an older server without the route: a 404
+// that is not the JSON error envelope, or a non-JSON 200), NETWORK_ERROR.
+func (e *Engine) GetServerAssetDetail(nodeUUID string) (*client.AssetDetail, error) {
+	if err := e.requireOpen(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), getServerAssetDetailTimeout)
+	defer cancel()
+	d, err := e.client.GetAssetDetail(ctx, nodeUUID)
+	if err != nil {
+		if errors.Is(err, client.ErrAssetNotFound) {
+			return nil, newError(CodeInvalidInput, "asset not found")
+		}
+		return nil, errToError(err)
+	}
+	return d, nil
 }
