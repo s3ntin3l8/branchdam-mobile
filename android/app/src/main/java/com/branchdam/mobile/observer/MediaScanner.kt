@@ -492,6 +492,7 @@ object MediaScanner {
             val sizeColumn = it.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
             val dateColumn = it.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
             val dateAddedColumn = it.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
+            val dateModifiedColumn = it.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
             val bucketColumn = it.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
             val orientationColumn = it.getColumnIndex(MediaStore.Images.Media.ORIENTATION)
             val favoriteColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -506,6 +507,7 @@ object MediaScanner {
                 val sizeBytes = it.getLong(sizeColumn)
                 val dateTakenMillis = it.getLong(dateColumn)
                 val dateAddedUnix = if (dateAddedColumn != -1) it.getLong(dateAddedColumn) else 0L
+                val dateModifiedUnix = if (dateModifiedColumn != -1) it.getLong(dateModifiedColumn) else 0L
                 val rawBucket = if (bucketColumn != -1) it.getString(bucketColumn) else null
                 val folderName = extractFolderName(rawBucket, filePath)
                 val orientation = if (orientationColumn != -1) it.getInt(orientationColumn) else 0
@@ -529,6 +531,7 @@ object MediaScanner {
                         dateTakenMillis = dateTakenMillis,
                         dateAddedUnix = dateAddedUnix,
                         isFavorite = isFavorite,
+                        dateModifiedUnix = dateModifiedUnix,
                     )
                 )
             }

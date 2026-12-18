@@ -23,6 +23,8 @@
     <string name="gallery_filter_clear">Clear</string>
     <string name="gallery_filter_active_count">%1$d</string>
     <string name="gallery_filter_media_type">Media type</string>
+    <string name="gallery_filter_motion_photos">Motion photos</string>
+    <string name="gallery_badge_motion_photo">Motion photo</string>
     <string name="gallery_filter_photos">Photos</string>
     <string name="gallery_filter_videos">Videos</string>
     <string name="gallery_filter_raw">RAW</string>

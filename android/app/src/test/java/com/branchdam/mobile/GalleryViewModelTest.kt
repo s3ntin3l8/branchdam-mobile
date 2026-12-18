@@ -1289,4 +1289,49 @@ class GalleryViewModelTest {
             provider.shutdown()
         }
     }
+
+    @Test
+    fun testMotionPhotoChipShowsOnlyDetectedItems() = runTest(testDispatcher) {
+        galleryPrefs().edit().clear().commit()
+        val detected = mutableListOf<String>()
+        GalleryViewModel.motionPhotoDetector = { _, uri -> detected += uri; uri.endsWith("/2") }
+        try {
+            val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+            advanceUntilIdle()
+            val video = typedItem(3L, "Camera", mime = "video/mp4", name = "V.mp4")
+            viewModel.setItemsForTesting(listOf(typedItem(1L, "Camera"), typedItem(2L, "Camera"), video))
+            viewModel.reloadMotionPhotosForTesting()
+            advanceUntilIdle()
+
+            viewModel.toggleMediaType(GalleryMediaType.MOTION_PHOTO)
+            advanceUntilIdle()
+            assertEquals(listOf(2L), viewModel.displayedItems.value.map { it.mediaItem.id })
+            assertFalse("video must not be read", detected.any { it.endsWith("/3") })
+        } finally {
+            GalleryViewModel.motionPhotoDetector = { ctx, uri ->
+                com.branchdam.mobile.lineage.MotionPhotoExtractor.detectMotionPhoto(ctx, Uri.parse(uri)).isMotionPhoto
+            }
+        }
+    }
+
+    @Test
+    fun testClearedViewModelStopsMotionScan() = runTest(testDispatcher) {
+        galleryPrefs().edit().clear().commit()
+        var calls = 0
+        GalleryViewModel.motionPhotoDetector = { _, _ -> calls++; false }
+        try {
+            val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+            advanceUntilIdle()
+            viewModel.setItemsForTesting((1L..5L).map { typedItem(it, "Camera") })
+            viewModel.reloadMotionPhotosForTesting()
+            // The scan is queued but has not run; clearing must cancel it.
+            GalleryViewModel::class.java.getDeclaredMethod("onCleared").apply { isAccessible = true }.invoke(viewModel)
+            advanceUntilIdle()
+            assertEquals(0, calls)
+        } finally {
+            GalleryViewModel.motionPhotoDetector = { ctx, uri ->
+                com.branchdam.mobile.lineage.MotionPhotoExtractor.detectMotionPhoto(ctx, Uri.parse(uri)).isMotionPhoto
+            }
+        }
+    }
 }
