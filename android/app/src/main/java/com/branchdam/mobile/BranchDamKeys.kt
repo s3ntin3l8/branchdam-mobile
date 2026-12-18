@@ -158,6 +158,9 @@ object BranchDamKeys {
     /** Gallery filter: favorites only (API 30+). */
     const val GALLERY_FILTER_FAVORITES = "branchdam_gallery_filter_favorites"
 
+    /** Gallery grouping under date sort: GalleryGrouping enum name (DAY or MONTH). Absent = DAY. */
+    const val GALLERY_GROUPING = "branchdam_gallery_grouping"
+
     /** Gallery filter: RAW+JPEG pairs only. */
     const val GALLERY_FILTER_PAIRS = "branchdam_gallery_filter_pairs"
 

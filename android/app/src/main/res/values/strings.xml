@@ -45,6 +45,12 @@
     <string name="gallery_sort_size_largest">Size (Largest First)</string>
     <string name="gallery_sort_size_smallest">Size (Smallest First)</string>
     <string name="gallery_sort_name_az">Name (A to Z)</string>
+    <string name="gallery_group_by_day">Group by day</string>
+    <string name="gallery_group_by_month">Group by month</string>
+    <string name="gallery_group_today">Today</string>
+    <string name="gallery_group_yesterday">Yesterday</string>
+    <string name="gallery_group_select_section">Select all items in this group</string>
+    <string name="gallery_scrubber_description">Date scrubber. Drag to jump through the gallery.</string>
     <string name="gallery_sort_name_za">Name (Z to A)</string>
     <string name="gallery_free_up_storage">Free Up Storage (Safe Space)</string>
     <string name="gallery_badge_selected">Selected</string>
