@@ -14,7 +14,12 @@ import com.branchdam.mobile.FakeMediaStoreProvider
 import com.branchdam.mobile.observer.MediaItem
 import com.branchdam.mobile.observer.UploadStaging
 import com.branchdam.mobile.triage.MediaStoreDeleter
+import com.branchdam.mobile.ui.gallery.CollectionsState
 import com.branchdam.mobile.ui.gallery.GalleryBackupStatus
+import com.branchdam.mobile.ui.gallery.SelectedCollection
+import com.branchdam.mobile.ui.gallery.ServerCollection
+import com.branchdam.mobile.ui.gallery.formatCollectionDates
+import com.branchdam.mobile.ui.gallery.parseServerCollections
 import com.branchdam.mobile.ui.gallery.GalleryDateRange
 import com.branchdam.mobile.ui.gallery.formatDateRange
 import com.branchdam.mobile.ui.gallery.GalleryItem
@@ -1333,5 +1338,227 @@ class GalleryViewModelTest {
                 com.branchdam.mobile.lineage.MotionPhotoExtractor.detectMotionPhoto(ctx, Uri.parse(uri)).isMotionPhoto
             }
         }
+    }
+
+    // ---- Server collections -------------------------------------------------
+
+    private val berlinZone = java.time.ZoneId.of("Europe/Berlin")
+
+    private fun berlinMillis(month: Int, day: Int, hour: Int = 12, minute: Int = 0) =
+        java.time.LocalDateTime.of(2026, month, day, hour, minute).atZone(berlinZone).toInstant().toEpochMilli()
+
+    private fun collection(
+        from: String = "2026-08-10T00:00:00+02:00",
+        to: String = "2026-08-25T00:00:00+02:00",
+        id: Long = 7L,
+        hasOtherFilters: Boolean = true,
+        queryValid: Boolean = true,
+    ) = ServerCollection(id, "Lisbon trip", true, from, to, hasOtherFilters, queryValid)
+
+    private fun statusItem(id: Long, takenMillis: Long, status: String, offloaded: Boolean = false) =
+        dayItem(id, takenMillis).copy(backupStatus = status, isOffloaded = offloaded)
+
+    private suspend fun kotlinx.coroutines.test.TestScope.freshViewModel(): GalleryViewModel {
+        galleryPrefs().edit().clear().commit()
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        return viewModel
+    }
+
+    @Test
+    fun testSelectCollection_isHalfOpenInBerlinTime() = runTest(testDispatcher) {
+        val viewModel = freshViewModel()
+        viewModel.setItemsForTesting(
+            listOf(
+                dayItem(1L, berlinMillis(8, 10, 0, 0)),
+                dayItem(2L, berlinMillis(8, 24, 23, 59)),
+                dayItem(3L, berlinMillis(8, 25, 0, 0)),
+                dayItem(4L, berlinMillis(8, 9, 23, 59)),
+            )
+        )
+        viewModel.selectCollection(collection())
+        advanceUntilIdle()
+
+        assertEquals(setOf(1L, 2L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
+        assertEquals(SelectedCollection(7L, "Lisbon trip", datesOnly = true), viewModel.selectedCollection.value)
+        assertEquals(1, viewModel.activeFilterCount.value)
+
+        // Kept with the other filters across a new view model.
+        val second = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        assertEquals(viewModel.selectedCollection.value, second.selectedCollection.value)
+        assertEquals(viewModel.dateRange.value, second.dateRange.value)
+    }
+
+    @Test
+    fun testBannerCountsOnlyNotEnqueuedAndFailedItemsInRange() = runTest(testDispatcher) {
+        val viewModel = freshViewModel()
+        assertNull(viewModel.collectionBanner.value)
+        viewModel.setItemsForTesting(
+            listOf(
+                statusItem(1L, berlinMillis(8, 11), "NOT_ENQUEUED"),
+                statusItem(2L, berlinMillis(8, 12), "FAILED"),
+                statusItem(3L, berlinMillis(8, 13), "COMPLETED"),
+                statusItem(4L, berlinMillis(8, 14), "PENDING"),
+                statusItem(5L, berlinMillis(8, 15), "OFFLOADED", offloaded = true),
+                statusItem(6L, berlinMillis(9, 1), "NOT_ENQUEUED"),
+            )
+        )
+        viewModel.selectCollection(collection())
+        // A status filter must not change what "Upload all" would send.
+        viewModel.toggleStatus(GalleryBackupStatus.BACKED_UP)
+        advanceUntilIdle()
+
+        val banner = viewModel.collectionBanner.value!!
+        assertEquals(setOf(1L, 2L), banner.missing.map { it.mediaItem.id }.toSet())
+        assertEquals(2, banner.count)
+        assertEquals(2L, banner.totalBytes)
+    }
+
+    @Test
+    fun testUploadCollectionMissingUploadsExactlyTheBannerItems() = runTest(testDispatcher) {
+        val viewModel = freshViewModel()
+        val uris = (1L..4L).associateWith { Uri.parse("content://media/external/images/media/$it") }
+        val context = contextWithMockResolver(uris.values.associateWith { "BYTES".toByteArray() })
+        val enqueued = mutableListOf<String>()
+        var nextId = 10L
+        GalleryViewModel.enqueueMedia = { _, _, _, localId, _ -> enqueued += localId; nextId++ }
+        fun item(id: Long, millis: Long, status: String) = statusItem(id, millis, status).let {
+            it.copy(primaryMediaItem = it.primaryMediaItem.copy(contentUri = uris.getValue(id).toString()))
+        }
+        viewModel.setItemsForTesting(
+            listOf(
+                item(1L, berlinMillis(8, 11), "NOT_ENQUEUED"),
+                item(2L, berlinMillis(8, 12), "FAILED"),
+                item(3L, berlinMillis(8, 13), "COMPLETED"),
+                item(4L, berlinMillis(9, 1), "NOT_ENQUEUED"),
+            )
+        )
+        viewModel.selectCollection(collection())
+        advanceUntilIdle()
+
+        var count = -1
+        viewModel.uploadCollectionMissing(context) { count = it }
+        advanceUntilIdle()
+
+        assertEquals(2, count)
+        assertEquals(setOf(uris.getValue(1L).toString(), uris.getValue(2L).toString()), enqueued.toSet())
+        // They are pending now, so nothing is left to upload.
+        assertEquals(0, viewModel.collectionBanner.value!!.count)
+    }
+
+    @Test
+    fun testOpenEndedCollectionsHaveOpenBounds() = runTest(testDispatcher) {
+        val viewModel = freshViewModel()
+        viewModel.setItemsForTesting(
+            listOf(
+                dayItem(1L, berlinMillis(1, 1)),
+                dayItem(2L, berlinMillis(8, 10, 0, 0)),
+                dayItem(3L, berlinMillis(12, 31)),
+            )
+        )
+        viewModel.selectCollection(collection(to = ""))
+        advanceUntilIdle()
+        assertEquals(setOf(2L, 3L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
+
+        viewModel.selectCollection(collection(from = ""))
+        advanceUntilIdle()
+        assertEquals(setOf(1L, 2L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
+
+        // Persisted with its open end.
+        val second = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        assertEquals(viewModel.dateRange.value, second.dateRange.value)
+        assertEquals(7L, second.selectedCollection.value?.id)
+    }
+
+    @Test
+    fun testCollectionsWithoutUsableDatesCannotBeSelected() = runTest(testDispatcher) {
+        val viewModel = freshViewModel()
+        for (c in listOf(collection(from = "", to = ""), collection(queryValid = false), collection(from = "garbage"))) {
+            assertFalse(c.hasDateRange)
+            viewModel.selectCollection(c)
+            assertNull(viewModel.selectedCollection.value)
+            assertNull(viewModel.dateRange.value)
+        }
+    }
+
+    @Test
+    fun testManualDateRangeAndClearFiltersDropTheCollection() = runTest(testDispatcher) {
+        val viewModel = freshViewModel()
+        viewModel.selectCollection(collection())
+        assertNotNull(viewModel.selectedCollection.value)
+
+        val manual = GalleryDateRange.ofLocalDays(
+            java.time.LocalDate.of(2026, 7, 1), java.time.LocalDate.of(2026, 7, 2), berlinZone,
+        )
+        viewModel.setDateRange(manual)
+        advanceUntilIdle()
+        assertNull(viewModel.selectedCollection.value)
+        assertNull(viewModel.collectionBanner.value)
+        assertEquals(manual, viewModel.dateRange.value)
+        assertNull(GalleryViewModel(ApplicationProvider.getApplicationContext()).selectedCollection.value)
+
+        viewModel.selectCollection(collection())
+        viewModel.clearFilters()
+        assertNull(viewModel.selectedCollection.value)
+        assertNull(viewModel.dateRange.value)
+        assertNull(GalleryViewModel(ApplicationProvider.getApplicationContext()).selectedCollection.value)
+    }
+
+    @Test
+    fun testLoadCollectionsMapsServerErrors() = runTest(testDispatcher) {
+        val viewModel = freshViewModel()
+        try {
+            val list = listOf(collection())
+            GalleryViewModel.listCollections = { list }
+            viewModel.loadCollections()
+            advanceUntilIdle()
+            assertEquals(CollectionsState.Loaded(list), viewModel.collectionsState.value)
+
+            GalleryViewModel.listCollections = { throw RuntimeException("branchdam: SERVER_UNSUPPORTED: no route") }
+            viewModel.loadCollections()
+            advanceUntilIdle()
+            assertEquals(CollectionsState.Unsupported, viewModel.collectionsState.value)
+
+            GalleryViewModel.listCollections = { throw RuntimeException("branchdam: AUTH_FAILED: http error 401") }
+            viewModel.loadCollections()
+            advanceUntilIdle()
+            assertEquals(CollectionsState.AuthFailed, viewModel.collectionsState.value)
+
+            GalleryViewModel.listCollections = { throw RuntimeException("branchdam: NETWORK_ERROR: down") }
+            viewModel.loadCollections()
+            advanceUntilIdle()
+            assertTrue(viewModel.collectionsState.value is CollectionsState.Failed)
+        } finally {
+            GalleryViewModel.listCollections = EngineHolder::listServerCollections
+        }
+    }
+
+    @Test
+    fun testParseServerCollectionsReadsTheBindingJson() {
+        val parsed = parseServerCollections(
+            """[{"id":7,"name":"Lisbon trip","shared":true,"capturedFrom":"2026-08-10T00:00:00+02:00",""" +
+                """"capturedTo":"2026-08-25T00:00:00+02:00","hasOtherFilters":true,"queryValid":true},""" +
+                """{"id":8,"name":"Empty","shared":false,"capturedFrom":"","capturedTo":"","hasOtherFilters":false,"queryValid":false}]"""
+        )
+        assertEquals(listOf(collection(), ServerCollection(8L, "Empty", false, "", "", false, false)), parsed)
+        assertTrue(parseServerCollections("[]").isEmpty())
+    }
+
+    @Test
+    fun testFormatCollectionDates() {
+        val us = java.util.Locale.US
+        fun fmt(range: GalleryDateRange) =
+            formatCollectionDates(range, berlinZone, us, { "from $it" }, { "until $it" })
+        fun days(a: java.time.LocalDate, b: java.time.LocalDate) = GalleryDateRange.ofLocalDays(a, b, berlinZone)
+        fun d(m: Int, day: Int, y: Int = 2026) = java.time.LocalDate.of(y, m, day)
+
+        assertEquals("Aug 10 – 24", fmt(collection().toDateRange()!!))
+        assertEquals("Aug 28 – Sep 3", fmt(days(d(8, 28), d(9, 3))))
+        assertEquals("Dec 30, 2026 – Jan 2, 2027", fmt(days(d(12, 30), d(1, 2, 2027))))
+        assertEquals("Aug 10", fmt(days(d(8, 10), d(8, 10))))
+        assertEquals("from Aug 10, 2026", fmt(collection(to = "").toDateRange()!!))
+        assertEquals("until Aug 24, 2026", fmt(collection(from = "").toDateRange()!!))
     }
 }

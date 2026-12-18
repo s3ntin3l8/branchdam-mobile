@@ -170,6 +170,15 @@ object BranchDamKeys {
     /** Gallery filter: date range end, epoch ms (exclusive). Absent = any date. */
     const val GALLERY_FILTER_DATE_TO = "branchdam_gallery_filter_date_to"
 
+    /** Gallery filter: the server collection that set the date range (id). Absent = none. */
+    const val GALLERY_FILTER_COLLECTION_ID = "branchdam_gallery_filter_collection_id"
+
+    /** Gallery filter: the selected collection's name, for the chip. */
+    const val GALLERY_FILTER_COLLECTION_NAME = "branchdam_gallery_filter_collection_name"
+
+    /** Gallery filter: true when the selected collection has filters the phone cannot apply. */
+    const val GALLERY_FILTER_COLLECTION_DATES_ONLY = "branchdam_gallery_filter_collection_dates_only"
+
     /**
      * Legacy interim "backed up only" toggle. Read once to migrate to
      * [GALLERY_FILTER_STATUSES] and then removed; never written.

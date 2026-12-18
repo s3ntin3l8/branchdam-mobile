@@ -12,7 +12,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import com.branchdam.mobile.BranchDamKeys
+import com.branchdam.mobile.CoreErrorCodes
 import com.branchdam.mobile.EngineHolder
+import com.branchdam.mobile.coreErrorCode
 import com.branchdam.mobile.MediaAccessLevel
 import com.branchdam.mobile.mediaAccessLevel
 import com.branchdam.mobile.R
@@ -94,6 +96,9 @@ enum class GalleryBackupStatus(@StringRes val labelRes: Int) {
  */
 data class GalleryDateRange(val fromMillis: Long, val toMillisExclusive: Long) {
     fun contains(millis: Long): Boolean = millis >= fromMillis && millis < toMillisExclusive
+
+    /** False for a collection's range with an open end (no usable first/last day). */
+    val isBounded: Boolean get() = fromMillis != Long.MIN_VALUE && toMillisExclusive != Long.MAX_VALUE
 
     /** The first local day of this range in [zone]. */
     fun firstLocalDay(zone: ZoneId): LocalDate =
@@ -239,6 +244,19 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     /** Date window the Gallery is narrowed to; null means any date. */
     val dateRange: StateFlow<GalleryDateRange?> = _dateRange.asStateFlow()
 
+    private val _selectedCollection = MutableStateFlow(readCollection())
+
+    /**
+     * The server collection whose dates set [dateRange], or null. Picking a
+     * manual range or clearing the filters drops it.
+     */
+    val selectedCollection: StateFlow<SelectedCollection?> = _selectedCollection.asStateFlow()
+
+    private val _collectionsState = MutableStateFlow<CollectionsState>(CollectionsState.Idle)
+
+    /** The "Server collection" section of the filter sheet; see [loadCollections]. */
+    val collectionsState: StateFlow<CollectionsState> = _collectionsState.asStateFlow()
+
     /** Number of active filter selections, for the badge on the filter icon. */
     val activeFilterCount: StateFlow<Int> = combine(
         combine(_selectedMediaTypes, _selectedFolders, _selectedStatuses, _favoritesOnly, _pairsOnly) {
@@ -286,7 +304,6 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         filters,
         combine(_selectedSortProperty, _selectedSortDirection, _folderSelection) { sortProp, sortDir, folders -> Triple(sortProp, sortDir, folders) }
     ) { items, filters, (sortProp, sortDir, folderSelection) ->
-        val configuredIncludedFolders = folderSelection.folders
         val chosen = filters.folders
         var filtered = items.filter { item ->
             val passesType = filters.types.isEmpty() || filters.types.any { it.matches(item) }
@@ -297,10 +314,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             val passesDate = filters.dateRange?.contains(item.primaryMediaItem.sortDateMillis) ?: true
 
             val passesFolder = if (chosen.isEmpty()) {
-                if (folderSelection.noneSelected) false
-                else if (configuredIncludedFolders.isEmpty()) true
-                else configuredIncludedFolders.contains(item.primaryMediaItem.folderName) ||
-                        (item.companionMediaItem != null && configuredIncludedFolders.contains(item.companionMediaItem.folderName))
+                passesSettingsFolders(item, folderSelection)
             } else {
                 chosen.any { item.primaryMediaItem.folderName.equals(it, ignoreCase = true) } ||
                     (item.companionMediaItem != null && chosen.any { item.companionMediaItem.folderName.equals(it, ignoreCase = true) })
@@ -338,6 +352,35 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     val displayedItems: StateFlow<List<GalleryItem>> = displayed
         .map { it.items }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /**
+     * While a collection is active: the items in its date range this phone has
+     * not backed up (NOT_ENQUEUED or FAILED). Only the Settings folder choice
+     * narrows it further, so the transient Gallery filters (status, type, ...)
+     * never change what "Upload all" would send.
+     */
+    val collectionBanner: StateFlow<CollectionBanner?> = combine(
+        _items, _dateRange, _selectedCollection, _folderSelection,
+    ) { items, range, collection, folderSelection ->
+        if (collection == null || range == null) return@combine null
+        CollectionBanner(
+            range = range,
+            missing = items.filter { item ->
+                range.contains(item.primaryMediaItem.sortDateMillis) &&
+                    passesSettingsFolders(item, folderSelection) &&
+                    item.isMissingFromServer()
+            },
+        )
+    }.flowOn(defaultDispatcher)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private fun passesSettingsFolders(item: GalleryItem, selection: com.branchdam.mobile.ui.settings.GalleryFolderSelection): Boolean {
+        if (selection.noneSelected) return false
+        val included = selection.folders
+        if (included.isEmpty()) return true
+        return included.contains(item.primaryMediaItem.folderName) ||
+            (item.companionMediaItem != null && included.contains(item.companionMediaItem.folderName))
+    }
 
     private val _isLoading = MutableStateFlow(true)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
@@ -575,12 +618,25 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     fun uploadSelectedItems(context: Context, onComplete: (Int) -> Unit) {
         val selectedIds = _selectedItemIds.value
-        val itemsToUpload = _items.value.filter { selectedIds.contains(it.mediaItem.id) && !it.isOffloaded }
+        uploadItems(context, _items.value.filter { selectedIds.contains(it.mediaItem.id) && !it.isOffloaded }, onComplete)
+    }
+
+    /**
+     * Uploads exactly the items [collectionBanner] counts (in the collection's
+     * dates, NOT_ENQUEUED or FAILED) through the same path as a manual upload.
+     * [onComplete] gets how many were enqueued.
+     */
+    fun uploadCollectionMissing(context: Context, onComplete: (Int) -> Unit) {
+        uploadItems(context, collectionBanner.value?.missing.orEmpty(), onComplete)
+    }
+
+    private fun uploadItems(context: Context, itemsToUpload: List<GalleryItem>, onComplete: (Int) -> Unit) {
         if (itemsToUpload.isEmpty()) {
             clearSelection()
             onComplete(0)
             return
         }
+        val ids = itemsToUpload.map { it.mediaItem.id }.toSet()
 
         viewModelScope.launch(ioDispatcher) {
             var successCount = 0
@@ -592,7 +648,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             if (successCount > 0) {
                 _items.update { list ->
                     list.map { item ->
-                        if (selectedIds.contains(item.mediaItem.id) && !item.isOffloaded) {
+                        if (item.mediaItem.id in ids && !item.isOffloaded) {
                             item.copy(backupStatus = "PENDING")
                         } else item
                     }
@@ -711,10 +767,35 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         prefs.edit().putBoolean(BranchDamKeys.GALLERY_FILTER_PAIRS, next).apply()
     }
 
+    /** Sets a manual date range (or clears it); either way the collection is dropped. */
     fun setDateRange(range: GalleryDateRange?) {
+        applyDateRange(range, collection = null)
+    }
+
+    /**
+     * Scopes the Gallery to [collection]'s dates (a missing bound is
+     * open-ended) and remembers it with the other filters. A collection
+     * without usable dates is ignored.
+     */
+    fun selectCollection(collection: ServerCollection) {
+        val range = collection.toDateRange() ?: return
+        applyDateRange(range, SelectedCollection(collection.id, collection.name, collection.hasOtherFilters))
+    }
+
+    private fun applyDateRange(range: GalleryDateRange?, collection: SelectedCollection?) {
         clearSelection()
         _dateRange.value = range
+        _selectedCollection.value = collection
         val editor = prefs.edit()
+        if (collection == null) {
+            editor.remove(BranchDamKeys.GALLERY_FILTER_COLLECTION_ID)
+                .remove(BranchDamKeys.GALLERY_FILTER_COLLECTION_NAME)
+                .remove(BranchDamKeys.GALLERY_FILTER_COLLECTION_DATES_ONLY)
+        } else {
+            editor.putLong(BranchDamKeys.GALLERY_FILTER_COLLECTION_ID, collection.id)
+                .putString(BranchDamKeys.GALLERY_FILTER_COLLECTION_NAME, collection.name)
+                .putBoolean(BranchDamKeys.GALLERY_FILTER_COLLECTION_DATES_ONLY, collection.datesOnly)
+        }
         if (range == null) {
             editor.remove(BranchDamKeys.GALLERY_FILTER_DATE_FROM).remove(BranchDamKeys.GALLERY_FILTER_DATE_TO)
         } else {
@@ -722,6 +803,41 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 .putLong(BranchDamKeys.GALLERY_FILTER_DATE_TO, range.toMillisExclusive)
         }
         editor.apply()
+    }
+
+    /** A persisted collection only counts together with the date range it set. */
+    private fun readCollection(): SelectedCollection? {
+        if (!prefs.contains(BranchDamKeys.GALLERY_FILTER_COLLECTION_ID) || readDateRange() == null) return null
+        return SelectedCollection(
+            id = prefs.getLong(BranchDamKeys.GALLERY_FILTER_COLLECTION_ID, 0L),
+            name = prefs.getString(BranchDamKeys.GALLERY_FILTER_COLLECTION_NAME, "").orEmpty(),
+            datesOnly = prefs.getBoolean(BranchDamKeys.GALLERY_FILTER_COLLECTION_DATES_ONLY, false),
+        )
+    }
+
+    /**
+     * Loads the server's collections for the filter sheet. Call it when the
+     * sheet opens; a load already running is not started twice.
+     */
+    fun loadCollections() {
+        if (_collectionsState.value == CollectionsState.Loading) return
+        _collectionsState.value = CollectionsState.Loading
+        viewModelScope.launch(ioDispatcher) {
+            _collectionsState.value = try {
+                val list = listCollections()
+                    ?: throw IllegalStateException(getApplication<Application>().getString(R.string.gallery_filter_collection_unavailable))
+                CollectionsState.Loaded(list)
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                Log.w(TAG, "loadCollections failed: $t")
+                when (coreErrorCode(t.message)) {
+                    CoreErrorCodes.AUTH_FAILED -> CollectionsState.AuthFailed
+                    CoreErrorCodes.SERVER_UNSUPPORTED -> CollectionsState.Unsupported
+                    else -> CollectionsState.Failed(t.message ?: t.toString())
+                }
+            }
+        }
     }
 
     private fun readDateRange(): GalleryDateRange? {
@@ -736,6 +852,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     fun clearFilters() {
         clearSelection()
         _dateRange.value = null
+        _selectedCollection.value = null
         _selectedMediaTypes.value = emptySet()
         _selectedFolders.value = emptySet()
         _selectedStatuses.value = emptySet()
@@ -749,6 +866,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             .remove(BranchDamKeys.GALLERY_FILTER_PAIRS)
             .remove(BranchDamKeys.GALLERY_FILTER_DATE_FROM)
             .remove(BranchDamKeys.GALLERY_FILTER_DATE_TO)
+            .remove(BranchDamKeys.GALLERY_FILTER_COLLECTION_ID)
+            .remove(BranchDamKeys.GALLERY_FILTER_COLLECTION_NAME)
+            .remove(BranchDamKeys.GALLERY_FILTER_COLLECTION_DATES_ONLY)
             .remove(BranchDamKeys.GALLERY_FILTER_BACKED_UP)
             .apply()
     }
@@ -921,6 +1041,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         internal var motionPhotoDetector: (Context, String) -> Boolean = { ctx, uri ->
             MotionPhotoExtractor.detectMotionPhoto(ctx, android.net.Uri.parse(uri)).isMotionPhoto
         }
+
+        @androidx.annotation.VisibleForTesting
+        internal var listCollections: () -> List<ServerCollection>? = EngineHolder::listServerCollections
 
         @androidx.annotation.VisibleForTesting
         internal var defaultDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Default

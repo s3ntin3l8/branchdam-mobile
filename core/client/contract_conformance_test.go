@@ -48,6 +48,7 @@ func clientContractCases() map[string]contracttest.Case {
 		},
 		"assets_response":       {DTO: &AssetListPage{}},
 		"asset_detail_response": {DTO: &AssetDetail{}},
+		"collections_response":  {DTO: &CollectionListResponse{}},
 		"upload_response": {
 			DTO: &UploadResponse{},
 			ClientOnly: map[string]string{
@@ -83,6 +84,7 @@ var contractNotUsed = map[string]string{
 	"assets_query":               "checked by TestContractAssetsQuery",
 	"upload_request_headers":     "checked by TestContractUploadHeaders",
 	"frame_set_paths":            "phone media is not a camera frame set; the app never reads frame_set_paths.json",
+	"asset_detail_response":      "the app never calls GET /api/v1/agent/assets/{nodeUuid}",
 	"imports_request":            "the app registers nodes by upload, not bulk imports request",
 }
 
