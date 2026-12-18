@@ -33,8 +33,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.branchdam.mobile.R
+import com.branchdam.mobile.ui.components.ServerThumbnail
 import com.branchdam.mobile.OnPaired
 import com.branchdam.mobile.rememberIsPaired
 import com.branchdam.mobile.ui.components.ConnectionActionPrompt
@@ -286,10 +288,24 @@ private fun ServerAssetGridCard(
         ),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (item.contentUri != null) {
+            val model = thumbnailModel(item)
+            if (model is ServerThumbnail) {
+                SubcomposeAsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(model)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = item.filename,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                    loading = { ServerAssetPlaceholder(item) },
+                    error = { ServerAssetPlaceholder(item) },
+                )
+            } else if (model != null) {
+                // Local URI: plain AsyncImage, no SubcomposeLayout per grid cell.
                 AsyncImage(
                     model = ImageRequest.Builder(LocalContext.current)
-                        .data(item.contentUri)
+                        .data(model)
                         .crossfade(true)
                         .build(),
                     contentDescription = item.filename,
@@ -297,31 +313,7 @@ private fun ServerAssetGridCard(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Cloud,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(32.dp),
-                        )
-                        Text(
-                            text = item.filename,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
-                    }
-                }
+                ServerAssetPlaceholder(item)
             }
 
             // Badge overlay
@@ -343,6 +335,36 @@ private fun ServerAssetGridCard(
                     )
                 }
             }
+        }
+    }
+}
+
+/** The cloud icon and file name shown while a thumbnail loads or when none exists. */
+@Composable
+private fun ServerAssetPlaceholder(item: ServerAssetItem) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Cloud,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(32.dp),
+            )
+            Text(
+                text = item.filename,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
         }
     }
 }

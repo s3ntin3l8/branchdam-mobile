@@ -1324,3 +1324,58 @@ func (e *Engine) requireOpen() *Error {
 	}
 	return nil
 }
+
+// fetchThumbnailTimeout bounds FetchServerThumbnail: one small GET, but the
+// shells run it on a small pool of their own, so an unreachable server must
+// not pin a thread (or the binding read lock) for the client's whole timeout.
+const fetchThumbnailTimeout = 20 * time.Second
+
+// FetchServerThumbnail downloads the server's thumbnail for nodeUUID into
+// destPath. It writes destPath+".part" and renames it over destPath only after
+// the whole body arrived, so destPath is either absent/old or a complete
+// image; the part file is removed on every failure. found is false, with no
+// file written, when the server has no thumbnail for the node. Errors carry
+// the same codes as ListServerAssets (AUTH_FAILED, SERVER_UNSUPPORTED for a
+// non-image 200, INVALID_INPUT for a bad UUID or empty path, NETWORK_ERROR,
+// RESPONSE_TOO_LARGE for a body over 4 MiB).
+func (e *Engine) FetchServerThumbnail(nodeUUID, destPath string) (found bool, err error) {
+	if err := e.requireOpen(); err != nil {
+		return false, err
+	}
+	if destPath == "" {
+		return false, newError(CodeInvalidInput, "fetch server thumbnail: empty destination path")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), fetchThumbnailTimeout)
+	defer cancel()
+
+	part := destPath + ".part"
+	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return false, newError(CodeIOError, "fetch server thumbnail: create part file: %v", err)
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = f.Close()
+			_ = os.Remove(part)
+		}
+	}()
+	found, err = e.client.FetchThumbnail(ctx, nodeUUID, f)
+	if err != nil {
+		return false, errToError(err)
+	}
+	if !found {
+		return false, nil
+	}
+	if err := f.Sync(); err != nil {
+		return false, newError(CodeIOError, "fetch server thumbnail: sync: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		return false, newError(CodeIOError, "fetch server thumbnail: close: %v", err)
+	}
+	if err := os.Rename(part, destPath); err != nil {
+		return false, newError(CodeIOError, "fetch server thumbnail: rename: %v", err)
+	}
+	ok = true
+	return true, nil
+}
