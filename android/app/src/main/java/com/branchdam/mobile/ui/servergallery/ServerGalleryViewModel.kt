@@ -10,7 +10,15 @@ import com.branchdam.mobile.CoreErrorCodes
 import com.branchdam.mobile.EngineHolder
 import com.branchdam.mobile.R
 import com.branchdam.mobile.coreErrorCode
+import com.branchdam.mobile.servergallery.SaveRequest
+import com.branchdam.mobile.servergallery.SavedMediaSignal
+import com.branchdam.mobile.servergallery.SaveResult
 import com.branchdam.mobile.servergallery.ServerAssetDetail
+import com.branchdam.mobile.servergallery.ServerAssetSaver
+import com.branchdam.mobile.service.SyncScheduler
+import kotlinx.coroutines.delay
+import org.json.JSONObject
+import android.net.ConnectivityManager
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -34,6 +42,18 @@ sealed interface ServerAssetDetailState {
     data class Failed(val nodeUuid: String, val message: String) : ServerAssetDetailState
 }
 
+/** The "Save to phone" action of the detail screen, for one asset at a time. */
+sealed interface SaveToPhoneState {
+    data object Idle : SaveToPhoneState
+
+    /** Metered network with mobile-data sync off: ask before downloading [bytes]. */
+    data class ConfirmMetered(val nodeUuid: String, val bytes: Long) : SaveToPhoneState
+
+    /** [total] is 0 until the server's headers arrive. */
+    data class Downloading(val nodeUuid: String, val bytes: Long, val total: Long) : SaveToPhoneState
+    data class Failed(val nodeUuid: String, val message: String) : SaveToPhoneState
+}
+
 data class ServerGalleryUiState(
     val isLoading: Boolean = true,
     val items: List<ServerAssetItem> = emptyList(),
@@ -48,6 +68,7 @@ data class ServerGalleryUiState(
     /** [loadError] is the device-key rejection: offer the way to Settings → Connection. */
     val needsRepair: Boolean = false,
     val detail: ServerAssetDetailState = ServerAssetDetailState.Idle,
+    val save: SaveToPhoneState = SaveToPhoneState.Idle,
 )
 
 class ServerGalleryViewModel @JvmOverloads constructor(
@@ -56,6 +77,14 @@ class ServerGalleryViewModel @JvmOverloads constructor(
     private val getEngineAssetDetail: (String) -> ServerAssetDetail? = { EngineHolder.getServerAssetDetail(it) },
     private val localUrisProvider: (() -> Map<String, Uri>)? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val saver: ServerAssetSaver = ServerAssetSaver.forContext(application),
+    private val isMetered: () -> Boolean = {
+        application.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered ?: false
+    },
+    private val syncOnMobileData: () -> Boolean = { SyncScheduler.getSyncOnMobileData(application) },
+    private val downloadProgress: () -> String = { EngineHolder.serverDownloadProgress() },
+    private val onSaved: () -> Unit = { SavedMediaSignal.notifySaved() },
+    private val progressIntervalMs: Long = SAVE_PROGRESS_INTERVAL_MS,
 ) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(ServerGalleryUiState())
@@ -133,6 +162,96 @@ class ServerGalleryViewModel @JvmOverloads constructor(
         detailJob?.cancel()
         detailJob = null
         _uiState.update { if (it.detail is ServerAssetDetailState.Loading) it.copy(detail = ServerAssetDetailState.Idle) else it }
+    }
+
+    private var saveJob: Job? = null
+
+    /**
+     * Starts saving [item] to the phone. On a metered network with the "sync on
+     * mobile data" setting off, it asks first ([SaveToPhoneState.ConfirmMetered]);
+     * [confirmSave] then goes ahead. Does nothing while a save runs.
+     */
+    fun requestSave(item: ServerAssetItem) {
+        if (saveJob?.isActive == true) return
+        if (!ServerAssetSaver.isSupported()) return
+        if (isMetered() && !syncOnMobileData()) {
+            _uiState.update { it.copy(save = SaveToPhoneState.ConfirmMetered(item.nodeUuid, item.sizeBytes)) }
+            pendingItem = item
+            return
+        }
+        startSave(item)
+    }
+
+    private var pendingItem: ServerAssetItem? = null
+
+    fun confirmSave() {
+        val item = pendingItem ?: return
+        pendingItem = null
+        startSave(item)
+    }
+
+    fun dismissSave() {
+        pendingItem = null
+        _uiState.update { it.copy(save = SaveToPhoneState.Idle) }
+    }
+
+    /** Cancels the download in flight. The part file stays, so a retry resumes. */
+    fun cancelSave() {
+        saver.cancel()
+    }
+
+    private fun startSave(item: ServerAssetItem) {
+        val request = SaveRequest(
+            nodeUuid = item.nodeUuid,
+            blake3 = item.blake3Hash,
+            filename = item.filename,
+            mimeType = item.mimeType,
+            capturedAtUnix = item.capturedAtUnix,
+        )
+        _uiState.update { it.copy(save = SaveToPhoneState.Downloading(item.nodeUuid, 0L, 0L)) }
+        saveJob = viewModelScope.launch {
+            val poller = launch {
+                while (isActive) {
+                    delay(progressIntervalMs)
+                    val (bytes, total) = parseDownloadProgress(downloadProgress(), item.nodeUuid)
+                    _uiState.update { cur ->
+                        if (cur.save is SaveToPhoneState.Downloading) {
+                            cur.copy(save = SaveToPhoneState.Downloading(item.nodeUuid, bytes, total))
+                        } else {
+                            cur
+                        }
+                    }
+                }
+            }
+            val result = try {
+                withContext(ioDispatcher) { saver.save(request) }
+            } catch (c: CancellationException) {
+                saver.cancel()
+                throw c
+            } catch (t: Throwable) {
+                SaveResult.Failed(coreErrorCode(t.message), SaveResult.Reason.DOWNLOAD)
+            } finally {
+                poller.cancel()
+            }
+            val app = getApplication<Application>()
+            when (result) {
+                is SaveResult.Saved -> {
+                    _uiState.update { it.copy(save = SaveToPhoneState.Idle) }
+                    onSaved()
+                    refresh()
+                }
+                is SaveResult.Cancelled -> _uiState.update { it.copy(save = SaveToPhoneState.Idle) }
+                is SaveResult.Failed -> {
+                    val message = when {
+                        result.code == CoreErrorCodes.AUTH_FAILED -> app.getString(R.string.sync_repair_required)
+                        result.code == CoreErrorCodes.SERVER_UNSUPPORTED -> app.getString(R.string.server_gallery_detail_server_unsupported)
+                        result.reason == SaveResult.Reason.DOWNLOAD -> app.getString(R.string.server_gallery_save_download_failed)
+                        else -> app.getString(R.string.server_gallery_save_failed)
+                    }
+                    _uiState.update { it.copy(save = SaveToPhoneState.Failed(item.nodeUuid, message)) }
+                }
+            }
+        }
     }
 
     private fun loadServerAssets() {
@@ -271,4 +390,14 @@ class ServerGalleryViewModel @JvmOverloads constructor(
             matchesFilter && matchesQuery
         }
     }
+}
+
+internal const val SAVE_PROGRESS_INTERVAL_MS = 300L
+
+/** `(bytes, total)` of the core's progress JSON when it is for [nodeUuid], else (0, 0). */
+internal fun parseDownloadProgress(json: String, nodeUuid: String): Pair<Long, Long> = try {
+    val obj = JSONObject(json)
+    if (obj.optString("nodeUuid") == nodeUuid) obj.optLong("bytes", 0L) to obj.optLong("total", 0L) else 0L to 0L
+} catch (_: Exception) {
+    0L to 0L
 }

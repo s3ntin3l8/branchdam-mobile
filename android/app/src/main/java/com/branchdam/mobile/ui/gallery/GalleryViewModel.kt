@@ -340,6 +340,10 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     init {
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
         loadItems()
+        // A server asset saved to the phone is a new local item.
+        viewModelScope.launch {
+            com.branchdam.mobile.servergallery.SavedMediaSignal.saved.collect { loadItems() }
+        }
     }
 
     override fun onCleared() {

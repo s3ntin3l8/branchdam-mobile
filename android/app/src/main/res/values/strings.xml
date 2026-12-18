@@ -339,6 +339,13 @@
     <string name="server_gallery_detail_tags">Tags</string>
     <string name="server_gallery_detail_server_unsupported">Update the branchDAM server to see more details</string>
     <string name="server_gallery_detail_load_failed">Couldn\'t load more details from the server.</string>
+    <string name="server_gallery_save_to_phone">Save to phone</string>
+    <string name="server_gallery_save_progress">%1$s of %2$s</string>
+    <string name="server_gallery_save_metered_title">Use mobile data?</string>
+    <string name="server_gallery_save_metered_message">Download %1$s over mobile data?</string>
+    <string name="server_gallery_save_metered_confirm">Download</string>
+    <string name="server_gallery_save_download_failed">Couldn\'t download this file from the server. Try again to resume.</string>
+    <string name="server_gallery_save_failed">Couldn\'t save this file to the phone.</string>
     <string name="server_gallery_detail_yes">Yes</string>
     <string name="server_gallery_detail_no">No</string>
     <string name="server_gallery_status_server_only">Only on server</string>

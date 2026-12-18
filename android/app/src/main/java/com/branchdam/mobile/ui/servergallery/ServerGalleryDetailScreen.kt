@@ -26,6 +26,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.branchdam.mobile.R
+import com.branchdam.mobile.servergallery.ServerAssetSaver
 import com.branchdam.mobile.servergallery.formatCamera
 import com.branchdam.mobile.servergallery.formatCapturedAt
 import com.branchdam.mobile.servergallery.formatDimensions
@@ -59,6 +60,30 @@ fun ServerGalleryDetailScreen(
     }
     DisposableEffect(Unit) {
         onDispose { viewModel.cancelDetail() }
+    }
+
+    val saveState = uiState.save
+    if (saveState is SaveToPhoneState.ConfirmMetered && saveState.nodeUuid == item?.nodeUuid) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissSave,
+            title = { Text(stringResource(R.string.server_gallery_save_metered_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.server_gallery_save_metered_message,
+                        Formatter.formatShortFileSize(context, saveState.bytes),
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmSave) {
+                    Text(stringResource(R.string.server_gallery_save_metered_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissSave) { Text(stringResource(R.string.common_cancel)) }
+            },
+        )
     }
 
     Scaffold(
@@ -230,10 +255,69 @@ fun ServerGalleryDetailScreen(
                     }
                 }
 
+                if (ServerAssetSaver.isSupported() &&
+                    (storageStatus(item) == StorageStatus.SERVER_ONLY || storageStatus(item) == StorageStatus.CLOUD_ONLY)
+                ) {
+                    SaveToPhoneSection(
+                        item = item,
+                        state = uiState.save,
+                        onSave = { viewModel.requestSave(item) },
+                        onCancel = viewModel::cancelSave,
+                    )
+                }
+
                 // The view model is shared across detail entries, so a state
                 // for another asset must not render here.
                 val detailForThisAsset = detailStateForAsset(uiState.detail, detailUuid)
                 if (detailForThisAsset != null) DetailsCard(detailForThisAsset)
+            }
+        }
+    }
+}
+
+/** The "Save to phone" button, or its progress and Cancel while the download runs. */
+@Composable
+private fun SaveToPhoneSection(
+    item: ServerAssetItem,
+    state: SaveToPhoneState,
+    onSave: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val context = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        when {
+            state is SaveToPhoneState.Downloading && state.nodeUuid == item.nodeUuid -> {
+                if (state.total > 0L) {
+                    LinearProgressIndicator(
+                        progress = { (state.bytes.toFloat() / state.total).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                Text(
+                    text = stringResource(
+                        R.string.server_gallery_save_progress,
+                        Formatter.formatShortFileSize(context, state.bytes),
+                        Formatter.formatShortFileSize(context, if (state.total > 0L) state.total else item.sizeBytes),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            }
+            else -> {
+                if (state is SaveToPhoneState.Failed && state.nodeUuid == item.nodeUuid) {
+                    Text(
+                        text = state.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Button(onClick = onSave, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.server_gallery_save_to_phone))
+                }
             }
         }
     }
