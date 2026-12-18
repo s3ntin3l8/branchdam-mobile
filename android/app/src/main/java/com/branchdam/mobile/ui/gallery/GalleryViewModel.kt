@@ -571,7 +571,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     setOf(GalleryBackupStatus.BACKED_UP.name, GalleryBackupStatus.CLOUD_ONLY.name),
                 )
             }
-            editor.commit()
+            editor.apply()
         }
         return prefs.getStringSet(BranchDamKeys.GALLERY_FILTER_STATUSES, null).orEmpty()
             .mapNotNull { name -> GalleryBackupStatus.entries.firstOrNull { it.name == name } }

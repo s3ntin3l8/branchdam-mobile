@@ -725,6 +725,25 @@ class GalleryViewModelTest {
     }
 
     @Test
+    fun testFavoritesOnlyKeepsPairWithFavoriteCompanion() = runTest(testDispatcher) {
+        galleryPrefs().edit().clear().commit()
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        val plain = typedItem(1L, "Camera")
+        val pairFavoriteCompanion = GalleryItem(
+            primaryMediaItem = typedItem(2L, "Camera").primaryMediaItem,
+            companionMediaItem = typedItem(3L, "Camera", mime = "image/x-adobe-dng", isRaw = true, name = "IMG_3.dng")
+                .primaryMediaItem.copy(isFavorite = true),
+        )
+        viewModel.setItemsForTesting(listOf(plain, pairFavoriteCompanion))
+        advanceUntilIdle()
+
+        viewModel.toggleFavoritesOnly()
+        advanceUntilIdle()
+        assertEquals(listOf(2L), viewModel.displayedItems.value.map { it.mediaItem.id })
+    }
+
+    @Test
     @Config(sdk = [29])
     fun testFavoritesFilterIsInertBelowApi30() = runTest(testDispatcher) {
         galleryPrefs().edit().clear().putBoolean(BranchDamKeys.GALLERY_FILTER_FAVORITES, true).commit()
