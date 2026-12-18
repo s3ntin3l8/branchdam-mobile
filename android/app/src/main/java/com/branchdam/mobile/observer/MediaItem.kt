@@ -18,6 +18,14 @@ data class MediaItem(
     val dateTakenMillis: Long = dateTakenUnix * 1000L,
     val dateAddedUnix: Long = 0L,
 ) {
+    /** Capture time in ms, or DATE_ADDED in ms when the item has no capture time. */
+    val sortDateMillis: Long
+        get() = if (dateTakenMillis > 0L) dateTakenMillis else dateAddedUnix * 1000L
+
+    /** True when the item has no capture time, so [sortDateMillis] is its added date. */
+    val isUndated: Boolean
+        get() = dateTakenMillis <= 0L
+
     val isVideo: Boolean
         get() = mimeType.startsWith("video/")
 

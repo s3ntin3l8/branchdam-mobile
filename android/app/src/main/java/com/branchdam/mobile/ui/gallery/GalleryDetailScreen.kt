@@ -386,7 +386,11 @@ fun GalleryDetailScreen(
                             DetailRow(label = stringResource(R.string.gallery_detail_raw_name), value = galleryItem.companionMediaItem.displayName)
                             DetailRow(label = stringResource(R.string.gallery_detail_raw_size), value = formatFileSize(galleryItem.companionMediaItem.sizeBytes))
                         }
-                        DetailRow(label = stringResource(R.string.gallery_detail_date_taken), value = formatDateTaken(galleryItem.primaryMediaItem.dateTakenUnix))
+                        if (galleryItem.primaryMediaItem.isUndated) {
+                            DetailRow(label = stringResource(R.string.gallery_detail_date_added), value = formatDateTaken(galleryItem.primaryMediaItem.dateAddedUnix))
+                        } else {
+                            DetailRow(label = stringResource(R.string.gallery_detail_date_taken), value = formatDateTaken(galleryItem.primaryMediaItem.dateTakenUnix))
+                        }
                         DetailRow(label = stringResource(R.string.gallery_detail_file_size), value = formatFileSize(galleryItem.primaryMediaItem.sizeBytes))
                         DetailRow(label = stringResource(R.string.gallery_detail_mime_type), value = galleryItem.primaryMediaItem.mimeType)
                         if (galleryItem.primaryMediaItem.burstId != null) {

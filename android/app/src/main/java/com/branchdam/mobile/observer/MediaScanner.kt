@@ -29,6 +29,24 @@ object MediaScanner {
     private const val QUERY_ARG_SQL_SORT_ORDER = "android:query-arg-sql-sort-order"
     private const val QUERY_ARG_LIMIT = "android:query-arg-limit"
 
+    /**
+     * The best date a row has: DATE_TAKEN (ms) when set, else DATE_ADDED
+     * (s) scaled to ms. Screenshots, downloads and messenger images often
+     * have a NULL or 0 DATE_TAKEN.
+     */
+    private const val EFFECTIVE_DATE_SQL =
+        "COALESCE(NULLIF(${MediaStore.MediaColumns.DATE_TAKEN}, 0), ${MediaStore.MediaColumns.DATE_ADDED} * 1000)"
+
+    internal const val RECENT_SORT_ORDER = "$EFFECTIVE_DATE_SQL DESC, ${MediaStore.MediaColumns._ID} DESC"
+
+    /**
+     * Filters by the effective date (taken, else added); [minDateTakenUnix] <= 0 means
+     * no lower bound, so undated rows are included.
+     */
+    internal fun recentSelection(minDateTakenUnix: Long): Pair<String, Array<String>> =
+        "(CAST(? AS INTEGER) <= 0 OR $EFFECTIVE_DATE_SQL > CAST(? AS INTEGER))" to arrayOf(minDateTakenUnix.toString(), minDateTakenUnix.toString())
+
+    /** Newest first by effective date; a [limit] of 0 or less loads every row. */
     fun queryRecentImages(context: Context, minDateTakenUnix: Long = 0, limit: Int = 5000): List<MediaItem> {
         val projection = arrayOf(
             MediaStore.Images.Media._ID,
@@ -37,13 +55,14 @@ object MediaScanner {
             MediaStore.Images.Media.MIME_TYPE,
             MediaStore.Images.Media.SIZE,
             MediaStore.Images.Media.DATE_TAKEN,
+            MediaStore.Images.Media.DATE_ADDED,
+            MediaStore.Images.Media.DATE_MODIFIED,
             MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
             MediaStore.Images.Media.ORIENTATION
         )
 
-        val selection = "${MediaStore.Images.Media.DATE_TAKEN} > ?"
-        val selectionArgs = arrayOf(minDateTakenUnix.toString())
-        val sortOrder = "${MediaStore.Images.Media.DATE_TAKEN} DESC"
+        val (selection, selectionArgs) = recentSelection(minDateTakenUnix)
+        val sortOrder = RECENT_SORT_ORDER
 
         return queryMediaUri(
             context,
@@ -65,12 +84,13 @@ object MediaScanner {
             MediaStore.Video.Media.MIME_TYPE,
             MediaStore.Video.Media.SIZE,
             MediaStore.Video.Media.DATE_TAKEN,
+            MediaStore.Video.Media.DATE_ADDED,
+            MediaStore.Video.Media.DATE_MODIFIED,
             MediaStore.Video.Media.BUCKET_DISPLAY_NAME
         )
 
-        val selection = "${MediaStore.Video.Media.DATE_TAKEN} > ?"
-        val selectionArgs = arrayOf(minDateTakenUnix.toString())
-        val sortOrder = "${MediaStore.Video.Media.DATE_TAKEN} DESC"
+        val (selection, selectionArgs) = recentSelection(minDateTakenUnix)
+        val sortOrder = RECENT_SORT_ORDER
 
         return queryMediaUri(
             context,

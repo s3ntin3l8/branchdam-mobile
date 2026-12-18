@@ -140,9 +140,17 @@ class MediaScannerTest {
             bundle.getInt(ContentResolver.QUERY_ARG_LIMIT),
         )
         assertEquals(
-            "queryRecentImages must filter by DATE_TAKEN > 100s",
+            "queryRecentImages must filter by the 100 lower bound",
             "100",
             bundle.getStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS)?.get(0),
+        )
+        assertTrue(
+            "undated rows must not be excluded by a DATE_TAKEN > ? clause",
+            bundle.getString(ContentResolver.QUERY_ARG_SQL_SELECTION)!!.contains("COALESCE(NULLIF"),
+        )
+        assertTrue(
+            "must sort by DATE_TAKEN, falling back to DATE_ADDED",
+            bundle.getString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER)!!.startsWith("COALESCE(NULLIF"),
         )
     }
 
@@ -224,6 +232,7 @@ class FakeMediaStoreProvider : ContentProvider() {
                 _size INTEGER,
                 datetaken INTEGER,
                 date_added INTEGER,
+                date_modified INTEGER,
                 bucket_display_name TEXT,
                 orientation INTEGER,
                 is_video INTEGER NOT NULL DEFAULT 0
@@ -239,7 +248,7 @@ class FakeMediaStoreProvider : ContentProvider() {
         filePath: String = "/storage/emulated/0/DCIM/Camera/$displayName",
         mimeType: String = "image/jpeg",
         sizeBytes: Long = 1_024L,
-        dateTakenMillis: Long = 0L,
+        dateTakenMillis: Long? = 0L,
         dateAddedUnix: Long = 0L,
         bucket: String = "Camera",
         orientation: Int = 0,
@@ -250,7 +259,8 @@ class FakeMediaStoreProvider : ContentProvider() {
             put(MediaStore.MediaColumns.DATA, filePath)
             put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
             put(MediaStore.MediaColumns.SIZE, sizeBytes)
-            put(MediaStore.MediaColumns.DATE_TAKEN, dateTakenMillis)
+            if (dateTakenMillis == null) putNull(MediaStore.MediaColumns.DATE_TAKEN)
+            else put(MediaStore.MediaColumns.DATE_TAKEN, dateTakenMillis)
             put(MediaStore.MediaColumns.DATE_ADDED, dateAddedUnix)
             put(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME, bucket)
             put(MediaStore.Images.Media.ORIENTATION, orientation)
@@ -317,6 +327,64 @@ class FakeMediaStoreProvider : ContentProvider() {
 
     override fun shutdown() {
         if (::db.isInitialized && db.isOpen) db.close()
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class MediaScannerRecentQueryTest {
+
+    private lateinit var provider: FakeMediaStoreProvider
+
+    @Before
+    fun setUp() {
+        provider = Robolectric.setupContentProvider(FakeMediaStoreProvider::class.java, MediaStore.AUTHORITY)
+    }
+
+    @After
+    fun tearDown() {
+        provider.shutdown()
+    }
+
+    @Test
+    fun undatedImagesAreReturnedAndOrderedByDateAddedAmongDatedRows() {
+        // Effective dates (ms): 1 = 5_000_000, 2 = 9_000_000 (undated, NULL),
+        // 3 = 7_000_000 (undated, 0), 4 = 1_000_000.
+        provider.insertImage(id = 1L, dateTakenMillis = 5_000_000L, dateAddedUnix = 9_999L)
+        provider.insertImage(id = 2L, dateTakenMillis = null, dateAddedUnix = 9_000L)
+        provider.insertImage(id = 3L, dateTakenMillis = 0L, dateAddedUnix = 7_000L)
+        provider.insertImage(id = 4L, dateTakenMillis = 1_000_000L, dateAddedUnix = 100L)
+
+        val items = MediaScanner.queryRecentImages(ApplicationProvider.getApplicationContext(), limit = 0)
+
+        assertEquals(listOf(2L, 3L, 1L, 4L), items.map { it.id })
+        val byId = items.associateBy { it.id }
+        assertEquals(9_000L, byId.getValue(2L).dateAddedUnix)
+        assertEquals(9_000_000L, byId.getValue(2L).sortDateMillis)
+        assertEquals(0L, byId.getValue(3L).dateTakenMillis)
+        assertEquals(5_000_000L, byId.getValue(1L).sortDateMillis)
+    }
+
+    @Test
+    fun undatedVideosAreReturned() {
+        provider.insertVideo(id = 10L, dateTakenMillis = 0L, dateAddedUnix = 50L)
+        provider.insertVideo(id = 11L, dateTakenMillis = 80_000L, dateAddedUnix = 1L)
+
+        val items = MediaScanner.queryRecentVideos(ApplicationProvider.getApplicationContext(), limit = 0)
+
+        assertEquals(listOf(11L, 10L), items.map { it.id })
+        assertEquals(50L, items.last().dateAddedUnix)
+    }
+
+    @Test
+    fun minDateTakenStillFiltersAndLimitStillCaps() {
+        provider.insertImage(id = 1L, dateTakenMillis = 500L, dateAddedUnix = 1L)
+        provider.insertImage(id = 2L, dateTakenMillis = 5_000L, dateAddedUnix = 1L)
+        provider.insertImage(id = 3L, dateTakenMillis = 6_000L, dateAddedUnix = 1L)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+
+        assertEquals(listOf(3L, 2L), MediaScanner.queryRecentImages(ctx, minDateTakenUnix = 1_000L).map { it.id })
+        assertEquals(listOf(3L), MediaScanner.queryRecentImages(ctx, limit = 1).map { it.id })
     }
 }
 
