@@ -102,8 +102,11 @@ fun GalleryScreen(
         today = stringResource(R.string.gallery_group_today),
         yesterday = stringResource(R.string.gallery_group_yesterday),
     )
-    val gridEntries = remember(displayedItems, selectedSortProperty, grouping, groupLabels) {
-        buildGridEntries(displayedItems, selectedSortProperty, grouping, ZoneId.systemDefault(), labels = groupLabels)
+    // Items and the sort they were built under come from one emission, so a sort
+    // switch never pairs the new sort with the previous list.
+    val displayedGallery by viewModel.displayed.collectAsStateWithLifecycle()
+    val gridEntries = remember(displayedGallery, grouping, groupLabels) {
+        buildGridEntries(displayedGallery.items, displayedGallery.sortProperty, grouping, ZoneId.systemDefault(), labels = groupLabels)
     }
 
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }

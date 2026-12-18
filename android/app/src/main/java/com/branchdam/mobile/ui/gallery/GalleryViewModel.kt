@@ -278,7 +278,10 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         _dateRange,
     ) { base, range -> base.copy(dateRange = range) }
 
-    val displayedItems: StateFlow<List<GalleryItem>> = combine(
+    /** The filtered, sorted items together with the sort they were produced under. */
+    data class DisplayedGallery(val items: List<GalleryItem>, val sortProperty: GallerySortProperty)
+
+    val displayed: StateFlow<DisplayedGallery> = combine(
         _items,
         filters,
         combine(_selectedSortProperty, _selectedSortDirection, _folderSelection) { sortProp, sortDir, folders -> Triple(sortProp, sortDir, folders) }
@@ -328,9 +331,13 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
         }
-        filtered
+        DisplayedGallery(filtered, sortProp)
     }.flowOn(defaultDispatcher)
-    .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    .stateIn(viewModelScope, SharingStarted.Eagerly, DisplayedGallery(emptyList(), GallerySortProperty.DATE))
+
+    val displayedItems: StateFlow<List<GalleryItem>> = displayed
+        .map { it.items }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _isLoading = MutableStateFlow(true)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
