@@ -14,6 +14,7 @@ import com.branchdam.mobile.FakeMediaStoreProvider
 import com.branchdam.mobile.observer.MediaItem
 import com.branchdam.mobile.observer.UploadStaging
 import com.branchdam.mobile.triage.MediaStoreDeleter
+import com.branchdam.mobile.ui.gallery.GalleryBackupStatus
 import com.branchdam.mobile.ui.gallery.GalleryItem
 import com.branchdam.mobile.ui.gallery.GalleryMediaType
 import com.branchdam.mobile.ui.gallery.GalleryViewModel
@@ -508,7 +509,7 @@ class GalleryViewModelTest {
         val notDone = typedItem(2L, "Camera")
         val doneOther = typedItem(3L, "Movies").copy(backupStatus = "COMPLETED")
         viewModel.setItemsForTesting(listOf(done, notDone, doneOther))
-        viewModel.toggleShowOnlyBackedUp()
+        viewModel.toggleStatus(GalleryBackupStatus.BACKED_UP)
         advanceUntilIdle()
         assertEquals(setOf(1L, 3L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
         viewModel.toggleFolder("Camera")
@@ -525,21 +526,21 @@ class GalleryViewModelTest {
         first.toggleFolder("Camera")
         first.toggleFolder("Screenshots")
         first.toggleMediaType(GalleryMediaType.VIDEO)
-        first.toggleShowOnlyBackedUp()
+        first.toggleStatus(GalleryBackupStatus.BACKED_UP)
         advanceUntilIdle()
 
         val second = GalleryViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
         assertEquals(setOf("Camera", "Screenshots"), second.selectedFolders.value)
         assertEquals(setOf(GalleryMediaType.VIDEO), second.selectedMediaTypes.value)
-        assertTrue(second.showOnlyBackedUp.value)
+        assertEquals(setOf(GalleryBackupStatus.BACKED_UP), second.selectedStatuses.value)
 
         second.clearFilters()
         val third = GalleryViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
         assertTrue(third.selectedFolders.value.isEmpty())
         assertTrue(third.selectedMediaTypes.value.isEmpty())
-        assertFalse(third.showOnlyBackedUp.value)
+        assertTrue(third.selectedStatuses.value.isEmpty())
     }
 
     @Test
@@ -568,6 +569,190 @@ class GalleryViewModelTest {
         } finally {
             provider.shutdown()
         }
+    }
+
+    private fun statusItem(id: Long, status: String) = typedItem(id, "Camera").let {
+        it.copy(backupStatus = status, isOffloaded = status == "OFFLOADED")
+    }
+
+    private suspend fun kotlinx.coroutines.test.TestScope.idsFor(
+        vararg statuses: GalleryBackupStatus,
+    ): Set<Long> {
+        galleryPrefs().edit().clear().commit()
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        viewModel.setItemsForTesting(
+            listOf(
+                statusItem(1L, "NOT_ENQUEUED"),
+                statusItem(2L, "PENDING"),
+                statusItem(3L, "IN_PROGRESS"),
+                statusItem(4L, "FAILED"),
+                statusItem(5L, "COMPLETED"),
+                statusItem(6L, "OFFLOADED"),
+            ),
+        )
+        statuses.forEach { viewModel.toggleStatus(it) }
+        advanceUntilIdle()
+        return viewModel.displayedItems.value.map { it.mediaItem.id }.toSet()
+    }
+
+    @Test
+    fun testStatusChipNotBackedUp() = runTest(testDispatcher) {
+        assertEquals(setOf(1L), idsFor(GalleryBackupStatus.NOT_BACKED_UP))
+    }
+
+    @Test
+    fun testStatusChipUploading() = runTest(testDispatcher) {
+        assertEquals(setOf(2L, 3L), idsFor(GalleryBackupStatus.UPLOADING))
+    }
+
+    @Test
+    fun testStatusChipFailed() = runTest(testDispatcher) {
+        assertEquals(setOf(4L), idsFor(GalleryBackupStatus.FAILED))
+    }
+
+    @Test
+    fun testStatusChipBackedUpExcludesOffloaded() = runTest(testDispatcher) {
+        assertEquals(setOf(5L), idsFor(GalleryBackupStatus.BACKED_UP))
+    }
+
+    @Test
+    fun testStatusChipCloudOnly() = runTest(testDispatcher) {
+        assertEquals(setOf(6L), idsFor(GalleryBackupStatus.CLOUD_ONLY))
+    }
+
+    @Test
+    fun testStatusChipsOrWithinSection() = runTest(testDispatcher) {
+        assertEquals(
+            setOf(1L, 4L),
+            idsFor(GalleryBackupStatus.NOT_BACKED_UP, GalleryBackupStatus.FAILED),
+        )
+    }
+
+    @Test
+    fun testNoStatusChipShowsEverything() = runTest(testDispatcher) {
+        assertEquals(setOf(1L, 2L, 3L, 4L, 5L, 6L), idsFor())
+    }
+
+    @Test
+    fun testLegacyBackedUpToggleMigratesToBackedUpAndCloudOnly() = runTest(testDispatcher) {
+        galleryPrefs().edit().clear()
+            .putBoolean(BranchDamKeys.GALLERY_FILTER_BACKED_UP, true)
+            .commit()
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        assertEquals(
+            setOf(GalleryBackupStatus.BACKED_UP, GalleryBackupStatus.CLOUD_ONLY),
+            viewModel.selectedStatuses.value,
+        )
+        assertFalse(galleryPrefs().contains(BranchDamKeys.GALLERY_FILTER_BACKED_UP))
+
+        val again = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        assertEquals(viewModel.selectedStatuses.value, again.selectedStatuses.value)
+    }
+
+    @Test
+    fun testLegacyBackedUpToggleOffMigratesToNoStatus() = runTest(testDispatcher) {
+        galleryPrefs().edit().clear()
+            .putBoolean(BranchDamKeys.GALLERY_FILTER_BACKED_UP, false)
+            .commit()
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        assertTrue(viewModel.selectedStatuses.value.isEmpty())
+        assertFalse(galleryPrefs().contains(BranchDamKeys.GALLERY_FILTER_BACKED_UP))
+    }
+
+    @Test
+    fun testPairsOnlyAndStatusesAndEachOther() = runTest(testDispatcher) {
+        galleryPrefs().edit().clear().commit()
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        val pair = typedItem(1L, "Camera").copy(
+            companionMediaItem = typedItem(2L, "Camera", mime = "image/x-adobe-dng", isRaw = true, name = "IMG_2.dng").primaryMediaItem,
+            backupStatus = "COMPLETED",
+        )
+        val pendingPair = pair.copy(
+            primaryMediaItem = typedItem(3L, "Camera").primaryMediaItem,
+            backupStatus = "PENDING",
+        )
+        val single = typedItem(4L, "Camera").copy(backupStatus = "COMPLETED")
+        viewModel.setItemsForTesting(listOf(pair, pendingPair, single))
+
+        viewModel.togglePairsOnly()
+        advanceUntilIdle()
+        assertEquals(setOf(1L, 3L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
+
+        viewModel.toggleStatus(GalleryBackupStatus.BACKED_UP)
+        advanceUntilIdle()
+        assertEquals(setOf(1L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
+        assertEquals(2, viewModel.activeFilterCount.value)
+        assertTrue(viewModel.pairsOnly.value)
+    }
+
+    @Test
+    fun testFavoritesOnlyWithFakeIsFavoriteRow() = runTest(testDispatcher) {
+        galleryPrefs().edit().clear().commit()
+        org.robolectric.Shadows.shadowOf(
+            ApplicationProvider.getApplicationContext<android.app.Application>(),
+        ).grantPermissions(
+            android.Manifest.permission.READ_MEDIA_IMAGES,
+            android.Manifest.permission.READ_EXTERNAL_STORAGE,
+        )
+        val provider = org.robolectric.Robolectric.setupContentProvider(
+            FakeMediaStoreProvider::class.java,
+            android.provider.MediaStore.AUTHORITY,
+        )
+        try {
+            provider.insertImage(id = 1L, dateTakenMillis = 1000L, dateAddedUnix = 1L, isFavorite = true)
+            provider.insertImage(id = 2L, dateTakenMillis = 2000L, dateAddedUnix = 2L)
+            val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+            advanceUntilIdle()
+            assertEquals(2, viewModel.displayedItems.value.size)
+
+            assertTrue(viewModel.favoritesSupported)
+            viewModel.toggleFavoritesOnly()
+            advanceUntilIdle()
+            assertEquals(listOf(1L), viewModel.displayedItems.value.map { it.mediaItem.id })
+            assertEquals(1, viewModel.activeFilterCount.value)
+
+            val second = GalleryViewModel(ApplicationProvider.getApplicationContext())
+            advanceUntilIdle()
+            assertTrue(second.favoritesOnly.value)
+        } finally {
+            provider.shutdown()
+        }
+    }
+
+    @Test
+    fun testFavoritesOnlyKeepsPairWithFavoriteCompanion() = runTest(testDispatcher) {
+        galleryPrefs().edit().clear().commit()
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        val plain = typedItem(1L, "Camera")
+        val pairFavoriteCompanion = GalleryItem(
+            primaryMediaItem = typedItem(2L, "Camera").primaryMediaItem,
+            companionMediaItem = typedItem(3L, "Camera", mime = "image/x-adobe-dng", isRaw = true, name = "IMG_3.dng")
+                .primaryMediaItem.copy(isFavorite = true),
+        )
+        viewModel.setItemsForTesting(listOf(plain, pairFavoriteCompanion))
+        advanceUntilIdle()
+
+        viewModel.toggleFavoritesOnly()
+        advanceUntilIdle()
+        assertEquals(listOf(2L), viewModel.displayedItems.value.map { it.mediaItem.id })
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun testFavoritesFilterIsInertBelowApi30() = runTest(testDispatcher) {
+        galleryPrefs().edit().clear().putBoolean(BranchDamKeys.GALLERY_FILTER_FAVORITES, true).commit()
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        assertFalse(viewModel.favoritesSupported)
+        assertFalse(viewModel.favoritesOnly.value)
+        viewModel.toggleFavoritesOnly()
+        assertFalse(viewModel.favoritesOnly.value)
     }
 
     @Test

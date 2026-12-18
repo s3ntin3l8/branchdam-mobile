@@ -26,7 +26,14 @@
     <string name="gallery_filter_photos">Photos</string>
     <string name="gallery_filter_videos">Videos</string>
     <string name="gallery_filter_raw">RAW</string>
-    <string name="gallery_filter_backed_up">Backed Up</string>
+    <string name="gallery_filter_status_section">Backup status</string>
+    <string name="gallery_filter_status_not_backed_up">Not backed up</string>
+    <string name="gallery_filter_status_uploading">Uploading</string>
+    <string name="gallery_filter_status_failed">Failed</string>
+    <string name="gallery_filter_status_backed_up">Backed up</string>
+    <string name="gallery_filter_status_cloud_only">Cloud only</string>
+    <string name="gallery_filter_favorites_only">Favorites only</string>
+    <string name="gallery_filter_pairs_only">RAW+JPEG pairs only</string>
     <string name="gallery_sort_media">Sort media</string>
     <string name="gallery_sort_date_newest">Date (Newest First)</string>
     <string name="gallery_sort_date_oldest">Date (Oldest First)</string>

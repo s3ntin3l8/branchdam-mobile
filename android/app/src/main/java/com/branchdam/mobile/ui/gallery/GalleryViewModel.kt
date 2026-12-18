@@ -52,6 +52,26 @@ enum class GalleryMediaType(@StringRes val labelRes: Int) {
     }
 }
 
+/**
+ * A backup-status filter chip. Chips in this section OR together; an empty
+ * selection means every status. The five states partition all items.
+ */
+enum class GalleryBackupStatus(@StringRes val labelRes: Int) {
+    NOT_BACKED_UP(R.string.gallery_filter_status_not_backed_up),
+    UPLOADING(R.string.gallery_filter_status_uploading),
+    FAILED(R.string.gallery_filter_status_failed),
+    BACKED_UP(R.string.gallery_filter_status_backed_up),
+    CLOUD_ONLY(R.string.gallery_filter_status_cloud_only);
+
+    fun matches(item: GalleryItem): Boolean = when (this) {
+        NOT_BACKED_UP -> !item.isOffloaded && item.backupStatus == "NOT_ENQUEUED"
+        UPLOADING -> !item.isOffloaded && item.isPendingUpload
+        FAILED -> !item.isOffloaded && item.isUploadFailed
+        BACKED_UP -> !item.isOffloaded && item.backupStatus == "COMPLETED"
+        CLOUD_ONLY -> item.isOffloaded
+    }
+}
+
 enum class GallerySortProperty {
     DATE,
     SIZE,
@@ -122,14 +142,27 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     /** Folders the Gallery is narrowed to; empty means all folders Settings allows. */
     val selectedFolders: StateFlow<Set<String>> = _selectedFolders.asStateFlow()
 
-    private val _showOnlyBackedUp = MutableStateFlow(prefs.getBoolean(BranchDamKeys.GALLERY_FILTER_BACKED_UP, false))
+    private val _selectedStatuses = MutableStateFlow(readStatuses())
 
-    /** Temporary stand-in for a status filter: only backed-up items. */
-    val showOnlyBackedUp: StateFlow<Boolean> = _showOnlyBackedUp.asStateFlow()
+    /** Backup statuses the Gallery is narrowed to; empty means all. */
+    val selectedStatuses: StateFlow<Set<GalleryBackupStatus>> = _selectedStatuses.asStateFlow()
+
+    /** `IS_FAVORITE` exists from API 30; below it the favorites filter is hidden and inert. */
+    val favoritesSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+
+    private val _favoritesOnly = MutableStateFlow(
+        favoritesSupported && prefs.getBoolean(BranchDamKeys.GALLERY_FILTER_FAVORITES, false)
+    )
+    val favoritesOnly: StateFlow<Boolean> = _favoritesOnly.asStateFlow()
+
+    private val _pairsOnly = MutableStateFlow(prefs.getBoolean(BranchDamKeys.GALLERY_FILTER_PAIRS, false))
+    val pairsOnly: StateFlow<Boolean> = _pairsOnly.asStateFlow()
 
     /** Number of active filter selections, for the badge on the filter icon. */
-    val activeFilterCount: StateFlow<Int> = combine(_selectedMediaTypes, _selectedFolders, _showOnlyBackedUp) { types, folders, backedUp ->
-        types.size + folders.size + (if (backedUp) 1 else 0)
+    val activeFilterCount: StateFlow<Int> = combine(
+        _selectedMediaTypes, _selectedFolders, _selectedStatuses, _favoritesOnly, _pairsOnly,
+    ) { types, folders, statuses, favorites, pairs ->
+        types.size + folders.size + statuses.size + (if (favorites) 1 else 0) + (if (pairs) 1 else 0)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     private val _availableFolders = MutableStateFlow<List<String>>(emptyList())
@@ -142,21 +175,30 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     val selectedSortDirection: StateFlow<GallerySortDirection> = _selectedSortDirection.asStateFlow()
 
     private data class Filters(
-        val items: List<GalleryItem>,
         val types: Set<GalleryMediaType>,
         val folders: Set<String>,
-        val backedUp: Boolean,
+        val statuses: Set<GalleryBackupStatus>,
+        val favoritesOnly: Boolean,
+        val pairsOnly: Boolean,
+    )
+
+    private val filters = combine(
+        _selectedMediaTypes, _selectedFolders, _selectedStatuses, _favoritesOnly, _pairsOnly, ::Filters,
     )
 
     val displayedItems: StateFlow<List<GalleryItem>> = combine(
-        combine(_items, _selectedMediaTypes, _selectedFolders, _showOnlyBackedUp, ::Filters),
+        _items,
+        filters,
         combine(_selectedSortProperty, _selectedSortDirection, _folderSelection) { sortProp, sortDir, folders -> Triple(sortProp, sortDir, folders) }
-    ) { filters, (sortProp, sortDir, folderSelection) ->
+    ) { items, filters, (sortProp, sortDir, folderSelection) ->
         val configuredIncludedFolders = folderSelection.folders
         val chosen = filters.folders
-        var filtered = filters.items.filter { item ->
+        var filtered = items.filter { item ->
             val passesType = filters.types.isEmpty() || filters.types.any { it.matches(item) }
-            val passesBackedUp = !filters.backedUp || item.isBackedUp
+            val passesStatus = filters.statuses.isEmpty() || filters.statuses.any { it.matches(item) }
+            val passesFavorite = !filters.favoritesOnly || item.primaryMediaItem.isFavorite ||
+                item.companionMediaItem?.isFavorite == true
+            val passesPair = !filters.pairsOnly || item.companionMediaItem != null
 
             val passesFolder = if (chosen.isEmpty()) {
                 if (folderSelection.noneSelected) false
@@ -167,7 +209,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 chosen.any { item.primaryMediaItem.folderName.equals(it, ignoreCase = true) } ||
                     (item.companionMediaItem != null && chosen.any { item.companionMediaItem.folderName.equals(it, ignoreCase = true) })
             }
-            passesType && passesBackedUp && passesFolder
+            passesType && passesStatus && passesFavorite && passesPair && passesFolder
         }
 
         when (sortProp) {
@@ -475,23 +517,65 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         prefs.edit().putStringSet(BranchDamKeys.GALLERY_FILTER_FOLDERS, next).apply()
     }
 
-    fun toggleShowOnlyBackedUp() {
+    fun toggleStatus(status: GalleryBackupStatus) {
         clearSelection()
-        val next = !_showOnlyBackedUp.value
-        _showOnlyBackedUp.value = next
-        prefs.edit().putBoolean(BranchDamKeys.GALLERY_FILTER_BACKED_UP, next).apply()
+        val next = _selectedStatuses.value.let { if (status in it) it - status else it + status }
+        _selectedStatuses.value = next
+        prefs.edit().putStringSet(BranchDamKeys.GALLERY_FILTER_STATUSES, next.map { it.name }.toSet()).apply()
+    }
+
+    fun toggleFavoritesOnly() {
+        if (!favoritesSupported) return
+        clearSelection()
+        val next = !_favoritesOnly.value
+        _favoritesOnly.value = next
+        prefs.edit().putBoolean(BranchDamKeys.GALLERY_FILTER_FAVORITES, next).apply()
+    }
+
+    fun togglePairsOnly() {
+        clearSelection()
+        val next = !_pairsOnly.value
+        _pairsOnly.value = next
+        prefs.edit().putBoolean(BranchDamKeys.GALLERY_FILTER_PAIRS, next).apply()
     }
 
     fun clearFilters() {
         clearSelection()
         _selectedMediaTypes.value = emptySet()
         _selectedFolders.value = emptySet()
-        _showOnlyBackedUp.value = false
+        _selectedStatuses.value = emptySet()
+        _favoritesOnly.value = false
+        _pairsOnly.value = false
         prefs.edit()
             .remove(BranchDamKeys.GALLERY_FILTER_MEDIA_TYPES)
             .remove(BranchDamKeys.GALLERY_FILTER_FOLDERS)
+            .remove(BranchDamKeys.GALLERY_FILTER_STATUSES)
+            .remove(BranchDamKeys.GALLERY_FILTER_FAVORITES)
+            .remove(BranchDamKeys.GALLERY_FILTER_PAIRS)
             .remove(BranchDamKeys.GALLERY_FILTER_BACKED_UP)
             .apply()
+    }
+
+    /**
+     * Reads the persisted status chips. The interim "Backed up only" toggle
+     * (`GALLERY_FILTER_BACKED_UP`) migrates once to {Backed up, Cloud only}
+     * and is then removed.
+     */
+    private fun readStatuses(): Set<GalleryBackupStatus> {
+        if (prefs.contains(BranchDamKeys.GALLERY_FILTER_BACKED_UP)) {
+            val legacy = prefs.getBoolean(BranchDamKeys.GALLERY_FILTER_BACKED_UP, false)
+            val editor = prefs.edit().remove(BranchDamKeys.GALLERY_FILTER_BACKED_UP)
+            if (legacy && !prefs.contains(BranchDamKeys.GALLERY_FILTER_STATUSES)) {
+                editor.putStringSet(
+                    BranchDamKeys.GALLERY_FILTER_STATUSES,
+                    setOf(GalleryBackupStatus.BACKED_UP.name, GalleryBackupStatus.CLOUD_ONLY.name),
+                )
+            }
+            editor.apply()
+        }
+        return prefs.getStringSet(BranchDamKeys.GALLERY_FILTER_STATUSES, null).orEmpty()
+            .mapNotNull { name -> GalleryBackupStatus.entries.firstOrNull { it.name == name } }
+            .toSet()
     }
 
     private fun readMediaTypes(): Set<GalleryMediaType> =

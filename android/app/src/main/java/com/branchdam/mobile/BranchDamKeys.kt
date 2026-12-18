@@ -152,7 +152,19 @@ object BranchDamKeys {
     /** Gallery filter: selected folder names. Empty or absent = all allowed folders. */
     const val GALLERY_FILTER_FOLDERS = "branchdam_gallery_filter_folders"
 
-    /** Gallery filter: show only backed-up items. */
+    /** Gallery filter: selected backup-status chips (enum names). Empty or absent = all. */
+    const val GALLERY_FILTER_STATUSES = "branchdam_gallery_filter_statuses"
+
+    /** Gallery filter: favorites only (API 30+). */
+    const val GALLERY_FILTER_FAVORITES = "branchdam_gallery_filter_favorites"
+
+    /** Gallery filter: RAW+JPEG pairs only. */
+    const val GALLERY_FILTER_PAIRS = "branchdam_gallery_filter_pairs"
+
+    /**
+     * Legacy interim "backed up only" toggle. Read once to migrate to
+     * [GALLERY_FILTER_STATUSES] and then removed; never written.
+     */
     const val GALLERY_FILTER_BACKED_UP = "branchdam_gallery_filter_backed_up"
 
     /** Selected backup folders and their activation times, stored as a JSON object. */

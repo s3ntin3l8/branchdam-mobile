@@ -4,6 +4,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.database.Cursor
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
 
@@ -46,6 +47,10 @@ object MediaScanner {
     internal fun recentSelection(minDateTakenUnix: Long): Pair<String, Array<String>> =
         "(CAST(? AS INTEGER) <= 0 OR $EFFECTIVE_DATE_SQL > CAST(? AS INTEGER))" to arrayOf(minDateTakenUnix.toString(), minDateTakenUnix.toString())
 
+    /** `IS_FAVORITE` exists from API 30; older platforms reject an unknown column. */
+    internal fun favoriteColumns(sdkInt: Int = Build.VERSION.SDK_INT): Array<String> =
+        if (sdkInt >= Build.VERSION_CODES.R) arrayOf(MediaStore.MediaColumns.IS_FAVORITE) else emptyArray()
+
     /** Newest first by effective date; a [limit] of 0 or less loads every row. */
     fun queryRecentImages(context: Context, minDateTakenUnix: Long = 0, limit: Int = 5000): List<MediaItem> {
         val projection = arrayOf(
@@ -59,7 +64,7 @@ object MediaScanner {
             MediaStore.Images.Media.DATE_MODIFIED,
             MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
             MediaStore.Images.Media.ORIENTATION
-        )
+        ) + favoriteColumns()
 
         val (selection, selectionArgs) = recentSelection(minDateTakenUnix)
         val sortOrder = RECENT_SORT_ORDER
@@ -87,7 +92,7 @@ object MediaScanner {
             MediaStore.Video.Media.DATE_ADDED,
             MediaStore.Video.Media.DATE_MODIFIED,
             MediaStore.Video.Media.BUCKET_DISPLAY_NAME
-        )
+        ) + favoriteColumns()
 
         val (selection, selectionArgs) = recentSelection(minDateTakenUnix)
         val sortOrder = RECENT_SORT_ORDER
@@ -489,6 +494,9 @@ object MediaScanner {
             val dateAddedColumn = it.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
             val bucketColumn = it.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
             val orientationColumn = it.getColumnIndex(MediaStore.Images.Media.ORIENTATION)
+            val favoriteColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                it.getColumnIndex(MediaStore.MediaColumns.IS_FAVORITE)
+            } else -1
 
             while (it.moveToNext() && (limit <= 0 || items.size < limit)) {
                 val id = it.getLong(idColumn)
@@ -501,6 +509,7 @@ object MediaScanner {
                 val rawBucket = if (bucketColumn != -1) it.getString(bucketColumn) else null
                 val folderName = extractFolderName(rawBucket, filePath)
                 val orientation = if (orientationColumn != -1) it.getInt(orientationColumn) else 0
+                val isFavorite = favoriteColumn != -1 && it.getInt(favoriteColumn) == 1
 
                 val itemUri = ContentUris.withAppendedId(uri, id).toString()
                 val isRaw = displayName.endsWith(".dng", ignoreCase = true) || mimeType == "image/x-adobe-dng"
@@ -519,6 +528,7 @@ object MediaScanner {
                         orientationDegrees = orientation,
                         dateTakenMillis = dateTakenMillis,
                         dateAddedUnix = dateAddedUnix,
+                        isFavorite = isFavorite,
                     )
                 )
             }
