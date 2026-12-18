@@ -22,6 +22,8 @@ final class LineageMediaTests: XCTestCase {
             resolver: "in_phone_ios_editor", masterIsVideo: false, derivativeIsVideo: false), "Edited version")
         XCTAssertEqual(LineageLabels.header(
             resolver: "in_phone_ios_editor", masterIsVideo: true, derivativeIsVideo: true), "Edited video")
+        XCTAssertEqual(LineageLabels.header(
+            resolver: "ios_apple_proraw_pair", masterIsVideo: false, derivativeIsVideo: true), "RAW + Video")
     }
 
     func testSideLabelFollowsTheMediaType() {
@@ -39,6 +41,21 @@ final class LineageMediaTests: XCTestCase {
     }
 
     @MainActor
+    func testCompanionIsNeverThePrimaryStill() {
+        let pair = LineageAssetInfo(isVideo: false, resources: [
+            LineageResourceInfo(type: .photo, filename: "IMG_1.DNG"),
+            LineageResourceInfo(type: .alternatePhoto, filename: "IMG_1.JPG"),
+        ])
+        XCTAssertEqual(LineageComparisonViewModel.companionIndex(in: pair), 1)
+
+        let livePhoto = LineageAssetInfo(isVideo: false, resources: [
+            LineageResourceInfo(type: .photo, filename: "IMG_2.DNG"),
+            LineageResourceInfo(type: .pairedVideo, filename: "IMG_2.MOV"),
+        ])
+        XCTAssertEqual(LineageComparisonViewModel.companionIndex(in: livePhoto), 1)
+    }
+
+    @MainActor
     func testUndecodableCompanionDataFailsInsteadOfLoadingForever() async {
         let info = LineageAssetInfo(isVideo: false, resources: [
             LineageResourceInfo(type: .photo, filename: "IMG_1.DNG"),
@@ -47,7 +64,7 @@ final class LineageMediaTests: XCTestCase {
         let vm = LineageComparisonViewModel(
             library: FakeLineageMediaLibrary(info: info, data: Data("not an image".utf8)))
 
-        await vm.load(itemId: "m", derivativeLocalId: nil, isRaw: false)
+        await vm.load(itemId: "m", derivativeLocalId: nil)
 
         guard case .failed = vm.derivative.state else {
             return XCTFail("expected a failed derivative, got \(vm.derivative.state)")
@@ -62,7 +79,7 @@ final class LineageMediaTests: XCTestCase {
         ])
         let vm = LineageComparisonViewModel(library: FakeLineageMediaLibrary(info: info))
 
-        await vm.load(itemId: "m", derivativeLocalId: nil, isRaw: false)
+        await vm.load(itemId: "m", derivativeLocalId: nil)
 
         guard case .loaded = vm.derivative.state else {
             return XCTFail("expected the poster, got \(vm.derivative.state)")
@@ -73,7 +90,7 @@ final class LineageMediaTests: XCTestCase {
     @MainActor
     func testMissingAssetAndMissingCompanionFail() async {
         let missing = LineageComparisonViewModel(library: FakeLineageMediaLibrary(info: nil))
-        await missing.load(itemId: "m", derivativeLocalId: "d", isRaw: false)
+        await missing.load(itemId: "m", derivativeLocalId: "d")
         guard case .failed = missing.master.state, case .failed = missing.derivative.state else {
             return XCTFail("expected both sides to fail")
         }
@@ -82,7 +99,7 @@ final class LineageMediaTests: XCTestCase {
             info: LineageAssetInfo(isVideo: false, resources: [
                 LineageResourceInfo(type: .photo, filename: "IMG_1.HEIC"),
             ])))
-        await alone.load(itemId: "m", derivativeLocalId: nil, isRaw: false)
+        await alone.load(itemId: "m", derivativeLocalId: nil)
         guard case .failed = alone.derivative.state else {
             return XCTFail("expected the derivative to fail without a companion")
         }

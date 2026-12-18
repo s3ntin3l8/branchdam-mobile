@@ -29,12 +29,12 @@ final class LineageComparisonViewModel: ObservableObject {
     /// `derivativeLocalId` names a separate paired asset; without it the
     /// other side is a companion resource of the item itself. Every path
     /// ends loaded or failed.
-    func load(itemId: String, derivativeLocalId: String?, isRaw: Bool) async {
+    func load(itemId: String, derivativeLocalId: String?) async {
         async let masterDone: Void = loadMaster(localId: itemId)
         if let derivativeLocalId {
             await loadDerivativeAsset(localId: derivativeLocalId)
         } else {
-            await loadCompanion(localId: itemId, isRaw: isRaw)
+            await loadCompanion(localId: itemId)
         }
         await masterDone
     }
@@ -66,11 +66,11 @@ final class LineageComparisonViewModel: ObservableObject {
         return side
     }
 
-    private func loadCompanion(localId: String, isRaw: Bool) async {
+    private func loadCompanion(localId: String) async {
         var side = derivative
         defer { derivative = side }
         guard let info = library.assetInfo(localId: localId),
-              let index = Self.companionIndex(in: info, isRaw: isRaw) else {
+              let index = Self.companionIndex(in: info) else {
             side.state = .failed
             return
         }
@@ -87,9 +87,10 @@ final class LineageComparisonViewModel: ObservableObject {
         side.state = image.map { .loaded($0) } ?? .failed
     }
 
-    /// A second still if there is one, else a second video.
-    static func companionIndex(in info: LineageAssetInfo, isRaw: Bool) -> Int? {
-        info.resources.firstIndex(where: { $0.type == .alternatePhoto || ($0.type == .photo && isRaw) })
+    /// A second still if there is one, else a second video. Never the
+    /// primary still, which is the master side.
+    static func companionIndex(in info: LineageAssetInfo) -> Int? {
+        AssetResourcePlan.alternatePhotoIndex(of: info.resources.map(\.type))
             ?? info.resources.firstIndex(where: { $0.isVideo && !(info.isVideo && $0.type == .video) })
     }
 }
@@ -153,8 +154,7 @@ public struct VisualLineageComparisonView: View {
                 }
             }
             .task {
-                await viewModel.load(
-                    itemId: item.id, derivativeLocalId: item.derivativeLocalId, isRaw: item.isRaw)
+                await viewModel.load(itemId: item.id, derivativeLocalId: item.derivativeLocalId)
             }
             .sheet(item: $playing) { source in
                 LineageVideoSheet(source: source)
