@@ -146,6 +146,15 @@ object BranchDamKeys {
      */
     const val NO_GALLERY_FOLDERS_SELECTED = "branchdam_no_gallery_folders_selected"
 
+    /** Gallery filter: selected media types (enum names). Empty or absent = all. */
+    const val GALLERY_FILTER_MEDIA_TYPES = "branchdam_gallery_filter_media_types"
+
+    /** Gallery filter: selected folder names. Empty or absent = all allowed folders. */
+    const val GALLERY_FILTER_FOLDERS = "branchdam_gallery_filter_folders"
+
+    /** Gallery filter: show only backed-up items. */
+    const val GALLERY_FILTER_BACKED_UP = "branchdam_gallery_filter_backed_up"
+
     /** Selected backup folders and their activation times, stored as a JSON object. */
     const val BACKUP_FOLDERS = "branchdam_backup_folders"
 
