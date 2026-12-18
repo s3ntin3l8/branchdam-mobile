@@ -8,8 +8,13 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import com.branchdam.mobile.BranchDamKeys
 import com.branchdam.mobile.EngineHolder
+import com.branchdam.mobile.MediaAccessLevel
+import com.branchdam.mobile.mediaAccessLevel
 import com.branchdam.mobile.R
 import com.branchdam.mobile.lineage.LineageReview
 import com.branchdam.mobile.lineage.PairDetector
@@ -34,13 +39,17 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** A media-type filter; [labelRes] is the name the filter menu shows. */
-enum class GalleryFilter(@StringRes val labelRes: Int) {
-    ALL(R.string.gallery_filter_all),
-    PHOTOS(R.string.gallery_filter_photos),
-    VIDEOS(R.string.gallery_filter_videos),
-    RAW(R.string.gallery_filter_raw),
-    BACKED_UP(R.string.gallery_filter_backed_up)
+/** A media-type filter chip. An empty selection means every type. */
+enum class GalleryMediaType(@StringRes val labelRes: Int) {
+    PHOTO(R.string.gallery_filter_photos),
+    VIDEO(R.string.gallery_filter_videos),
+    RAW(R.string.gallery_filter_raw);
+
+    fun matches(item: GalleryItem): Boolean = when (this) {
+        PHOTO -> !item.primaryMediaItem.isVideo
+        VIDEO -> item.primaryMediaItem.isVideo
+        RAW -> item.primaryMediaItem.isDng || item.primaryMediaItem.isRaw || item.companionMediaItem != null
+    }
 }
 
 enum class GallerySortProperty {
@@ -53,13 +62,6 @@ enum class GallerySortDirection {
     DESC,
     ASC
 }
-
-/**
- * The folder-filter key meaning "no folder filter". It is a key, not UI
- * text: the menu shows it as R.string.gallery_filter_all_folders. The
- * leading NUL keeps it from ever equalling a real folder name.
- */
-const val ALL_FOLDERS = "\u0000all-folders"
 
 @Immutable
 data class GalleryItem(
@@ -108,13 +110,29 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private val _items = MutableStateFlow<List<GalleryItem>>(emptyList())
     val items: StateFlow<List<GalleryItem>> = _items.asStateFlow()
 
-    private val _selectedFilter = MutableStateFlow(GalleryFilter.ALL)
-    val selectedFilter: StateFlow<GalleryFilter> = _selectedFilter.asStateFlow()
+    private val _selectedMediaTypes = MutableStateFlow(readMediaTypes())
 
-    private val _selectedFolder = MutableStateFlow(ALL_FOLDERS)
-    val selectedFolder: StateFlow<String> = _selectedFolder.asStateFlow()
+    /** Media types the Gallery is narrowed to; empty means all. */
+    val selectedMediaTypes: StateFlow<Set<GalleryMediaType>> = _selectedMediaTypes.asStateFlow()
 
-    private val _availableFolders = MutableStateFlow<List<String>>(listOf(ALL_FOLDERS))
+    private val _selectedFolders = MutableStateFlow(
+        prefs.getStringSet(BranchDamKeys.GALLERY_FILTER_FOLDERS, null)?.toSet() ?: emptySet()
+    )
+
+    /** Folders the Gallery is narrowed to; empty means all folders Settings allows. */
+    val selectedFolders: StateFlow<Set<String>> = _selectedFolders.asStateFlow()
+
+    private val _showOnlyBackedUp = MutableStateFlow(prefs.getBoolean(BranchDamKeys.GALLERY_FILTER_BACKED_UP, false))
+
+    /** Temporary stand-in for a status filter: only backed-up items. */
+    val showOnlyBackedUp: StateFlow<Boolean> = _showOnlyBackedUp.asStateFlow()
+
+    /** Number of active filter selections, for the badge on the filter icon. */
+    val activeFilterCount: StateFlow<Int> = combine(_selectedMediaTypes, _selectedFolders, _showOnlyBackedUp) { types, folders, backedUp ->
+        types.size + folders.size + (if (backedUp) 1 else 0)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
+    private val _availableFolders = MutableStateFlow<List<String>>(emptyList())
     val availableFolders: StateFlow<List<String>> = _availableFolders.asStateFlow()
 
     private val _selectedSortProperty = MutableStateFlow(GallerySortProperty.DATE)
@@ -123,30 +141,33 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private val _selectedSortDirection = MutableStateFlow(GallerySortDirection.DESC)
     val selectedSortDirection: StateFlow<GallerySortDirection> = _selectedSortDirection.asStateFlow()
 
-    val displayedItems: StateFlow<List<GalleryItem>> = combine(
-        combine(_items, _selectedFilter, _selectedFolder) { items, filter, folder -> Triple(items, filter, folder) },
-        combine(_selectedSortProperty, _selectedSortDirection, _folderSelection) { sortProp, sortDir, folders -> Triple(sortProp, sortDir, folders) }
-    ) { (rawItems, filter, folder), (sortProp, sortDir, folderSelection) ->
-        val configuredIncludedFolders = folderSelection.folders
-        var filtered = rawItems.filter { item ->
-            val passesFilter = when (filter) {
-                GalleryFilter.ALL -> true
-                GalleryFilter.PHOTOS -> !item.primaryMediaItem.isVideo
-                GalleryFilter.VIDEOS -> item.primaryMediaItem.isVideo
-                GalleryFilter.RAW -> item.primaryMediaItem.isDng || item.primaryMediaItem.isRaw || item.companionMediaItem != null
-                GalleryFilter.BACKED_UP -> item.isBackedUp
-            }
+    private data class Filters(
+        val items: List<GalleryItem>,
+        val types: Set<GalleryMediaType>,
+        val folders: Set<String>,
+        val backedUp: Boolean,
+    )
 
-            val passesFolder = if (folder == ALL_FOLDERS) {
+    val displayedItems: StateFlow<List<GalleryItem>> = combine(
+        combine(_items, _selectedMediaTypes, _selectedFolders, _showOnlyBackedUp, ::Filters),
+        combine(_selectedSortProperty, _selectedSortDirection, _folderSelection) { sortProp, sortDir, folders -> Triple(sortProp, sortDir, folders) }
+    ) { filters, (sortProp, sortDir, folderSelection) ->
+        val configuredIncludedFolders = folderSelection.folders
+        val chosen = filters.folders
+        var filtered = filters.items.filter { item ->
+            val passesType = filters.types.isEmpty() || filters.types.any { it.matches(item) }
+            val passesBackedUp = !filters.backedUp || item.isBackedUp
+
+            val passesFolder = if (chosen.isEmpty()) {
                 if (folderSelection.noneSelected) false
                 else if (configuredIncludedFolders.isEmpty()) true
                 else configuredIncludedFolders.contains(item.primaryMediaItem.folderName) ||
                         (item.companionMediaItem != null && configuredIncludedFolders.contains(item.companionMediaItem.folderName))
             } else {
-                item.primaryMediaItem.folderName.equals(folder, ignoreCase = true) ||
-                    (item.companionMediaItem != null && item.companionMediaItem.folderName.equals(folder, ignoreCase = true))
+                chosen.any { item.primaryMediaItem.folderName.equals(it, ignoreCase = true) } ||
+                    (item.companionMediaItem != null && chosen.any { item.companionMediaItem.folderName.equals(it, ignoreCase = true) })
             }
-            passesFilter && passesFolder
+            passesType && passesBackedUp && passesFolder
         }
 
         when (sortProp) {
@@ -229,6 +250,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                         _availableFolders.value = fullFolders
                         _items.value = fullResult
                     }
+                    // The scan is complete: a persisted folder filter that
+                    // is not in it any more is dropped silently.
+                    pruneMissingFolders(_availableFolders.value)
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "loadItems failed", t)
@@ -316,13 +340,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        val folderList = mutableListOf(ALL_FOLDERS)
-        val itemFolders = resultList.map { it.primaryMediaItem.folderName }.filter { it.isNotBlank() }
-        for (f in itemFolders.toSet().sorted()) {
-            if (!folderList.contains(f)) {
-                folderList.add(f)
-            }
-        }
+        val folderList = resultList.map { it.primaryMediaItem.folderName }.filter { it.isNotBlank() }.toSet().sorted()
 
         return Pair(resultList, folderList)
     }
@@ -443,14 +461,61 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         return _items.value.find { it.primaryMediaItem.id == id || it.companionMediaItem?.id == id }
     }
 
-    fun setFilter(filter: GalleryFilter) {
+    fun toggleMediaType(type: GalleryMediaType) {
         clearSelection()
-        _selectedFilter.value = filter
+        val next = _selectedMediaTypes.value.let { if (type in it) it - type else it + type }
+        _selectedMediaTypes.value = next
+        prefs.edit().putStringSet(BranchDamKeys.GALLERY_FILTER_MEDIA_TYPES, next.map { it.name }.toSet()).apply()
     }
 
-    fun setFolder(folder: String) {
+    fun toggleFolder(folder: String) {
         clearSelection()
-        _selectedFolder.value = folder
+        val next = _selectedFolders.value.let { if (it.contains(folder)) it - folder else it + folder }
+        _selectedFolders.value = next
+        prefs.edit().putStringSet(BranchDamKeys.GALLERY_FILTER_FOLDERS, next).apply()
+    }
+
+    fun toggleShowOnlyBackedUp() {
+        clearSelection()
+        val next = !_showOnlyBackedUp.value
+        _showOnlyBackedUp.value = next
+        prefs.edit().putBoolean(BranchDamKeys.GALLERY_FILTER_BACKED_UP, next).apply()
+    }
+
+    fun clearFilters() {
+        clearSelection()
+        _selectedMediaTypes.value = emptySet()
+        _selectedFolders.value = emptySet()
+        _showOnlyBackedUp.value = false
+        prefs.edit()
+            .remove(BranchDamKeys.GALLERY_FILTER_MEDIA_TYPES)
+            .remove(BranchDamKeys.GALLERY_FILTER_FOLDERS)
+            .remove(BranchDamKeys.GALLERY_FILTER_BACKED_UP)
+            .apply()
+    }
+
+    private fun readMediaTypes(): Set<GalleryMediaType> =
+        prefs.getStringSet(BranchDamKeys.GALLERY_FILTER_MEDIA_TYPES, null).orEmpty()
+            .mapNotNull { name -> GalleryMediaType.entries.firstOrNull { it.name == name } }
+            .toSet()
+
+    /** Drops persisted folder filters whose folder is no longer on the device. */
+    private fun pruneMissingFolders(existing: List<String>) {
+        val current = _selectedFolders.value
+        // Under partial ("Select photos") access the scan only sees the picked
+        // items, so a missing folder says nothing about the device.
+        val context = getApplication<Application>()
+        val access = mediaAccessLevel(Build.VERSION.SDK_INT) { perm ->
+            ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+        }
+        if (access != MediaAccessLevel.FULL) return
+        // An empty scan (no media access yet) says nothing about which folders exist.
+        if (current.isEmpty() || existing.isEmpty()) return
+        val kept = current.filterTo(mutableSetOf()) { sel -> existing.any { it.equals(sel, ignoreCase = true) } }
+        if (kept.size != current.size) {
+            _selectedFolders.value = kept
+            prefs.edit().putStringSet(BranchDamKeys.GALLERY_FILTER_FOLDERS, kept).apply()
+        }
     }
 
     fun setSort(property: GallerySortProperty, direction: GallerySortDirection) {

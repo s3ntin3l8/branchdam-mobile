@@ -19,10 +19,10 @@
     <string name="gallery_delete_selected">Delete selected items</string>
     <string name="gallery_upload">Upload</string>
     <string name="gallery_filter_media">Filter media</string>
-    <string name="gallery_filter_folder">Folder</string>
-    <string name="gallery_filter_media_type">Media Type</string>
-    <string name="gallery_filter_all">All</string>
-    <string name="gallery_filter_all_folders">All Folders</string>
+    <string name="gallery_filter_folders_section">Folders</string>
+    <string name="gallery_filter_clear">Clear</string>
+    <string name="gallery_filter_active_count">%1$d</string>
+    <string name="gallery_filter_media_type">Media type</string>
     <string name="gallery_filter_photos">Photos</string>
     <string name="gallery_filter_videos">Videos</string>
     <string name="gallery_filter_raw">RAW</string>

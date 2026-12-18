@@ -79,8 +79,10 @@ fun GalleryScreen(
         onResult = viewModel::onDeleteConsentResult,
     )
 
-    val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
-    val selectedFolder by viewModel.selectedFolder.collectAsStateWithLifecycle()
+    val selectedMediaTypes by viewModel.selectedMediaTypes.collectAsStateWithLifecycle()
+    val selectedFolders by viewModel.selectedFolders.collectAsStateWithLifecycle()
+    val showOnlyBackedUp by viewModel.showOnlyBackedUp.collectAsStateWithLifecycle()
+    val activeFilterCount by viewModel.activeFilterCount.collectAsStateWithLifecycle()
     val noFoldersSelected by viewModel.noFoldersSelected.collectAsStateWithLifecycle()
     val availableFolders by viewModel.availableFolders.collectAsStateWithLifecycle()
     val selectedSortProperty by viewModel.selectedSortProperty.collectAsStateWithLifecycle()
@@ -215,91 +217,41 @@ fun GalleryScreen(
             } else {
                 var showFilterMenu by remember { mutableStateOf(false) }
                 var showSortMenu by remember { mutableStateOf(false) }
-                val isFilterActive = selectedFilter != GalleryFilter.ALL || selectedFolder != ALL_FOLDERS
 
                 CenterAlignedTopAppBar(
                     title = { Text(stringResource(R.string.gallery_title)) },
                     actions = {
-                        Box {
-                            IconButton(onClick = { showFilterMenu = true }) {
-                                if (isFilterActive) {
-                                    BadgedBox(
-                                        badge = { Badge() }
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Tune,
-                                            contentDescription = stringResource(R.string.gallery_filter_media),
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                } else {
+                        IconButton(onClick = { showFilterMenu = true }) {
+                            if (activeFilterCount > 0) {
+                                BadgedBox(
+                                    badge = { Badge { Text(stringResource(R.string.gallery_filter_active_count, activeFilterCount)) } }
+                                ) {
                                     Icon(
                                         imageVector = Icons.Default.Tune,
-                                        contentDescription = stringResource(R.string.gallery_filter_media)
+                                        contentDescription = stringResource(R.string.gallery_filter_media),
+                                        tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
-                            }
-
-                            DropdownMenu(
-                                expanded = showFilterMenu,
-                                onDismissRequest = { showFilterMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.gallery_filter_folder), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) },
-                                    enabled = false,
-                                    onClick = {}
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Tune,
+                                    contentDescription = stringResource(R.string.gallery_filter_media)
                                 )
-                                availableFolders.forEach { folder ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                if (folder == selectedFolder) {
-                                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                                                } else {
-                                                    Spacer(Modifier.width(16.dp))
-                                                }
-                                                Text(if (folder == ALL_FOLDERS) stringResource(R.string.gallery_filter_all_folders) else folder)
-                                            }
-                                        },
-                                        onClick = {
-                                            viewModel.setFolder(folder)
-                                            showFilterMenu = false
-                                        }
-                                    )
-                                }
-
-                                HorizontalDivider()
-
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.gallery_filter_media_type), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) },
-                                    enabled = false,
-                                    onClick = {}
-                                )
-                                GalleryFilter.entries.forEach { filter ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                if (selectedFilter == filter) {
-                                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                                                } else {
-                                                    Spacer(Modifier.width(16.dp))
-                                                }
-                                                Text(stringResource(filter.labelRes))
-                                            }
-                                        },
-                                        onClick = {
-                                            viewModel.setFilter(filter)
-                                            showFilterMenu = false
-                                        }
-                                    )
-                                }
                             }
+                        }
+
+                        if (showFilterMenu) {
+                            GalleryFilterSheet(
+                                availableFolders = availableFolders,
+                                selectedFolders = selectedFolders,
+                                selectedMediaTypes = selectedMediaTypes,
+                                showOnlyBackedUp = showOnlyBackedUp,
+                                onToggleFolder = viewModel::toggleFolder,
+                                onToggleMediaType = viewModel::toggleMediaType,
+                                onToggleBackedUp = viewModel::toggleShowOnlyBackedUp,
+                                onClear = viewModel::clearFilters,
+                                onDismiss = { showFilterMenu = false },
+                            )
                         }
 
                         Box {
@@ -420,7 +372,7 @@ fun GalleryScreen(
                     displayedItems.isEmpty() -> {
                         // "All folders" with every folder unchecked in
                         // Settings is empty by choice, not for want of media.
-                        if (noFoldersSelected && selectedFolder == ALL_FOLDERS) {
+                        if (noFoldersSelected && selectedFolders.isEmpty()) {
                             EmptyGalleryState(
                                 title = stringResource(R.string.gallery_no_folders_title),
                                 body = stringResource(R.string.gallery_no_folders_body),

@@ -15,6 +15,7 @@ import com.branchdam.mobile.observer.MediaItem
 import com.branchdam.mobile.observer.UploadStaging
 import com.branchdam.mobile.triage.MediaStoreDeleter
 import com.branchdam.mobile.ui.gallery.GalleryItem
+import com.branchdam.mobile.ui.gallery.GalleryMediaType
 import com.branchdam.mobile.ui.gallery.GalleryViewModel
 import com.branchdam.mobile.ui.gallery.formatDateTaken
 import com.branchdam.mobile.ui.gallery.formatFileSize
@@ -277,11 +278,11 @@ class GalleryViewModelTest {
         advanceUntilIdle()
 
         // A real folder with that name filters to itself, not to everything.
-        viewModel.setFolder("All Folders")
+        viewModel.toggleFolder("All Folders")
         advanceUntilIdle()
         assertEquals(listOf("IMG_1.jpg"), viewModel.displayedItems.value.map { it.mediaItem.displayName })
 
-        viewModel.setFolder(com.branchdam.mobile.ui.gallery.ALL_FOLDERS)
+        viewModel.clearFilters()
         advanceUntilIdle()
         assertEquals(2, viewModel.displayedItems.value.size)
     }
@@ -423,6 +424,152 @@ class GalleryViewModelTest {
         )
     }
 
+    private fun typedItem(id: Long, folder: String, mime: String = "image/jpeg", isRaw: Boolean = false, name: String = "IMG_$id.jpg") = GalleryItem(
+        primaryMediaItem = MediaItem(
+            id = id, contentUri = "content://media/$id",
+            filePath = "/sdcard/$folder/$name", displayName = name,
+            mimeType = mime, sizeBytes = 1_000L,
+            dateTakenUnix = id, isRaw = isRaw, folderName = folder
+        )
+    )
+
+    @Test
+    fun testMultiSelectMediaTypes() = runTest(testDispatcher) {
+        galleryPrefs().edit().clear().commit()
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        val photo = typedItem(1L, "Camera")
+        val video = typedItem(2L, "Camera", mime = "video/mp4", name = "V.mp4")
+        val dng = typedItem(3L, "Camera", mime = "image/x-adobe-dng", isRaw = true, name = "R.dng")
+        val pair = GalleryItem(
+            primaryMediaItem = typedItem(4L, "Camera").primaryMediaItem,
+            companionMediaItem = typedItem(5L, "Camera", mime = "image/x-adobe-dng", isRaw = true, name = "P.dng").primaryMediaItem,
+        )
+        viewModel.setItemsForTesting(listOf(photo, video, dng, pair))
+        advanceUntilIdle()
+        assertEquals(4, viewModel.displayedItems.value.size)
+
+        viewModel.toggleMediaType(GalleryMediaType.PHOTO)
+        viewModel.toggleMediaType(GalleryMediaType.VIDEO)
+        advanceUntilIdle()
+        assertEquals(setOf(1L, 2L, 3L, 4L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
+
+        // VIDEO alone is only the video.
+        viewModel.toggleMediaType(GalleryMediaType.PHOTO)
+        advanceUntilIdle()
+        assertEquals(setOf(2L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
+
+        // PHOTO alone is "not a video": photos, DNGs and pairs, no video.
+        viewModel.toggleMediaType(GalleryMediaType.PHOTO)
+        viewModel.toggleMediaType(GalleryMediaType.VIDEO)
+        advanceUntilIdle()
+        assertEquals(setOf(1L, 3L, 4L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
+
+        viewModel.clearFilters()
+        viewModel.toggleMediaType(GalleryMediaType.RAW)
+        advanceUntilIdle()
+        assertEquals(setOf(3L, 4L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
+
+        viewModel.clearFilters()
+        advanceUntilIdle()
+        assertEquals(4, viewModel.displayedItems.value.size)
+    }
+
+    @Test
+    fun testMultiSelectFoldersIncludeCompanionFolder() = runTest(testDispatcher) {
+        galleryPrefs().edit().clear().commit()
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        val camera = typedItem(1L, "Camera")
+        val shots = typedItem(2L, "Screenshots")
+        val movies = typedItem(3L, "Movies")
+        val pair = GalleryItem(
+            primaryMediaItem = typedItem(4L, "Elsewhere").primaryMediaItem,
+            companionMediaItem = typedItem(5L, "Camera", mime = "image/x-adobe-dng", isRaw = true, name = "P.dng").primaryMediaItem,
+        )
+        viewModel.setItemsForTesting(listOf(camera, shots, movies, pair))
+        viewModel.toggleFolder("camera")
+        viewModel.toggleFolder("Screenshots")
+        advanceUntilIdle()
+        assertEquals(setOf(1L, 2L, 4L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
+
+        // Folders AND media types.
+        viewModel.toggleMediaType(GalleryMediaType.RAW)
+        advanceUntilIdle()
+        assertEquals(setOf(4L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
+    }
+
+    @Test
+    fun testBackedUpToggleCombinesWithOtherFilters() = runTest(testDispatcher) {
+        galleryPrefs().edit().clear().commit()
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        val done = typedItem(1L, "Camera").copy(backupStatus = "COMPLETED")
+        val notDone = typedItem(2L, "Camera")
+        val doneOther = typedItem(3L, "Movies").copy(backupStatus = "COMPLETED")
+        viewModel.setItemsForTesting(listOf(done, notDone, doneOther))
+        viewModel.toggleShowOnlyBackedUp()
+        advanceUntilIdle()
+        assertEquals(setOf(1L, 3L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
+        viewModel.toggleFolder("Camera")
+        advanceUntilIdle()
+        assertEquals(setOf(1L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
+        assertEquals(2, viewModel.activeFilterCount.value)
+    }
+
+    @Test
+    fun testFilterSelectionsSurviveNewViewModel() = runTest(testDispatcher) {
+        galleryPrefs().edit().clear().commit()
+        val first = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        first.toggleFolder("Camera")
+        first.toggleFolder("Screenshots")
+        first.toggleMediaType(GalleryMediaType.VIDEO)
+        first.toggleShowOnlyBackedUp()
+        advanceUntilIdle()
+
+        val second = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        assertEquals(setOf("Camera", "Screenshots"), second.selectedFolders.value)
+        assertEquals(setOf(GalleryMediaType.VIDEO), second.selectedMediaTypes.value)
+        assertTrue(second.showOnlyBackedUp.value)
+
+        second.clearFilters()
+        val third = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        assertTrue(third.selectedFolders.value.isEmpty())
+        assertTrue(third.selectedMediaTypes.value.isEmpty())
+        assertFalse(third.showOnlyBackedUp.value)
+    }
+
+    @Test
+    fun testPersistedFolderMissingFromDeviceIsDropped() = runTest(testDispatcher) {
+        galleryPrefs().edit().clear().commit()
+        org.robolectric.Shadows.shadowOf(
+            ApplicationProvider.getApplicationContext<android.app.Application>(),
+        ).grantPermissions(
+            android.Manifest.permission.READ_MEDIA_IMAGES,
+            android.Manifest.permission.READ_EXTERNAL_STORAGE,
+        )
+        val provider = org.robolectric.Robolectric.setupContentProvider(
+            FakeMediaStoreProvider::class.java,
+            android.provider.MediaStore.AUTHORITY,
+        )
+        try {
+            provider.insertImage(id = 1L, dateTakenMillis = 1000L, dateAddedUnix = 1L, bucket = "Camera")
+            galleryPrefs().edit()
+                .putStringSet(BranchDamKeys.GALLERY_FILTER_FOLDERS, setOf("Camera", "NoSuchFolder"))
+                .commit()
+            val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+            advanceUntilIdle()
+
+            assertEquals(setOf("Camera"), viewModel.selectedFolders.value)
+            assertEquals(setOf("Camera"), galleryPrefs().getStringSet(BranchDamKeys.GALLERY_FILTER_FOLDERS, null))
+        } finally {
+            provider.shutdown()
+        }
+    }
+
     @Test
     fun testFilterAndSortAndFolder() = runTest(testDispatcher) {
         val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
@@ -465,29 +612,30 @@ class GalleryViewModelTest {
         assertEquals("PXL_A.jpg", displayed[2].mediaItem.displayName) // 1000L
 
         // Filter: VIDEOS
-        viewModel.setFilter(com.branchdam.mobile.ui.gallery.GalleryFilter.VIDEOS)
+        viewModel.toggleMediaType(GalleryMediaType.VIDEO)
         advanceUntilIdle()
         displayed = viewModel.displayedItems.value
         assertEquals(1, displayed.size)
         assertEquals("PXL_B.mp4", displayed[0].mediaItem.displayName)
 
         // Filter: RAW
-        viewModel.setFilter(com.branchdam.mobile.ui.gallery.GalleryFilter.RAW)
+        viewModel.toggleMediaType(GalleryMediaType.VIDEO)
+        viewModel.toggleMediaType(GalleryMediaType.RAW)
         advanceUntilIdle()
         displayed = viewModel.displayedItems.value
         assertEquals(1, displayed.size)
         assertEquals("PXL_C.dng", displayed[0].mediaItem.displayName)
 
         // Filter: ALL, Folder: Movies
-        viewModel.setFilter(com.branchdam.mobile.ui.gallery.GalleryFilter.ALL)
-        viewModel.setFolder("Movies")
+        viewModel.clearFilters()
+        viewModel.toggleFolder("Movies")
         advanceUntilIdle()
         displayed = viewModel.displayedItems.value
         assertEquals(1, displayed.size)
         assertEquals("PXL_B.mp4", displayed[0].mediaItem.displayName)
 
         // Sort by SIZE DESC
-        viewModel.setFolder(com.branchdam.mobile.ui.gallery.ALL_FOLDERS)
+        viewModel.clearFilters()
         viewModel.setSort(com.branchdam.mobile.ui.gallery.GallerySortProperty.SIZE, com.branchdam.mobile.ui.gallery.GallerySortDirection.DESC)
         advanceUntilIdle()
         displayed = viewModel.displayedItems.value
@@ -822,5 +970,29 @@ class GalleryViewModelTest {
 
         assertEquals(1, selectedCount)
         assertEquals(listOf(motionUri.toString(), rawUri.toString()), enqueued.map { it.first })
+    }
+
+    @Test
+    fun testPersistedFoldersKeptUnderLimitedAccess() = runTest(testDispatcher) {
+        galleryPrefs().edit().clear().commit()
+        val provider = org.robolectric.Robolectric.setupContentProvider(
+            FakeMediaStoreProvider::class.java,
+            android.provider.MediaStore.AUTHORITY,
+        )
+        try {
+            org.robolectric.Shadows.shadowOf(
+                ApplicationProvider.getApplicationContext<android.app.Application>(),
+            ).grantPermissions(android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+            provider.insertImage(id = 1L, dateTakenMillis = 1000L, dateAddedUnix = 1L, bucket = "Pictures")
+            galleryPrefs().edit()
+                .putStringSet(BranchDamKeys.GALLERY_FILTER_FOLDERS, setOf("Camera", "Screenshots"))
+                .commit()
+            val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+            advanceUntilIdle()
+
+            assertEquals(setOf("Camera", "Screenshots"), viewModel.selectedFolders.value)
+        } finally {
+            provider.shutdown()
+        }
     }
 }
