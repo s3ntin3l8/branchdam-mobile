@@ -454,10 +454,16 @@ class GalleryViewModelTest {
         advanceUntilIdle()
         assertEquals(setOf(1L, 2L, 3L, 4L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
 
-        // PHOTO alone is "not a video", so it includes DNGs; VIDEO alone is only the video.
+        // VIDEO alone is only the video.
         viewModel.toggleMediaType(GalleryMediaType.PHOTO)
         advanceUntilIdle()
         assertEquals(setOf(2L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
+
+        // PHOTO alone is "not a video": photos, DNGs and pairs, no video.
+        viewModel.toggleMediaType(GalleryMediaType.PHOTO)
+        viewModel.toggleMediaType(GalleryMediaType.VIDEO)
+        advanceUntilIdle()
+        assertEquals(setOf(1L, 3L, 4L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
 
         viewModel.clearFilters()
         viewModel.toggleMediaType(GalleryMediaType.RAW)
@@ -482,7 +488,7 @@ class GalleryViewModelTest {
             companionMediaItem = typedItem(5L, "Camera", mime = "image/x-adobe-dng", isRaw = true, name = "P.dng").primaryMediaItem,
         )
         viewModel.setItemsForTesting(listOf(camera, shots, movies, pair))
-        viewModel.toggleFolder("camera".replaceFirstChar { it.uppercase() })
+        viewModel.toggleFolder("camera")
         viewModel.toggleFolder("Screenshots")
         advanceUntilIdle()
         assertEquals(setOf(1L, 2L, 4L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
@@ -539,6 +545,12 @@ class GalleryViewModelTest {
     @Test
     fun testPersistedFolderMissingFromDeviceIsDropped() = runTest(testDispatcher) {
         galleryPrefs().edit().clear().commit()
+        org.robolectric.Shadows.shadowOf(
+            ApplicationProvider.getApplicationContext<android.app.Application>(),
+        ).grantPermissions(
+            android.Manifest.permission.READ_MEDIA_IMAGES,
+            android.Manifest.permission.READ_EXTERNAL_STORAGE,
+        )
         val provider = org.robolectric.Robolectric.setupContentProvider(
             FakeMediaStoreProvider::class.java,
             android.provider.MediaStore.AUTHORITY,
@@ -958,5 +970,29 @@ class GalleryViewModelTest {
 
         assertEquals(1, selectedCount)
         assertEquals(listOf(motionUri.toString(), rawUri.toString()), enqueued.map { it.first })
+    }
+
+    @Test
+    fun testPersistedFoldersKeptUnderLimitedAccess() = runTest(testDispatcher) {
+        galleryPrefs().edit().clear().commit()
+        val provider = org.robolectric.Robolectric.setupContentProvider(
+            FakeMediaStoreProvider::class.java,
+            android.provider.MediaStore.AUTHORITY,
+        )
+        try {
+            org.robolectric.Shadows.shadowOf(
+                ApplicationProvider.getApplicationContext<android.app.Application>(),
+            ).grantPermissions(android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+            provider.insertImage(id = 1L, dateTakenMillis = 1000L, dateAddedUnix = 1L, bucket = "Pictures")
+            galleryPrefs().edit()
+                .putStringSet(BranchDamKeys.GALLERY_FILTER_FOLDERS, setOf("Camera", "Screenshots"))
+                .commit()
+            val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+            advanceUntilIdle()
+
+            assertEquals(setOf("Camera", "Screenshots"), viewModel.selectedFolders.value)
+        } finally {
+            provider.shutdown()
+        }
     }
 }

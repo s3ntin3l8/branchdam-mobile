@@ -8,8 +8,13 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import com.branchdam.mobile.BranchDamKeys
 import com.branchdam.mobile.EngineHolder
+import com.branchdam.mobile.MediaAccessLevel
+import com.branchdam.mobile.mediaAccessLevel
 import com.branchdam.mobile.R
 import com.branchdam.mobile.lineage.LineageReview
 import com.branchdam.mobile.lineage.PairDetector
@@ -497,6 +502,13 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     /** Drops persisted folder filters whose folder is no longer on the device. */
     private fun pruneMissingFolders(existing: List<String>) {
         val current = _selectedFolders.value
+        // Under partial ("Select photos") access the scan only sees the picked
+        // items, so a missing folder says nothing about the device.
+        val context = getApplication<Application>()
+        val access = mediaAccessLevel(Build.VERSION.SDK_INT) { perm ->
+            ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+        }
+        if (access != MediaAccessLevel.FULL) return
         // An empty scan (no media access yet) says nothing about which folders exist.
         if (current.isEmpty() || existing.isEmpty()) return
         val kept = current.filterTo(mutableSetOf()) { sel -> existing.any { it.equals(sel, ignoreCase = true) } }
