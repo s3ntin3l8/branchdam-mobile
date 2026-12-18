@@ -34,7 +34,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
+import coil.decode.VideoFrameDecoder
 import coil.request.ImageRequest
+import com.branchdam.mobile.ui.isVideoSide
 import com.branchdam.mobile.R
 import com.branchdam.mobile.ui.components.ServerThumbnail
 import com.branchdam.mobile.OnPaired
@@ -288,33 +290,7 @@ private fun ServerAssetGridCard(
         ),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            val model = thumbnailModel(item)
-            if (model is ServerThumbnail) {
-                SubcomposeAsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(model)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = item.filename,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                    loading = { ServerAssetPlaceholder(item) },
-                    error = { ServerAssetPlaceholder(item) },
-                )
-            } else if (model != null) {
-                // Local URI: plain AsyncImage, no SubcomposeLayout per grid cell.
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(model)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = item.filename,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                ServerAssetPlaceholder(item)
-            }
+            ServerAssetPreview(item)
 
             // Badge overlay
             Surface(
@@ -336,6 +312,59 @@ private fun ServerAssetGridCard(
                 }
             }
         }
+    }
+}
+
+/**
+ * The grid picture for [item]. A file on this phone loads from its MediaStore
+ * URI (a video through [VideoFrameDecoder], which Coil's default decoders lack).
+ * If that load fails, or the phone has no copy, the server's thumbnail stands
+ * in; with neither, the cloud placeholder stays.
+ */
+@Composable
+internal fun ServerAssetPreview(
+    item: ServerAssetItem,
+    contentScale: ContentScale = ContentScale.Crop,
+    maxSidePx: Int? = 300,
+) {
+    val context = LocalContext.current
+    var localFailed by remember(item.contentUri) { mutableStateOf(false) }
+    val local = item.contentUri.takeIf { !localFailed }
+    if (local != null) {
+        val request = remember(local, item.filename, item.mimeType, maxSidePx) {
+            val builder = ImageRequest.Builder(context)
+                .data(local)
+                .crossfade(true)
+            if (maxSidePx != null) builder.size(maxSidePx, maxSidePx)
+            if (isVideoSide(item.filename, item.mimeType)) {
+                builder.decoderFactory(VideoFrameDecoder.Factory())
+            }
+            builder.build()
+        }
+        // Plain AsyncImage: no SubcomposeLayout per grid cell.
+        AsyncImage(
+            model = request,
+            contentDescription = item.filename,
+            contentScale = contentScale,
+            modifier = Modifier.fillMaxSize(),
+            onError = { localFailed = true },
+        )
+        return
+    }
+    if (item.nodeUuid.isNotBlank()) {
+        SubcomposeAsyncImage(
+            model = ImageRequest.Builder(context)
+                .data(ServerThumbnail(item.nodeUuid))
+                .crossfade(true)
+                .build(),
+            contentDescription = item.filename,
+            contentScale = contentScale,
+            modifier = Modifier.fillMaxSize(),
+            loading = { ServerAssetPlaceholder(item) },
+            error = { ServerAssetPlaceholder(item) },
+        )
+    } else {
+        ServerAssetPlaceholder(item)
     }
 }
 
