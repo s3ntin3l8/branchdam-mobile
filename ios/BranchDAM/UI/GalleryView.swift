@@ -37,7 +37,6 @@ public struct GalleryItem: Identifiable, Hashable, Equatable, Sendable {
 public class GalleryViewModel: ObservableObject {
     @Published public var items: [GalleryItem] = []
     @Published public var isLoading = true
-    @Published public var loadError: String? = nil
 
     // Multi-Selection State
     @Published public var isSelectionMode = false
@@ -49,21 +48,29 @@ public class GalleryViewModel: ObservableObject {
     nonisolated private static let batchSize = 200
     private var loadTask: Task<Void, Never>?
 
+    private enum GalleryUpdate: Sendable {
+        case initial([GalleryItem])
+        case append([GalleryItem])
+        case refine(Range<Int>, [GalleryItem])
+    }
+
     public func load() async {
         guard !Task.isCancelled else { return }
         loadTask?.cancel()
         isLoading = true
-        loadError = nil
 
         let task = Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return }
-            await Self.fetchItems { range, batch in
+            await Self.fetchItems { update in
                 guard !Task.isCancelled else { return }
-                if let range {
-                    self.items.replaceSubrange(range, with: batch)
-                } else {
+                switch update {
+                case .initial(let batch):
                     self.items = batch
                     self.isLoading = false
+                case .append(let batch):
+                    self.items.append(contentsOf: batch)
+                case .refine(let range, let batch):
+                    self.items.replaceSubrange(range, with: batch)
                 }
             }
         }
@@ -91,8 +98,15 @@ public class GalleryViewModel: ObservableObject {
         selectedIds.removeAll()
     }
 
+    private var eligibleUploadItems: [GalleryItem] {
+        items.filter { selectedIds.contains($0.id) && $0.hasResourceMetadata && !$0.isBackedUp }
+    }
+
+    fileprivate var eligibleUploadCount: Int { eligibleUploadItems.count }
+
     public func batchUpload() {
-        let targets = items.filter { selectedIds.contains($0.id) && !$0.isBackedUp }
+        let targets = eligibleUploadItems
+        guard !targets.isEmpty else { return }
         let requests: [PendingImportItem] = targets.map { item in
             let resources = PHAssetResource.assetResources(for: item.asset)
             let primary = resources.first(where: { $0.type == .photo || $0.type == .video || $0.type == .alternatePhoto }) ?? resources.first
@@ -249,7 +263,7 @@ public class GalleryViewModel: ObservableObject {
     }
 
     nonisolated private static func fetchItems(
-        publish: @MainActor (Range<Int>?, [GalleryItem]) -> Void
+        publish: @MainActor (GalleryUpdate) -> Void
     ) async {
         let options = PhotoKitAssetFetch.options(for: .discovery)
         options.predicate = NSPredicate(
@@ -290,7 +304,7 @@ public class GalleryViewModel: ObservableObject {
         }
 
         let firstCount = assets.count
-        await publish(nil, placeholders(for: 0..<firstCount))
+        await publish(.initial(placeholders(for: 0..<firstCount)))
         guard !Task.isCancelled, firstCount > 0 else { return }
 
         // PhotoKit already supplies descending dates. Order the remainder as values
@@ -308,7 +322,7 @@ public class GalleryViewModel: ObservableObject {
         assets.append(contentsOf: ordered.compactMap { remainingByID[$0.id] })
         metadata.append(contentsOf: ordered)
         if assets.count > firstCount {
-            await publish(firstCount..<firstCount, placeholders(for: firstCount..<assets.count))
+            await publish(.append(placeholders(for: firstCount..<assets.count)))
         }
 
         guard !Task.isCancelled else { return }
@@ -339,7 +353,7 @@ public class GalleryViewModel: ObservableObject {
                 )
             }
             refined.append(contentsOf: batch)
-            await publish(range, batch)
+            await publish(.refine(range, batch))
         }
 
         // A RAW and its companion can straddle resource batches.
@@ -352,7 +366,7 @@ public class GalleryViewModel: ObservableObject {
                                    isRaw: item.isRaw, isOffloaded: item.isOffloaded,
                                    backupStatus: item.backupStatus, derivativeLocalId: annotation.derivativeLocalId)
             }
-            await publish(0..<refined.count, paired)
+            await publish(.refine(0..<refined.count, paired))
         }
     }
 
@@ -445,18 +459,13 @@ public struct GalleryView: View {
 
     public init() {}
 
-    private var eligibleUploadCount: Int {
-        viewModel.items.filter {
-            viewModel.selectedIds.contains($0.id) && $0.hasResourceMetadata && !$0.isBackedUp
-        }.count
-    }
-
     public var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 galleryContent
 
                 if viewModel.isSelectionMode && !viewModel.selectedIds.isEmpty {
+                    let eligibleUploadCount = viewModel.eligibleUploadCount
                     HStack(spacing: 16) {
                         Button {
                             viewModel.batchUpload()
@@ -511,7 +520,7 @@ public struct GalleryView: View {
                             viewModel.isSelectionMode = false
                             viewModel.clearSelection()
                         }
-                    } else if !viewModel.isLoading && viewModel.loadError == nil && !viewModel.items.isEmpty {
+                    } else if !viewModel.isLoading && !viewModel.items.isEmpty {
                         Text("\(viewModel.items.count) items")
                             .font(.caption)
                             .foregroundColor(.secondary)
@@ -551,12 +560,6 @@ public struct GalleryView: View {
         if viewModel.isLoading {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let error = viewModel.loadError {
-            ContentUnavailableView(
-                "Could Not Load Gallery",
-                systemImage: "exclamationmark.triangle",
-                description: Text(error)
-            )
         } else if viewModel.items.isEmpty {
             ContentUnavailableView(
                 "No Media Found",
