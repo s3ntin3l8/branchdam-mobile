@@ -232,14 +232,8 @@ fun ServerGalleryDetailScreen(
 
                 // The view model is shared across detail entries, so a state
                 // for another asset must not render here.
-                val detail = uiState.detail
-                val detailForThisAsset = when (detail) {
-                    is ServerAssetDetailState.Idle -> null
-                    is ServerAssetDetailState.Loading -> detail.takeIf { it.nodeUuid == detailUuid }
-                    is ServerAssetDetailState.Loaded -> detail.takeIf { it.nodeUuid == detailUuid }
-                    is ServerAssetDetailState.Failed -> detail.takeIf { it.nodeUuid == detailUuid }
-                }
-                if (detailUuid != null && detailForThisAsset != null) DetailsCard(detailForThisAsset)
+                val detailForThisAsset = detailStateForAsset(uiState.detail, detailUuid)
+                if (detailForThisAsset != null) DetailsCard(detailForThisAsset)
             }
         }
     }
@@ -248,7 +242,21 @@ fun ServerGalleryDetailScreen(
 private val detailUuidPattern =
     Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
-/** The "Details" section: a placeholder while loading, a note when the detail is unavailable. */
+/**
+ * The view model is shared across detail entries, so only a state for the
+ * opened asset renders: null for no real UUID, Idle, or another asset's state.
+ */
+internal fun detailStateForAsset(state: ServerAssetDetailState, detailUuid: String?): ServerAssetDetailState? {
+    if (detailUuid == null) return null
+    return when (state) {
+        is ServerAssetDetailState.Idle -> null
+        is ServerAssetDetailState.Loading -> state.takeIf { it.nodeUuid == detailUuid }
+        is ServerAssetDetailState.Loaded -> state.takeIf { it.nodeUuid == detailUuid }
+        is ServerAssetDetailState.Failed -> state.takeIf { it.nodeUuid == detailUuid }
+    }
+}
+
+/** The "Details" section: a placeholder while loading (Idle never reaches it), a note when the detail is unavailable. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetailsCard(state: ServerAssetDetailState) {
