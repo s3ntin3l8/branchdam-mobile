@@ -139,6 +139,10 @@ var addedColumns = []struct{ table, name, ddl string }{
 	// being sent to, saved before the first PATCH so a later attempt (or a
 	// restarted app) resumes from the server's offset. '' when none.
 	{"upload_queue", "tus_upload_url", "TEXT NOT NULL DEFAULT ''"},
+	// downloaded is 1 for a row recorded by RecordDownloadedMedia: a copy
+	// the user saved from the server back onto the phone, never uploaded
+	// from it. 0 for every other row.
+	{"local_media_state", "downloaded", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 // ensureColumn adds column name to table unless it already exists.

@@ -31,6 +31,11 @@ func (q *Queue) RecordLocalMedia(localID, nodeUUID, blake3Hash, lifecycleState s
 // re-enqueued item still read as OFFLOADED, and made the delete event for
 // it be skipped ("the server master is kept"), so a photo the user
 // deleted stayed on the server.
+//
+// It also clears the downloaded flag: a localID that was once a saved
+// server copy and is now enqueued from a real local file is an uploaded
+// item again, so IsDownloadedCopy must read false (otherwise the system
+// trash path would keep skipping its delete event).
 func (q *Queue) RecordLocalMediaWithBaseline(localID, nodeUUID, blake3Hash, lifecycleState string, sizeBytes, modifiedUnix int64) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -46,6 +51,7 @@ func (q *Queue) RecordLocalMediaWithBaseline(localID, nodeUUID, blake3Hash, life
 		blake3_hash = excluded.blake3_hash,
 		lifecycle_state = excluded.lifecycle_state,
 		is_offloaded = excluded.is_offloaded,
+		downloaded = 0,
 		updated_at_unix = excluded.updated_at_unix,
 		size_bytes = excluded.size_bytes,
 		modified_unix = excluded.modified_unix
@@ -493,4 +499,76 @@ func (q *Queue) LocalStateByBlake3() (map[string]LocalHashState, error) {
 		return nil, fmt.Errorf("read local media by hash failed: %w", err)
 	}
 	return out, nil
+}
+
+// ErrDownloadedRecordConflict: RecordDownloadedMedia found a row for the
+// local ID that is not a downloaded copy of the same node and content, so it
+// refuses to turn an uploaded item (or another asset) into a downloaded one.
+var ErrDownloadedRecordConflict = errors.New("local id already recorded for other content")
+
+// RecordDownloadedMedia records a copy the user saved from the server back
+// onto the phone: a local_media_state row for localID with the server node
+// and its BLAKE3, lifecycle ACTIVE, is_offloaded = 0 and downloaded = 1, plus
+// the reclaim baseline of the saved file. GetAllMediaStatuses then reports
+// the item COMPLETED (node set, not offloaded), so the shells' intake never
+// uploads it again. It creates no upload_queue row and queues no event, and
+// never sets is_offloaded. Recording the same localID again (node and hash
+// unchanged) updates only the baseline; a row for the localID that is not a
+// downloaded copy of the same node and hash is ErrDownloadedRecordConflict.
+func (q *Queue) RecordDownloadedMedia(localID, nodeUUID, blake3Hash string, sizeBytes, modifiedUnix int64) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	now := nowUnix()
+	var curNode, curHash string
+	var downloaded int
+	err := q.db.QueryRow(`SELECT node_uuid, blake3_hash, downloaded FROM local_media_state WHERE local_id = ?`, localID).
+		Scan(&curNode, &curHash, &downloaded)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		_, err = q.db.Exec(`
+		INSERT INTO local_media_state (
+			local_id, node_uuid, blake3_hash, lifecycle_state, is_offloaded, downloaded,
+			created_at_unix, updated_at_unix, size_bytes, modified_unix
+		) VALUES (?, ?, ?, 'ACTIVE', 0, 1, ?, ?, ?, ?)`,
+			localID, nodeUUID, blake3Hash, now, now, sizeBytes, modifiedUnix)
+		return err
+	case err != nil:
+		return err
+	}
+	if downloaded != 1 || curNode != nodeUUID || !strings.EqualFold(curHash, blake3Hash) {
+		return ErrDownloadedRecordConflict
+	}
+	_, err = q.db.Exec(`
+	UPDATE local_media_state
+	SET size_bytes = ?, modified_unix = ?, updated_at_unix = ?
+	WHERE local_id = ? AND downloaded = 1`, sizeBytes, modifiedUnix, now, localID)
+	return err
+}
+
+// IsDownloadedCopy reports whether localID's row was recorded by
+// RecordDownloadedMedia. An unknown localID is false.
+func (q *Queue) IsDownloadedCopy(localID string) (bool, error) {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+
+	var downloaded int
+	err := q.db.QueryRow(`SELECT downloaded FROM local_media_state WHERE local_id = ?`, localID).Scan(&downloaded)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return downloaded == 1, nil
+}
+
+// ForgetDownloadedMedia deletes localID's local_media_state row, only when it
+// is a downloaded copy; any other row (an uploaded item) is left untouched.
+func (q *Queue) ForgetDownloadedMedia(localID string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	_, err := q.db.Exec(`DELETE FROM local_media_state WHERE local_id = ? AND downloaded = 1`, localID)
+	return err
 }

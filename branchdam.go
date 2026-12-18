@@ -153,7 +153,8 @@ const (
 	CodeAuthFailed = "AUTH_FAILED"
 	// CodeServerUnsupported: the server answered 404, or a non-JSON 2xx
 	// (e.g. its web app's HTML), on the asset list route (ListServerAssets),
-	// i.e. it predates that endpoint. Retrying
+	// or a non-JSON 404 / HTML 2xx on the content download
+	// (DownloadServerAsset), i.e. it predates that endpoint. Retrying
 	// cannot help until the server is updated. Same string as
 	// client.CodeServerUnsupported, which errToError passes through.
 	CodeServerUnsupported = "SERVER_UNSUPPORTED"

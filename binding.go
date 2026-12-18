@@ -411,6 +411,79 @@ func BindingFetchServerThumbnail(nodeUuid, destPath string) (bool, error) {
 	return e.FetchServerThumbnail(nodeUuid, destPath)
 }
 
+// BindingDownloadServerAsset downloads the server master of nodeUuid to
+// destPath (see Engine.DownloadServerAsset): written as destPath+".part",
+// resumed from an existing part after re-hashing it, verified against
+// expectedBlake3 (64 hex, any case) and the server's X-Blake3-Hash, then
+// renamed. No timeout; BindingCancelServerDownload stops it (CONTEXT_CANCELED,
+// part kept). One download at a time (INVALID_INPUT "download already
+// running"). Errors: AUTH_FAILED, NOT_FOUND, SERVER_UNSUPPORTED, HASH_MISMATCH,
+// INVALID_INPUT, IO_ERROR, NETWORK_ERROR, CONTEXT_CANCELED. It holds the
+// binding read lock for the whole call.
+func BindingDownloadServerAsset(nodeUuid, expectedBlake3, destPath string) error {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return err
+	}
+	defer release()
+	return e.DownloadServerAsset(nodeUuid, expectedBlake3, destPath)
+}
+
+// BindingCancelServerDownload aborts the server download in flight, if any.
+// It takes no binding lock, so it works while BindingClose waits for the
+// download; a no-op when none runs.
+func BindingCancelServerDownload() {
+	CancelServerDownload()
+}
+
+// BindingGetServerDownloadProgress returns {"nodeUuid":"…","bytes":n,"total":m}
+// for the download in flight, or {} when none runs. total is 0 until the
+// server's headers arrive.
+func BindingGetServerDownloadProgress() string {
+	return ServerDownloadProgress()
+}
+
+// BindingRecordDownloadedMedia records a copy saved from the server so it
+// counts as backed up: a local_media_state row for localID (lifecycle ACTIVE,
+// never offloaded, downloaded=1) that BindingGetAllMediaStatuses reports as
+// COMPLETED, so intake never uploads it. A second call for the same localID
+// updates only the baseline (sizeBytes, modifiedUnix), so the shells can
+// record before publishing the file and again after. No upload row and no
+// event is created. INVALID_INPUT for an empty localID or nodeUuid or a
+// blake3Hash that is not 64 hex characters.
+func BindingRecordDownloadedMedia(localID, nodeUuid, blake3Hash string, sizeBytes, modifiedUnix int64) error {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return err
+	}
+	defer release()
+	return e.RecordDownloadedMedia(localID, nodeUuid, blake3Hash, sizeBytes, modifiedUnix)
+}
+
+// BindingIsDownloadedCopy reports whether localID was recorded by
+// BindingRecordDownloadedMedia. The system-trash path must skip such items:
+// deleting a downloaded copy never trashes the server master.
+func BindingIsDownloadedCopy(localID string) (bool, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	return e.IsDownloadedCopy(localID)
+}
+
+// BindingForgetDownloadedMedia deletes localID's row only when it is a
+// downloaded copy (no-op otherwise). Shells call it when saving fails after
+// the first BindingRecordDownloadedMedia.
+func BindingForgetDownloadedMedia(localID string) error {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return err
+	}
+	defer release()
+	return e.ForgetDownloadedMedia(localID)
+}
+
 func splitIDs(s string) []string {
 	var out []string
 	for _, p := range strings.Split(s, ",") {

@@ -319,11 +319,12 @@ func (e *unmarshalError) Error() string { return "unmarshal response failed: " +
 func (e *unmarshalError) Unwrap() error { return e.err }
 
 // looksLikeJSON reports false for a response that is evidently not JSON: a
-// Content-Type other than application/json (parameters ignored), or a body
+// Content-Type other than application/json or a +json type such as the
+// server's application/problem+json envelope (parameters ignored), or a body
 // whose first non-space byte is '<' (an HTML page).
 func looksLikeJSON(contentType string, body []byte) bool {
 	mt, _, err := mime.ParseMediaType(contentType)
-	if err != nil || mt != "application/json" {
+	if err != nil || (mt != "application/json" && !strings.HasSuffix(mt, "+json")) {
 		return false
 	}
 	trimmed := bytes.TrimLeft(body, " \t\r\n")
@@ -463,6 +464,10 @@ func (c *Client) ListAssets(ctx context.Context, query string) (items []AssetLis
 const MaxThumbnailBytes = 4 << 20 // 4 MiB
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// ValidNodeUUID reports whether s is a canonical node UUID. It is the one
+// check the client's asset routes and the binding's download share.
+func ValidNodeUUID(s string) bool { return uuidPattern.MatchString(s) }
 
 // FetchThumbnail calls GET /api/v1/agent/assets/{nodeUUID}/thumbnail and
 // streams the image to w (at most MaxThumbnailBytes; the body is never

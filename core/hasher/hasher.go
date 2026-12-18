@@ -103,6 +103,12 @@ func FullHash(r io.Reader) (string, error) {
 	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
+// NewFullHasher returns an incremental BLAKE3-256 hasher; hex.EncodeToString
+// of its Sum(nil) is what FullHash returns for the same bytes. Callers that
+// cannot hand over one reader (a resumed download hashes the bytes already on
+// disk, then the new ones) feed it themselves.
+func NewFullHasher() hash.Hash { return blake3.New() }
+
 // StreamingHasher computes the sampled FastHash and the BLAKE3-256 FullHash
 // in a single forward pass over content whose size is known up front (a
 // file, after Stat). Write must be fed the content sequentially from offset
