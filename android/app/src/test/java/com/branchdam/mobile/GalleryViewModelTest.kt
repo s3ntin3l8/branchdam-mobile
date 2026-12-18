@@ -10,6 +10,7 @@ import androidx.work.Configuration
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.branchdam.mobile.BranchDamKeys
 import com.branchdam.mobile.EngineHolder
+import com.branchdam.mobile.FakeMediaStoreProvider
 import com.branchdam.mobile.observer.MediaItem
 import com.branchdam.mobile.observer.UploadStaging
 import com.branchdam.mobile.triage.MediaStoreDeleter
@@ -364,6 +365,62 @@ class GalleryViewModelTest {
         // The one-shot migration then acts exactly once.
         assertTrue(GalleryFolderPrefs.migrateLegacy(prefs))
         assertFalse(GalleryFolderPrefs.migrateLegacy(prefs))
+    }
+
+    @Test
+    fun testPhaseTwoLoadsEveryImageWithoutACap() = runTest(testDispatcher) {
+        val provider = org.robolectric.Robolectric.setupContentProvider(
+            FakeMediaStoreProvider::class.java,
+            android.provider.MediaStore.AUTHORITY,
+        )
+        try {
+            for (i in 1L..7000L) {
+                provider.insertImage(id = i, dateTakenMillis = i * 1000L, dateAddedUnix = i)
+            }
+            val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+            advanceUntilIdle()
+
+            assertEquals(7000, viewModel.items.value.size)
+            assertEquals(7000, viewModel.displayedItems.value.size)
+        } finally {
+            provider.shutdown()
+        }
+    }
+
+    @Test
+    fun testDateSortUsesSortDateMillisForUndatedItems() = runTest(testDispatcher) {
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+
+        fun item(id: Long, name: String, takenMillis: Long, addedUnix: Long) = GalleryItem(
+            primaryMediaItem = MediaItem(
+                id = id, contentUri = "content://images/$id",
+                filePath = "/sdcard/$name", displayName = name,
+                mimeType = "image/jpeg", sizeBytes = 1L,
+                dateTakenUnix = takenMillis / 1000L, isRaw = false,
+                dateTakenMillis = takenMillis, dateAddedUnix = addedUnix,
+            )
+        )
+        val oldDated = item(1L, "dated.jpg", takenMillis = 1_000_000L, addedUnix = 2_000L)
+        val recentUndated = item(2L, "screenshot.png", takenMillis = 0L, addedUnix = 5_000L)
+        assertEquals(5_000_000L, recentUndated.primaryMediaItem.sortDateMillis)
+
+        viewModel.setItemsForTesting(listOf(oldDated, recentUndated))
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf("screenshot.png", "dated.jpg"),
+            viewModel.displayedItems.value.map { it.mediaItem.displayName },
+        )
+        viewModel.setSort(
+            com.branchdam.mobile.ui.gallery.GallerySortProperty.DATE,
+            com.branchdam.mobile.ui.gallery.GallerySortDirection.ASC,
+        )
+        advanceUntilIdle()
+        assertEquals(
+            listOf("dated.jpg", "screenshot.png"),
+            viewModel.displayedItems.value.map { it.mediaItem.displayName },
+        )
     }
 
     @Test

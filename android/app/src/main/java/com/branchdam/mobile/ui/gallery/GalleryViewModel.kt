@@ -152,9 +152,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         when (sortProp) {
             GallerySortProperty.DATE -> {
                 filtered = if (sortDir == GallerySortDirection.DESC) {
-                    filtered.sortedByDescending { it.primaryMediaItem.dateTakenUnix }
+                    filtered.sortedByDescending { it.primaryMediaItem.sortDateMillis }
                 } else {
-                    filtered.sortedBy { it.primaryMediaItem.dateTakenUnix }
+                    filtered.sortedBy { it.primaryMediaItem.sortDateMillis }
                 }
             }
             GallerySortProperty.SIZE -> {
@@ -219,8 +219,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 // Phase 2: Full background scan for complete gallery history
                 withContext(ioDispatcher) {
                     val context = getApplication<Application>()
-                    val fullImages = MediaScanner.queryRecentImages(context, limit = 5000)
-                    val fullVideos = MediaScanner.queryRecentVideos(context, limit = 1000)
+                    // limit = 0: no cap, so the whole camera roll loads.
+                    val fullImages = MediaScanner.queryRecentImages(context, limit = 0)
+                    val fullVideos = MediaScanner.queryRecentVideos(context, limit = 0)
                     val fullAll = fullImages + fullVideos
                     if (fullAll.size > initialItems.size) {
                         val statuses = EngineHolder.getAllMediaStatuses()
