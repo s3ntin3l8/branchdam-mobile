@@ -30,6 +30,9 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.*
 import androidx.compose.runtime.*
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,6 +87,7 @@ fun GalleryScreen(
     val selectedStatuses by viewModel.selectedStatuses.collectAsStateWithLifecycle()
     val favoritesOnly by viewModel.favoritesOnly.collectAsStateWithLifecycle()
     val pairsOnly by viewModel.pairsOnly.collectAsStateWithLifecycle()
+    val dateRange by viewModel.dateRange.collectAsStateWithLifecycle()
     val activeFilterCount by viewModel.activeFilterCount.collectAsStateWithLifecycle()
     val noFoldersSelected by viewModel.noFoldersSelected.collectAsStateWithLifecycle()
     val availableFolders by viewModel.availableFolders.collectAsStateWithLifecycle()
@@ -251,6 +255,8 @@ fun GalleryScreen(
                                 favoritesSupported = viewModel.favoritesSupported,
                                 favoritesOnly = favoritesOnly,
                                 pairsOnly = pairsOnly,
+                                dateRange = dateRange,
+                                onSetDateRange = viewModel::setDateRange,
                                 onToggleFolder = viewModel::toggleFolder,
                                 onToggleMediaType = viewModel::toggleMediaType,
                                 onToggleStatus = viewModel::toggleStatus,
@@ -332,10 +338,18 @@ fun GalleryScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = modifier,
     ) { padding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+        ) {
+            dateRange?.let { range ->
+                DateRangeChip(range = range, onClear = { viewModel.setDateRange(null) })
+            }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
         ) {
             PullToRefreshBox(
                 isRefreshing = isLoading,
@@ -424,7 +438,29 @@ fun GalleryScreen(
                 )
             }
         }
+        }
     }
+}
+
+/** The active date filter, with a clear icon, shown above the grid. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DateRangeChip(range: GalleryDateRange, onClear: () -> Unit) {
+    val formatter = remember { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM) }
+    val label = formatDateRange(range, formatter, ZoneId.systemDefault())
+    InputChip(
+        selected = true,
+        onClick = onClear,
+        label = { Text(label) },
+        trailingIcon = {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = stringResource(R.string.gallery_filter_date_clear),
+                modifier = Modifier.size(InputChipDefaults.IconSize),
+            )
+        },
+        modifier = Modifier.padding(horizontal = 12.dp),
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)

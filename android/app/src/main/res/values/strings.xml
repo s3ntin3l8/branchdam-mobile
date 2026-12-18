@@ -33,6 +33,9 @@
     <string name="gallery_filter_status_backed_up">Backed up</string>
     <string name="gallery_filter_status_cloud_only">Cloud only</string>
     <string name="gallery_filter_favorites_only">Favorites only</string>
+    <string name="gallery_filter_date_section">Date</string>
+    <string name="gallery_filter_date_pick">Pick a date range</string>
+    <string name="gallery_filter_date_clear">Clear date range</string>
     <string name="gallery_filter_pairs_only">RAW+JPEG pairs only</string>
     <string name="gallery_sort_media">Sort media</string>
     <string name="gallery_sort_date_newest">Date (Newest First)</string>
