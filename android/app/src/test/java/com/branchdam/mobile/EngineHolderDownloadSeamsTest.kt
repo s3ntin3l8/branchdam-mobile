@@ -66,7 +66,7 @@ class EngineHolderDownloadSeamsTest {
     }
 
     @Test
-    fun cancelAndProgressDoNothingWhenTheEngineIsNotOpen() {
+    fun cancelStillReachesTheBindingAndProgressReturnsEmptyWhenTheEngineIsNotOpen() {
         EngineHolder.setStateForTest(nativeAvailable = true, initialized = false)
         var cancelled = false
         EngineHolder.cancelServerDownloadBinding = { cancelled = true }
