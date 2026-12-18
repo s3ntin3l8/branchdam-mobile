@@ -80,17 +80,64 @@ func TestListServerAssets_MergesLocalStateByHash(t *testing.T) {
 	for _, it := range items {
 		byNode[it.NodeUUID] = it
 	}
-	if d := byNode["n-device"]; d.LocalID != "content://media/1" || d.IsOffloaded || d.Filename != "a.jpg" || d.CapturedAtUnix != 100 {
+	if d := byNode["n-device"]; d.LocalID != "content://media/1" || d.IsOffloaded || d.ServerOnly || d.Filename != "a.jpg" || d.CapturedAtUnix != 100 {
 		t.Errorf("on-device item = %+v", d)
 	}
-	if o := byNode["n-off"]; o.LocalID != "content://media/2" || !o.IsOffloaded || o.CapturedAtUnix != 300 {
+	if o := byNode["n-off"]; o.LocalID != "content://media/2" || !o.IsOffloaded || o.ServerOnly || o.CapturedAtUnix != 300 {
 		t.Errorf("offloaded item = %+v (unknown capture time falls back to indexedAt)", o)
 	}
-	if s := byNode["n-srv"]; s.LocalID != "" || !s.IsOffloaded || s.LifecycleState != "HIDDEN" {
+	if s := byNode["n-srv"]; s.LocalID != "" || !s.IsOffloaded || !s.ServerOnly || s.LifecycleState != "HIDDEN" {
 		t.Errorf("server-only item = %+v", s)
 	}
-	if n := byNode["n-nohash"]; n.LocalID != "" || !n.IsOffloaded {
+	if n := byNode["n-nohash"]; n.LocalID != "" || !n.IsOffloaded || !n.ServerOnly {
 		t.Errorf("hashless item must not match a hashless local row: %+v", n)
+	}
+}
+
+func TestBindingListServerAssetsPage_CarriesTypeVerificationTierAndServerOnly(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"items":[
+			{"nodeUuid":"n-off","fullHash":"` + hashOffloaded + `","fileName":"b.jpg","mimeType":"image/jpeg","verified":true,"tier":"TIER3_MASTER_ARCHIVE","lifecycleState":"ACTIVE"},
+			{"nodeUuid":"n-srv","fullHash":"` + hashServerOnl + `","fileName":"c.mp4","mimeType":"video/mp4","verified":false,"tier":"TIER1_HOT","lifecycleState":"ACTIVE"}
+		],"nextCursor":""}`))
+	}))
+	defer srv.Close()
+	if err := BindingOpen(filepath.Join(t.TempDir(), "engine.db"), srv.URL, "key", "test", "0.1.0", "127.0.0.1,localhost"); err != nil {
+		t.Fatalf("BindingOpen: %v", err)
+	}
+	defer BindingClose()
+	// A reclaimed local original: matched, offloaded, not server-only.
+	if err := bindingEngine.queue.RecordLocalMedia("content://media/9", "n-off", hashOffloaded, "ACTIVE"); err != nil {
+		t.Fatal(err)
+	}
+	if err := bindingEngine.queue.SetMediaOffloaded("content://media/9", true); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := BindingListServerAssetsPage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Assets []ServerAssetItem `json:"assets"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]ServerAssetItem{}
+	for _, a := range got.Assets {
+		by[a.NodeUUID] = a
+	}
+	if m := by["n-off"]; m.MimeType != "image/jpeg" || !m.Verified || m.Tier != "TIER3_MASTER_ARCHIVE" || m.ServerOnly || !m.IsOffloaded {
+		t.Errorf("matched offloaded item = %+v", m)
+	}
+	if u := by["n-srv"]; u.MimeType != "video/mp4" || u.Verified || u.Tier != "TIER1_HOT" || !u.ServerOnly {
+		t.Errorf("unmatched item = %+v", u)
+	}
+	for _, key := range []string{`"mimeType":"image/jpeg"`, `"verified":true`, `"serverOnly":true`, `"serverOnly":false`} {
+		if !strings.Contains(out, key) {
+			t.Errorf("json %s lacks %s", out, key)
+		}
 	}
 }
 

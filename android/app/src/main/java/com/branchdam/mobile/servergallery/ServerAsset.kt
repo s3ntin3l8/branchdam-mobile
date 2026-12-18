@@ -17,6 +17,11 @@ data class ServerAsset(
     val capturedAtUnix: Long = 0L,
     val isOffloaded: Boolean = false,
     val lifecycleState: String = "ACTIVE",
+    val mimeType: String = "",
+    val verified: Boolean = false,
+    val tier: String = "",
+    /** No local_media_state row matched: this phone never had the asset. */
+    val serverOnly: Boolean = false,
 )
 
 /**
@@ -58,6 +63,10 @@ private fun parseServerAssetArray(array: JSONArray?): List<ServerAsset> {
             capturedAtUnix = obj.optLong("capturedAtUnix", 0L),
             isOffloaded = obj.optBoolean("isOffloaded", false),
             lifecycleState = obj.optString("lifecycleState", "ACTIVE"),
+            mimeType = obj.optString("mimeType", ""),
+            verified = obj.optBoolean("verified", false),
+            tier = obj.optString("tier", ""),
+            serverOnly = obj.optBoolean("serverOnly", false),
         )
     }
     return out

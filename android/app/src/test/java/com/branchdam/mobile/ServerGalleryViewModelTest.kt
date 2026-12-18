@@ -148,6 +148,48 @@ class ServerGalleryViewModelTest {
     }
 
     @Test
+    fun serverOnlyFilterShowsOnlyAssetsThisPhoneNeverHadAndKeepsTheNewFields() = runTest(testDispatcher) {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val assets = listOf(
+            ServerAsset(
+                nodeUuid = "n-server", blake3Hash = "h1", filename = "Elsewhere.JPG", isOffloaded = true,
+                serverOnly = true, mimeType = "image/jpeg", verified = true, tier = "TIER3_MASTER_ARCHIVE", lifecycleState = "HIDDEN",
+            ),
+            // Reclaimed from this phone: offloaded, but not server-only.
+            ServerAsset(localId = "content://media/external/images/media/8", nodeUuid = "n-reclaimed", blake3Hash = "h2", filename = "Gone.JPG", isOffloaded = true),
+        )
+        val vm = ServerGalleryViewModel(
+            app,
+            getEngineAssets = { ServerAssetList(assets) },
+            localUrisProvider = { emptyMap() },
+            ioDispatcher = testDispatcher,
+        )
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        vm.setFilter(ServerGalleryFilter.SERVER_ONLY)
+        val shown = vm.uiState.value.filteredItems
+        assertEquals(listOf("n-server"), shown.map { it.nodeUuid })
+        assertEquals("image/jpeg", shown[0].mimeType)
+        assertTrue(shown[0].verified)
+        assertEquals("TIER3_MASTER_ARCHIVE", shown[0].tier)
+        assertEquals("HIDDEN", shown[0].lifecycleState)
+        vm.setFilter(ServerGalleryFilter.OFFLOADED_ONLY)
+        assertEquals(listOf("n-reclaimed"), vm.uiState.value.filteredItems.map { it.nodeUuid })
+    }
+
+    @Test
+    fun parseServerAssets_readsTypeVerificationTierAndServerOnly() {
+        val a = parseServerAssets(
+            """[{"nodeUuid":"n","mimeType":"video/mp4","verified":true,"tier":"TIER1_HOT","serverOnly":true}]""",
+        ).single()
+        assertEquals("video/mp4", a.mimeType)
+        assertTrue(a.verified)
+        assertEquals("TIER1_HOT", a.tier)
+        assertTrue(a.serverOnly)
+        assertEquals(false, parseServerAssets("""[{"nodeUuid":"n"}]""").single().serverOnly)
+    }
+
+    @Test
     fun failedFetchShowsTheErrorAndKeepsThePreviousList() = runTest(testDispatcher) {
         val app = ApplicationProvider.getApplicationContext<Application>()
         var fail = false

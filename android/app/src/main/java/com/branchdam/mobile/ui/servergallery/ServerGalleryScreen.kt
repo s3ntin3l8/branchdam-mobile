@@ -174,6 +174,11 @@ fun ServerGalleryScreen(
                             )
                         },
                     )
+                    FilterChip(
+                        selected = uiState.filter == ServerGalleryFilter.SERVER_ONLY,
+                        onClick = { viewModel.setFilter(ServerGalleryFilter.SERVER_ONLY) },
+                        label = { Text(stringResource(R.string.server_gallery_filter_server_only)) },
+                    )
                 }
 
                 // Search TextField
