@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
@@ -91,6 +92,10 @@ fun GalleryScreen(
     val favoritesOnly by viewModel.favoritesOnly.collectAsStateWithLifecycle()
     val pairsOnly by viewModel.pairsOnly.collectAsStateWithLifecycle()
     val dateRange by viewModel.dateRange.collectAsStateWithLifecycle()
+    val selectedCollection by viewModel.selectedCollection.collectAsStateWithLifecycle()
+    val collectionsState by viewModel.collectionsState.collectAsStateWithLifecycle()
+    val collectionBanner by viewModel.collectionBanner.collectAsStateWithLifecycle()
+    var showUploadAllDialog by remember { mutableStateOf(false) }
     val activeFilterCount by viewModel.activeFilterCount.collectAsStateWithLifecycle()
     val noFoldersSelected by viewModel.noFoldersSelected.collectAsStateWithLifecycle()
     val availableFolders by viewModel.availableFolders.collectAsStateWithLifecycle()
@@ -172,6 +177,41 @@ fun GalleryScreen(
                     Text(stringResource(R.string.common_cancel))
                 }
             }
+        )
+    }
+
+    val banner = collectionBanner
+    if (showUploadAllDialog && banner != null && banner.count > 0) {
+        AlertDialog(
+            onDismissRequest = { showUploadAllDialog = false },
+            title = { Text(stringResource(R.string.gallery_collection_upload_all)) },
+            text = {
+                Text(
+                    pluralStringResource(
+                        R.plurals.gallery_collection_upload_confirm,
+                        banner.count,
+                        banner.count,
+                        formatFileSize(banner.totalBytes),
+                    )
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showUploadAllDialog = false
+                    viewModel.uploadCollectionMissing(context) { count ->
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                context.resources.getQuantityString(R.plurals.gallery_enqueued_snackbar, count, count)
+                            )
+                        }
+                    }
+                }) { Text(stringResource(R.string.gallery_collection_upload_all)) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showUploadAllDialog = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
         )
     }
 
@@ -271,6 +311,10 @@ fun GalleryScreen(
                                 favoritesOnly = favoritesOnly,
                                 pairsOnly = pairsOnly,
                                 dateRange = dateRange,
+                                selectedCollection = selectedCollection,
+                                collectionsState = collectionsState,
+                                onLoadCollections = viewModel::loadCollections,
+                                onSelectCollection = viewModel::selectCollection,
                                 onSetDateRange = viewModel::setDateRange,
                                 onToggleFolder = viewModel::toggleFolder,
                                 onToggleMediaType = viewModel::toggleMediaType,
@@ -379,8 +423,16 @@ fun GalleryScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            dateRange?.let { range ->
-                DateRangeChip(range = range, onClear = { viewModel.setDateRange(null) })
+            val collection = selectedCollection
+            if (collection != null) {
+                CollectionChip(collection = collection, onClear = { viewModel.setDateRange(null) })
+                collectionBanner?.let { banner ->
+                    CollectionBannerRow(banner = banner, onUploadAll = { showUploadAllDialog = true })
+                }
+            } else {
+                dateRange?.let { range ->
+                    DateRangeChip(range = range, onClear = { viewModel.setDateRange(null) })
+                }
             }
         Box(
             modifier = Modifier
@@ -521,6 +573,64 @@ internal fun GalleryEntriesGrid(
                 )
                 is GalleryGridEntry.Item -> itemContent(entry.item)
             }
+        }
+    }
+}
+
+/** The active server collection, with a clear icon, shown above the grid. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CollectionChip(collection: SelectedCollection, onClear: () -> Unit) {
+    val label = if (collection.datesOnly) {
+        stringResource(R.string.gallery_collection_chip_dates_only, collection.name)
+    } else {
+        collection.name
+    }
+    InputChip(
+        selected = true,
+        onClick = onClear,
+        label = { Text(label) },
+        trailingIcon = {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = stringResource(R.string.gallery_filter_collection_clear),
+                modifier = Modifier.size(InputChipDefaults.IconSize),
+            )
+        },
+        modifier = Modifier.padding(horizontal = 12.dp),
+    )
+}
+
+/** "Aug 10 – 24 · 37 not backed up from this phone · Upload all", or the all-backed-up line. */
+@Composable
+private fun CollectionBannerRow(banner: CollectionBanner, onUploadAll: () -> Unit) {
+    val context = LocalContext.current
+    val dates = remember(banner.range) {
+        formatCollectionDates(
+            range = banner.range,
+            zone = ZoneId.systemDefault(),
+            locale = java.util.Locale.getDefault(),
+            from = { context.getString(R.string.gallery_collection_from, it) },
+            until = { context.getString(R.string.gallery_collection_until, it) },
+        )
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = if (banner.count == 0) {
+                stringResource(R.string.gallery_collection_all_backed_up)
+            } else {
+                pluralStringResource(R.plurals.gallery_collection_banner, banner.count, dates, banner.count)
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+        )
+        if (banner.count > 0) {
+            TextButton(onClick = onUploadAll) { Text(stringResource(R.string.gallery_collection_upload_all)) }
         }
     }
 }

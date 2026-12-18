@@ -227,3 +227,24 @@ type AssetDetail struct {
 	ThumbState        string   `json:"thumbState"`
 	Tags              []string `json:"tags"`
 }
+
+// Collection is one entry of GET /api/v1/agent/collections: a saved search the
+// device's owner can see. CapturedFrom and CapturedTo are the server's RFC 3339
+// instants of the collection's half-open capture-date range, verbatim, "" when
+// that bound is open. HasOtherFilters is true when the collection also filters
+// on anything but dates (or holds hand-picked items), so the phone's date
+// range only approximates it.
+type Collection struct {
+	ID              int64  `json:"id"`
+	Name            string `json:"name"`
+	Shared          bool   `json:"shared"`
+	CapturedFrom    string `json:"capturedFrom"`
+	CapturedTo      string `json:"capturedTo"`
+	HasOtherFilters bool   `json:"hasOtherFilters"`
+	QueryValid      bool   `json:"queryValid"`
+}
+
+// CollectionListResponse is the response body for GET /api/v1/agent/collections.
+type CollectionListResponse struct {
+	Items []Collection `json:"items"`
+}

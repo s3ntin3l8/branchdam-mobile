@@ -390,3 +390,61 @@ func TestBindingListServerAssets_HTML200IsServerUnsupported(t *testing.T) {
 		t.Fatalf("err = %v, want text starting branchdam: SERVER_UNSUPPORTED:", err)
 	}
 }
+
+func TestBindingListServerCollections_JSONRoundTrip(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/agent/collections" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[
+			{"id":7,"name":"Lisbon trip","shared":true,"capturedFrom":"2026-08-10T00:00:00+02:00","capturedTo":"2026-08-25T00:00:00+02:00","hasOtherFilters":true,"queryValid":true},
+			{"id":8,"name":"Open","shared":false,"capturedFrom":"","capturedTo":"","hasOtherFilters":false,"queryValid":false}
+		]}`))
+	}))
+	defer srv.Close()
+	if err := BindingOpen(filepath.Join(t.TempDir(), "engine.db"), srv.URL, "key", "test", "0.1.0", "127.0.0.1,localhost"); err != nil {
+		t.Fatalf("BindingOpen: %v", err)
+	}
+	defer BindingClose()
+
+	out, err := BindingListServerCollections()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []client.Collection
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []client.Collection{
+		{ID: 7, Name: "Lisbon trip", Shared: true, CapturedFrom: "2026-08-10T00:00:00+02:00", CapturedTo: "2026-08-25T00:00:00+02:00", HasOtherFilters: true, QueryValid: true},
+		{ID: 8, Name: "Open"},
+	}
+	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	if !strings.Contains(out, `"capturedFrom":"2026-08-10T00:00:00+02:00"`) {
+		t.Errorf("json %s lacks the verbatim capturedFrom key", out)
+	}
+
+	srv.Close()
+	if out, err := BindingListServerCollections(); err == nil || out != "[]" {
+		t.Fatalf("unreachable server: out=%q err=%v, want \"[]\" and an error", out, err)
+	}
+}
+
+func TestBindingListServerCollections_OldServerIsServerUnsupported(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	if err := BindingOpen(filepath.Join(t.TempDir(), "engine.db"), srv.URL, "key", "test", "0.1.0", "127.0.0.1,localhost"); err != nil {
+		t.Fatalf("BindingOpen: %v", err)
+	}
+	defer BindingClose()
+	_, err := BindingListServerCollections()
+	if err == nil || !strings.HasPrefix(err.Error(), "branchdam: SERVER_UNSUPPORTED:") {
+		t.Fatalf("err = %v, want text starting branchdam: SERVER_UNSUPPORTED:", err)
+	}
+}

@@ -118,6 +118,7 @@ object EngineHolder {
         recordDownloadedMediaBinding = Branchdam::bindingRecordDownloadedMedia
         isDownloadedCopyBinding = Branchdam::bindingIsDownloadedCopy
         forgetDownloadedMediaBinding = Branchdam::bindingForgetDownloadedMedia
+        listServerCollectionsBinding = Branchdam::bindingListServerCollections
         thumbnailCacheDirProvider = { BranchDamApplication.instance.cacheDir }
         thumbnailMisses.clear()
     }
@@ -614,6 +615,26 @@ object EngineHolder {
         Branchdam::bindingFetchServerThumbnail
 
     @androidx.annotation.VisibleForTesting
+    internal var listServerCollectionsBinding: () -> String = Branchdam::bindingListServerCollections
+
+    /**
+     * The server's collections (saved searches) with their capture-date bounds.
+     * Returns null when the engine is unavailable or closed. A server or
+     * credential failure is thrown (the core's error code in the message:
+     * AUTH_FAILED, SERVER_UNSUPPORTED), not turned into an empty list. The core
+     * bounds the call at 20 s. Blocks the caller, so call it off the main thread.
+     */
+    fun listServerCollections(): List<com.branchdam.mobile.ui.gallery.ServerCollection>? {
+        if (!nativeAvailable.get() || !isInitialized) return null
+        val json = try {
+            queryExecutor.submit(Callable { listServerCollectionsBinding() }).get()
+        } catch (e: java.util.concurrent.ExecutionException) {
+            throw e.cause ?: e
+        }
+        return com.branchdam.mobile.ui.gallery.parseServerCollections(json)
+    }
+
+    @androidx.annotation.VisibleForTesting
     internal var thumbnailCacheDirProvider: () -> File = { BranchDamApplication.instance.cacheDir }
 
     /**
@@ -982,7 +1003,7 @@ object CoreErrorCodes {
     /** The server rejected this device's credentials: re-pair it. */
     const val AUTH_FAILED = "AUTH_FAILED"
 
-    /** The server predates the asset list or asset detail endpoint: update the server. */
+    /** The server predates the asset list, asset detail or collections endpoint: update the server. */
     const val SERVER_UNSUPPORTED = "SERVER_UNSUPPORTED"
 
     /** The batch was cancelled (SetCancelFlag) or ran out of time. */

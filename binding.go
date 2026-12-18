@@ -508,6 +508,28 @@ func BindingGetServerAssetDetail(nodeUuid string) (string, error) {
 	return string(b), nil
 }
 
+// BindingListServerCollections returns the server's collections as a JSON
+// array of {id,name,shared,capturedFrom,capturedTo,hasOtherFilters,queryValid}
+// (capturedFrom/To are RFC 3339 instants, "" when open). The call is bounded by
+// a 20 s timeout. Errors: AUTH_FAILED, SERVER_UNSUPPORTED (a server without the
+// route), NETWORK_ERROR; the result is "[]" alongside any error.
+func BindingListServerCollections() (string, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return "[]", err
+	}
+	defer release()
+	items, err := e.ListServerCollections()
+	if err != nil {
+		return "[]", err
+	}
+	b, err := json.Marshal(items)
+	if err != nil {
+		return "[]", err
+	}
+	return string(b), nil
+}
+
 func splitIDs(s string) []string {
 	var out []string
 	for _, p := range strings.Split(s, ",") {

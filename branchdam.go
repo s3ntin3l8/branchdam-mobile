@@ -1405,3 +1405,24 @@ func (e *Engine) GetServerAssetDetail(nodeUUID string) (*client.AssetDetail, err
 	}
 	return d, nil
 }
+
+// listCollectionsTimeout bounds ListServerCollections: one small GET, kept
+// short for the same reason as fetchThumbnailTimeout.
+const listCollectionsTimeout = 20 * time.Second
+
+// ListServerCollections returns the server's collections (saved searches) the
+// device's owner can see, with their capture-date bounds. Errors carry the
+// same codes as ListServerAssets: AUTH_FAILED (401/403), SERVER_UNSUPPORTED
+// (a server without the route: 404 or a non-JSON 200), NETWORK_ERROR.
+func (e *Engine) ListServerCollections() ([]client.Collection, error) {
+	if err := e.requireOpen(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), listCollectionsTimeout)
+	defer cancel()
+	items, err := e.client.ListCollections(ctx)
+	if err != nil {
+		return nil, errToError(err)
+	}
+	return items, nil
+}

@@ -307,7 +307,7 @@ func (c *Client) sendOnce(ctx context.Context, method, path, apiKey string, body
 
 // unmarshalError is sendOnce's failure to decode a 2xx body. Its text is the
 // historical "unmarshal response failed: ..." so every caller keeps today's
-// error; only ListAssetsPage inspects nonJSON to report SERVER_UNSUPPORTED.
+// error; only ListAssetsPage and ListCollections inspect nonJSON to report SERVER_UNSUPPORTED.
 type unmarshalError struct {
 	err     error
 	nonJSON bool // Content-Type is not JSON, or the body starts with '<'
@@ -426,6 +426,41 @@ func (c *Client) ListAssetsPage(ctx context.Context, cursor string, limit int, q
 		return AssetListPage{}, err
 	}
 	return out, nil
+}
+
+// ListCollections calls GET /api/v1/agent/collections: the saved searches the
+// device's owner can see, with their capture-date bounds. A 401 or 403 is
+// AUTH_FAILED. A server without the route (404, or an HTML 200 from its web
+// app, a proxy or a captive portal) is SERVER_UNSUPPORTED. An empty list is
+// returned as a non-nil empty slice.
+func (c *Client) ListCollections(ctx context.Context) ([]Collection, error) {
+	var out CollectionListResponse
+	if err := c.doRequest(ctx, http.MethodGet, "/api/v1/agent/collections", nil, nil, &out); err != nil {
+		var ce *ClientError
+		if errors.As(err, &ce) && ce.StatusCode == http.StatusNotFound {
+			return nil, &ClientError{
+				Code:       CodeServerUnsupported,
+				Message:    "server does not support the collections endpoint (http error 404)",
+				Cause:      ce.Cause,
+				StatusCode: ce.StatusCode,
+				Body:       ce.Body,
+			}
+		}
+		var ue *unmarshalError
+		if errors.As(err, &ue) && ue.nonJSON {
+			return nil, &ClientError{
+				Code:       CodeServerUnsupported,
+				Message:    "server does not support the collections endpoint (non-JSON response)",
+				StatusCode: ue.status,
+				Body:       ue.body,
+			}
+		}
+		return nil, err
+	}
+	if out.Items == nil {
+		return []Collection{}, nil
+	}
+	return out.Items, nil
 }
 
 // ListAssets follows NextCursor from the first page until the server reports

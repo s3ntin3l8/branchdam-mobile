@@ -17,7 +17,11 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.rememberDateRangePickerState
@@ -57,6 +61,10 @@ fun GalleryFilterSheet(
     favoritesOnly: Boolean,
     pairsOnly: Boolean,
     dateRange: GalleryDateRange?,
+    selectedCollection: SelectedCollection?,
+    collectionsState: CollectionsState,
+    onLoadCollections: () -> Unit,
+    onSelectCollection: (ServerCollection) -> Unit,
     onSetDateRange: (GalleryDateRange?) -> Unit,
     onToggleFolder: (String) -> Unit,
     onToggleMediaType: (GalleryMediaType) -> Unit,
@@ -66,6 +74,8 @@ fun GalleryFilterSheet(
     onClear: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // The collection list loads each time the sheet opens.
+    LaunchedEffect(Unit) { onLoadCollections() }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -87,7 +97,7 @@ fun GalleryFilterSheet(
                 TextButton(
                     onClick = onClear,
                     enabled = selectedFolders.isNotEmpty() || selectedMediaTypes.isNotEmpty() ||
-                        selectedStatuses.isNotEmpty() || favoritesOnly || pairsOnly || dateRange != null,
+                        selectedStatuses.isNotEmpty() || favoritesOnly || pairsOnly || dateRange != null || selectedCollection != null,
                 ) {
                     Text(stringResource(R.string.gallery_filter_clear))
                 }
@@ -132,20 +142,30 @@ fun GalleryFilterSheet(
             }
 
             Spacer(Modifier.height(16.dp))
+            SectionTitle(stringResource(R.string.gallery_filter_collection_section))
+            CollectionSection(
+                state = collectionsState,
+                selected = selectedCollection,
+                onSelect = onSelectCollection,
+                onRetry = onLoadCollections,
+            )
+
+            Spacer(Modifier.height(16.dp))
             SectionTitle(stringResource(R.string.gallery_filter_date_section))
             var showPicker by remember { mutableStateOf(false) }
             val zone = ZoneId.systemDefault()
             val formatter = remember { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM) }
             FilterChip(
-                selected = dateRange != null,
+                selected = dateRange != null && selectedCollection == null,
                 onClick = { showPicker = true },
                 label = {
                     Text(
-                        dateRange?.let { formatDateRange(it, formatter, zone) }
+                        dateRange?.takeIf { selectedCollection == null && it.isBounded }
+                            ?.let { formatDateRange(it, formatter, zone) }
                             ?: stringResource(R.string.gallery_filter_date_pick)
                     )
                 },
-                trailingIcon = dateRange?.let {
+                trailingIcon = dateRange?.takeIf { selectedCollection == null }?.let {
                     {
                         Icon(
                             Icons.Default.Close,
@@ -159,7 +179,7 @@ fun GalleryFilterSheet(
             )
             if (showPicker) {
                 DateRangePickerDialog(
-                    initial = dateRange,
+                    initial = dateRange?.takeIf { it.isBounded },
                     zone = zone,
                     onConfirm = { onSetDateRange(it); showPicker = false },
                     onDismiss = { showPicker = false },
@@ -180,6 +200,68 @@ fun GalleryFilterSheet(
                     onClick = onTogglePairs,
                     label = { Text(stringResource(R.string.gallery_filter_pairs_only)) },
                 )
+            }
+        }
+    }
+}
+
+/**
+ * The collections the server offers. One with no usable date range (no bound
+ * set, or an invalid query) is listed but disabled.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CollectionSection(
+    state: CollectionsState,
+    selected: SelectedCollection?,
+    onSelect: (ServerCollection) -> Unit,
+    onRetry: () -> Unit,
+) {
+    when (state) {
+        CollectionsState.Idle, CollectionsState.Loading -> {
+            val description = stringResource(R.string.gallery_filter_collection_loading)
+            CircularProgressIndicator(
+                modifier = Modifier
+                    .size(24.dp)
+                    .semantics { contentDescription = description },
+                strokeWidth = 2.dp,
+            )
+        }
+        CollectionsState.Unsupported ->
+            Text(stringResource(R.string.gallery_filter_collection_unsupported), style = MaterialTheme.typography.bodyMedium)
+        CollectionsState.AuthFailed ->
+            Text(stringResource(R.string.sync_repair_required), style = MaterialTheme.typography.bodyMedium)
+        is CollectionsState.Failed -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.gallery_filter_collection_error, state.message),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onRetry) { Text(stringResource(R.string.gallery_filter_collection_retry)) }
+        }
+        is CollectionsState.Loaded -> if (state.collections.isEmpty()) {
+            Text(stringResource(R.string.gallery_filter_collection_none), style = MaterialTheme.typography.bodyMedium)
+        } else {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                state.collections.forEach { collection ->
+                    val usable = collection.hasDateRange
+                    FilterChip(
+                        selected = selected?.id == collection.id,
+                        enabled = usable,
+                        onClick = { onSelect(collection) },
+                        label = {
+                            Column {
+                                Text(collection.name)
+                                if (!usable) {
+                                    Text(
+                                        stringResource(R.string.gallery_filter_collection_no_dates),
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
+                            }
+                        },
+                    )
+                }
             }
         }
     }

@@ -38,6 +38,28 @@
     <string name="gallery_filter_date_section">Date</string>
     <string name="gallery_filter_date_pick">Pick a date range</string>
     <string name="gallery_filter_date_clear">Clear date range</string>
+    <string name="gallery_filter_collection_section">Server collection</string>
+    <string name="gallery_filter_collection_no_dates">No date range</string>
+    <string name="gallery_filter_collection_none">No collections on the server</string>
+    <string name="gallery_filter_collection_unsupported">Update the branchDAM server to use collections</string>
+    <string name="gallery_filter_collection_unavailable">Collections are not available right now</string>
+    <string name="gallery_filter_collection_error">Could not load collections: %1$s</string>
+    <string name="gallery_filter_collection_retry">Retry</string>
+    <string name="gallery_filter_collection_loading">Loading collections</string>
+    <string name="gallery_filter_collection_clear">Clear collection</string>
+    <string name="gallery_collection_chip_dates_only">%1$s (dates only)</string>
+    <string name="gallery_collection_from">From %1$s</string>
+    <string name="gallery_collection_until">Until %1$s</string>
+    <string name="gallery_collection_upload_all">Upload all</string>
+    <string name="gallery_collection_all_backed_up">Everything in this collection\'s dates is backed up</string>
+    <plurals name="gallery_collection_banner">
+        <item quantity="one">%1$s · %2$d not backed up from this phone</item>
+        <item quantity="other">%1$s · %2$d not backed up from this phone</item>
+    </plurals>
+    <plurals name="gallery_collection_upload_confirm">
+        <item quantity="one">Upload %1$d item (%2$s) that is not backed up yet?</item>
+        <item quantity="other">Upload %1$d items (%2$s) that are not backed up yet?</item>
+    </plurals>
     <string name="gallery_filter_pairs_only">RAW+JPEG pairs only</string>
     <string name="gallery_sort_media">Sort media</string>
     <string name="gallery_sort_date_newest">Date (Newest First)</string>
