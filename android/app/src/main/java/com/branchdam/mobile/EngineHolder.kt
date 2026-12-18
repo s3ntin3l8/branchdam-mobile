@@ -49,6 +49,14 @@ object EngineHolder {
         cancelRunning = { cancelListServerAssetsBinding() },
     )
 
+    // Server thumbnails: up to 4 in flight, on their own threads so a grid of
+    // slow fetches can't take the shared query pool from other engine work.
+    private val thumbnailExecutor = Executors.newFixedThreadPool(MAX_CONCURRENT_THUMBNAILS)
+
+    // nodeUuid -> when the server last said it has no thumbnail, so scrolling
+    // a grid doesn't re-ask for the same missing ones.
+    private val thumbnailMisses = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     @Volatile
     private var isInitialized = false
 
@@ -102,6 +110,9 @@ object EngineHolder {
         enqueueMediaBinding = Branchdam::bindingEnqueueMediaWithBaseline
         listServerAssetsBinding = Branchdam::bindingListServerAssetsPage
         cancelListServerAssetsBinding = Branchdam::bindingCancelListServerAssets
+        fetchServerThumbnailBinding = Branchdam::bindingFetchServerThumbnail
+        thumbnailCacheDirProvider = { BranchDamApplication.instance.cacheDir }
+        thumbnailMisses.clear()
     }
 
     fun initialize(
@@ -562,6 +573,56 @@ object EngineHolder {
         }
         return com.branchdam.mobile.servergallery.parseServerAssetList(json)
     }
+
+    @androidx.annotation.VisibleForTesting
+    internal var fetchServerThumbnailBinding: (String, String) -> Boolean =
+        Branchdam::bindingFetchServerThumbnail
+
+    @androidx.annotation.VisibleForTesting
+    internal var thumbnailCacheDirProvider: () -> File = { BranchDamApplication.instance.cacheDir }
+
+    /**
+     * The server's thumbnail for [nodeUuid] as a JPEG file under
+     * `cacheDir/server_thumbs/`, or null when the server has none, the engine
+     * is unavailable, or the fetch failed. A cached file is returned without
+     * calling the engine; otherwise the core downloads it (atomically, via a
+     * `.part` file) through the signed agent route. Blocks the caller, so call
+     * it off the main thread. At most [MAX_CONCURRENT_THUMBNAILS] fetches run at
+     * once.
+     */
+    fun fetchServerThumbnail(nodeUuid: String): File? {
+        if (!THUMBNAIL_NODE_UUID.matches(nodeUuid)) return null
+        val dir = File(thumbnailCacheDirProvider(), "server_thumbs")
+        val dest = File(dir, "$nodeUuid.jpg")
+        if (dest.isFile && dest.length() > 0) return dest
+        if (!nativeAvailable.get() || !isInitialized) return null
+        val missAt = thumbnailMisses[nodeUuid]
+        if (missAt != null && System.currentTimeMillis() - missAt < THUMBNAIL_MISS_TTL_MS) return null
+        return try {
+            dir.mkdirs()
+            val found = thumbnailExecutor.submit(Callable {
+                fetchServerThumbnailBinding(nodeUuid, dest.absolutePath)
+            }).get()
+            if (found) {
+                thumbnailMisses.remove(nodeUuid)
+                dest
+            } else {
+                thumbnailMisses[nodeUuid] = System.currentTimeMillis()
+                null
+            }
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            null
+        } catch (t: Throwable) {
+            Log.w(TAG, "fetchServerThumbnail failed: $t")
+            null
+        }
+    }
+
+    private const val MAX_CONCURRENT_THUMBNAILS = 4
+    private const val THUMBNAIL_MISS_TTL_MS = 5 * 60 * 1000L
+    private val THUMBNAIL_NODE_UUID =
+        Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
     /**
      * Returns the BLAKE3-256 hash most recently recorded against localID

@@ -396,6 +396,21 @@ func BindingListServerAssetsPage() (string, error) {
 	return string(b), nil
 }
 
+// BindingFetchServerThumbnail downloads the server's thumbnail for nodeUuid
+// to destPath (written as destPath+".part", then renamed; no file is left on
+// failure). It returns false, with no file, when the server has none. The
+// call is bounded by a 20 s timeout. Errors: AUTH_FAILED, SERVER_UNSUPPORTED
+// (a non-image 200 from a server without the route), INVALID_INPUT,
+// NETWORK_ERROR.
+func BindingFetchServerThumbnail(nodeUuid, destPath string) (bool, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	return e.FetchServerThumbnail(nodeUuid, destPath)
+}
+
 func splitIDs(s string) []string {
 	var out []string
 	for _, p := range strings.Split(s, ",") {

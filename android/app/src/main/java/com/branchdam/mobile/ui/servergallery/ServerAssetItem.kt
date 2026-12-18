@@ -1,6 +1,7 @@
 package com.branchdam.mobile.ui.servergallery
 
 import android.net.Uri
+import com.branchdam.mobile.ui.components.ServerThumbnail
 
 /**
  * Filter mode for the Server Gallery screen.
@@ -31,3 +32,11 @@ data class ServerAssetItem(
     val lifecycleState: String = "",
     val serverOnly: Boolean = false,
 )
+
+/**
+ * What the Gallery loads for [item]'s picture: the local MediaStore URI when
+ * this phone has the file, else the server's thumbnail, else null (the cloud
+ * icon alone).
+ */
+fun thumbnailModel(item: ServerAssetItem): Any? =
+    item.contentUri ?: item.nodeUuid.takeIf { it.isNotBlank() }?.let { ServerThumbnail(it) }

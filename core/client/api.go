@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -221,12 +222,13 @@ func (c *Client) doRequestWithKey(ctx context.Context, method, path string, hasB
 	}
 }
 
-// sendOnce performs one round trip with apiKey. It returns the HTTP status
-// (0 when no response arrived) and the same errors doRequest documents.
-func (c *Client) sendOnce(ctx context.Context, method, path, apiKey string, bodyReader io.Reader, bodyBytes []byte, out any) (int, error) {
+// newSignedRequest builds a request for path with apiKey's headers and the
+// replay-protection signature. Every agent request, JSON or streamed, goes
+// through it so they all sign the same way with the one key the caller read.
+func (c *Client) newSignedRequest(ctx context.Context, method, path, apiKey string, bodyReader io.Reader, bodyBytes []byte) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bodyReader)
 	if err != nil {
-		return 0, fmt.Errorf("create request failed: %w", err)
+		return nil, fmt.Errorf("create request failed: %w", err)
 	}
 	c.setHeaders(req, apiKey)
 	if method == http.MethodGet {
@@ -235,11 +237,21 @@ func (c *Client) sendOnce(ctx context.Context, method, path, apiKey string, body
 
 	timestamp, nonce, rerr := newReplayProtectionFields()
 	if rerr != nil {
-		return 0, fmt.Errorf("build replay protection fields: %w", rerr)
+		return nil, fmt.Errorf("build replay protection fields: %w", rerr)
 	}
 	req.Header.Set("X-Timestamp", timestamp)
 	req.Header.Set("X-Nonce", nonce)
 	req.Header.Set("X-Signature", signRequest(apiKey, req.Method, path, nonce, timestamp, bodyBytes))
+	return req, nil
+}
+
+// sendOnce performs one round trip with apiKey. It returns the HTTP status
+// (0 when no response arrived) and the same errors doRequest documents.
+func (c *Client) sendOnce(ctx context.Context, method, path, apiKey string, bodyReader io.Reader, bodyBytes []byte, out any) (int, error) {
+	req, err := c.newSignedRequest(ctx, method, path, apiKey, bodyReader, bodyBytes)
+	if err != nil {
+		return 0, err
+	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -443,4 +455,86 @@ func (c *Client) ListAssets(ctx context.Context, query string) (items []AssetLis
 		truncated = true
 	}
 	return all, truncated, nil
+}
+
+// MaxThumbnailBytes caps the thumbnail body FetchThumbnail writes. The
+// server's thumbnails are small JPEGs; anything larger is refused rather than
+// buffered or stored.
+const MaxThumbnailBytes = 4 << 20 // 4 MiB
+
+var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// FetchThumbnail calls GET /api/v1/agent/assets/{nodeUUID}/thumbnail and
+// streams the image to w (at most MaxThumbnailBytes; the body is never
+// buffered or JSON-decoded). found is false with a nil error when the server
+// answers 404 (no ready thumbnail, or the node is not listable). A 401 or 403
+// is AUTH_FAILED; a 2xx that is not image/* (an old server's SPA HTML, a
+// proxy page) is SERVER_UNSUPPORTED; a body over the cap is
+// RESPONSE_TOO_LARGE; other failures are NETWORK_ERROR. Nothing is written to
+// w unless the response is a 2xx image, but a body that then fails midway
+// leaves a partial write: the caller must discard w's target on any error.
+func (c *Client) FetchThumbnail(ctx context.Context, nodeUUID string, w io.Writer) (found bool, err error) {
+	if !uuidPattern.MatchString(nodeUUID) {
+		return false, &ClientError{Code: CodeInvalidInput, Message: "node uuid is not a UUID"}
+	}
+	path := "/api/v1/agent/assets/" + url.PathEscape(nodeUUID) + "/thumbnail"
+	key := c.currentKey()
+	for attempt := 0; ; attempt++ {
+		status, found, err := c.fetchThumbnailOnce(ctx, path, key, w)
+		if status != 0 {
+			if retry := c.observeAuth(ctx, key, status); retry != "" && retry != key && attempt == 0 {
+				key = retry
+				continue
+			}
+		}
+		return found, err
+	}
+}
+
+func (c *Client) fetchThumbnailOnce(ctx context.Context, path, apiKey string, w io.Writer) (int, bool, error) {
+	req, err := c.newSignedRequest(ctx, http.MethodGet, path, apiKey, nil, nil)
+	if err != nil {
+		return 0, false, err
+	}
+	req.Header.Set("Accept", "image/*")
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return 0, false, &ClientError{Code: CodeNetworkError, Message: "http execute failed", Cause: err}
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, MaxResponseBodyBytes))
+		return resp.StatusCode, false, nil
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, MaxErrorBodyBytes))
+		return resp.StatusCode, false, &ClientError{
+			Code:       CodeForStatus(resp.StatusCode),
+			Message:    fmt.Sprintf("http error %d", resp.StatusCode),
+			StatusCode: resp.StatusCode,
+			Body:       strings.TrimSpace(strings.ToValidUTF8(string(body), "")),
+		}
+	}
+	mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if !strings.HasPrefix(mt, "image/") {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, MaxErrorBodyBytes))
+		return resp.StatusCode, false, &ClientError{
+			Code:       CodeServerUnsupported,
+			Message:    "server does not support the thumbnail endpoint (non-image response)",
+			StatusCode: resp.StatusCode,
+			Body:       strings.TrimSpace(strings.ToValidUTF8(string(body), "")),
+		}
+	}
+	n, err := io.Copy(w, io.LimitReader(resp.Body, MaxThumbnailBytes+1))
+	if err != nil {
+		return resp.StatusCode, false, &ClientError{Code: CodeNetworkError, Message: "read thumbnail failed", Cause: err}
+	}
+	if n > MaxThumbnailBytes {
+		return resp.StatusCode, false, &ClientError{
+			Code:    CodeResponseTooLarge,
+			Message: fmt.Sprintf("thumbnail exceeds %d bytes", MaxThumbnailBytes),
+		}
+	}
+	return resp.StatusCode, true, nil
 }

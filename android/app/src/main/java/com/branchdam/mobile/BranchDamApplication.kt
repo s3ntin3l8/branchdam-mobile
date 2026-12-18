@@ -10,6 +10,7 @@ import com.branchdam.mobile.service.ImportConfirmationNotifier
 import com.branchdam.mobile.service.SyncNotificationHelper
 import com.branchdam.mobile.service.SyncScheduler
 import com.branchdam.mobile.ui.components.RawPreviewFetcher
+import com.branchdam.mobile.ui.components.ServerThumbnailFetcher
 import com.branchdam.mobile.ui.settings.GalleryFolderPrefs
 import java.io.File
 
@@ -19,6 +20,8 @@ open class BranchDamApplication : Application(), ImageLoaderFactory {
         return ImageLoader.Builder(this)
             .components {
                 add(RawPreviewFetcher.Factory(this@BranchDamApplication))
+                add(ServerThumbnailFetcher.Factory())
+                add(ServerThumbnailFetcher.ThumbnailKeyer())
             }
             .crossfade(true)
             .build()

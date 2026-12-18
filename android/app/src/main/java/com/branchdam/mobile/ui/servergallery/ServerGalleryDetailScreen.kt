@@ -21,9 +21,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.branchdam.mobile.R
+import com.branchdam.mobile.ui.components.ServerThumbnail
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -96,33 +97,21 @@ fun ServerGalleryDetailScreen(
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.medium),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (item.contentUri != null) {
-                        AsyncImage(
+                    val model = thumbnailModel(item)
+                    if (model != null) {
+                        SubcomposeAsyncImage(
                             model = ImageRequest.Builder(context)
-                                .data(item.contentUri)
+                                .data(model)
                                 .crossfade(true)
                                 .build(),
                             contentDescription = item.filename,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize(),
+                            loading = { if (model is ServerThumbnail) ServerDetailPlaceholder(item) },
+                            error = { ServerDetailPlaceholder(item) },
                         )
                     } else {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Cloud,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(64.dp),
-                            )
-                            Text(
-                                text = item.filename,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
+                        ServerDetailPlaceholder(item)
                     }
                 }
 
@@ -242,6 +231,27 @@ private fun MetadataRow(
             text = value,
             style = if (isMonospace) MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+/** The cloud icon and file name shown while a thumbnail loads or when none exists. */
+@Composable
+private fun ServerDetailPlaceholder(item: ServerAssetItem) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Default.Cloud,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(64.dp),
+        )
+        Text(
+            text = item.filename,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
         )
     }
 }
