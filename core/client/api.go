@@ -526,11 +526,12 @@ func (c *Client) fetchThumbnailOnce(ctx context.Context, path, apiKey string, w 
 			Body:       strings.TrimSpace(strings.ToValidUTF8(string(body), "")),
 		}
 	}
-	n, err := io.Copy(w, io.LimitReader(resp.Body, MaxThumbnailBytes+1))
-	if err != nil {
+	if _, err := io.Copy(w, io.LimitReader(resp.Body, MaxThumbnailBytes)); err != nil {
 		return resp.StatusCode, false, &ClientError{Code: CodeNetworkError, Message: "read thumbnail failed", Cause: err}
 	}
-	if n > MaxThumbnailBytes {
+	// One more byte means the body is over the cap; it is never written to w.
+	var extra [1]byte
+	if n, _ := resp.Body.Read(extra[:]); n > 0 {
 		return resp.StatusCode, false, &ClientError{
 			Code:    CodeResponseTooLarge,
 			Message: fmt.Sprintf("thumbnail exceeds %d bytes", MaxThumbnailBytes),

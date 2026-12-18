@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.branchdam.mobile.R
@@ -288,7 +289,7 @@ private fun ServerAssetGridCard(
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             val model = thumbnailModel(item)
-            if (model != null) {
+            if (model is ServerThumbnail) {
                 SubcomposeAsyncImage(
                     model = ImageRequest.Builder(LocalContext.current)
                         .data(model)
@@ -297,8 +298,19 @@ private fun ServerAssetGridCard(
                     contentDescription = item.filename,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
-                    loading = { if (model is ServerThumbnail) ServerAssetPlaceholder(item) },
+                    loading = { ServerAssetPlaceholder(item) },
                     error = { ServerAssetPlaceholder(item) },
+                )
+            } else if (model != null) {
+                // Local URI: plain AsyncImage, no SubcomposeLayout per grid cell.
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(model)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = item.filename,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
                 )
             } else {
                 ServerAssetPlaceholder(item)

@@ -55,6 +55,7 @@ object EngineHolder {
 
     // nodeUuid -> when the server last said it has no thumbnail, so scrolling
     // a grid doesn't re-ask for the same missing ones.
+    private val thumbnailLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
     private val thumbnailMisses = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     @Volatile
@@ -598,24 +599,33 @@ object EngineHolder {
         if (!nativeAvailable.get() || !isInitialized) return null
         val missAt = thumbnailMisses[nodeUuid]
         if (missAt != null && System.currentTimeMillis() - missAt < THUMBNAIL_MISS_TTL_MS) return null
-        return try {
-            dir.mkdirs()
-            val found = thumbnailExecutor.submit(Callable {
-                fetchServerThumbnailBinding(nodeUuid, dest.absolutePath)
-            }).get()
-            if (found) {
-                thumbnailMisses.remove(nodeUuid)
-                dest
-            } else {
+        // One fetch per uuid at a time: the binding writes a fixed `.part` path,
+        // so concurrent calls would truncate and interleave each other.
+        val lock = thumbnailLocks.computeIfAbsent(nodeUuid) { Any() }
+        synchronized(lock) {
+            if (dest.isFile && dest.length() > 0) return dest
+            return try {
+                dir.mkdirs()
+                val found = thumbnailExecutor.submit(Callable {
+                    fetchServerThumbnailBinding(nodeUuid, dest.absolutePath)
+                }).get()
+                if (found) {
+                    thumbnailMisses.remove(nodeUuid)
+                    dest
+                } else {
+                    thumbnailMisses[nodeUuid] = System.currentTimeMillis()
+                    null
+                }
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                null
+            } catch (t: Throwable) {
+                Log.w(TAG, "fetchServerThumbnail failed: $t")
+                // Back off like a miss so a down or hanging server does not
+                // refill the pool for every card that scrolls into view.
                 thumbnailMisses[nodeUuid] = System.currentTimeMillis()
                 null
             }
-        } catch (e: InterruptedException) {
-            Thread.currentThread().interrupt()
-            null
-        } catch (t: Throwable) {
-            Log.w(TAG, "fetchServerThumbnail failed: $t")
-            null
         }
     }
 

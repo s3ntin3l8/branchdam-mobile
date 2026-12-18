@@ -3,6 +3,7 @@ package branchdam
 import (
 	"bytes"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -85,4 +86,42 @@ func TestBindingFetchServerThumbnail_NotOpen(t *testing.T) {
 	if _, err := BindingFetchServerThumbnail(thumbNodeUUID, filepath.Join(t.TempDir(), "x.jpg")); err == nil {
 		t.Error("want error with no engine open")
 	}
+}
+
+func TestBindingFetchServerThumbnail_Atomic(t *testing.T) {
+	jpeg := []byte("\xff\xd8\xff\xe0thumb")
+	big := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		if big {
+			_, _ = w.Write(bytes.Repeat([]byte{1}, client.MaxThumbnailBytes+10))
+			return
+		}
+		_, _ = w.Write(jpeg)
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	if err := BindingOpen(filepath.Join(dir, "engine.db"), srv.URL, "test", "test-agent", "test-1.0", "127.0.0.1"); err != nil {
+		t.Fatalf("BindingOpen: %v", err)
+	}
+	defer func() { _ = BindingClose() }()
+	dest := filepath.Join(dir, "t.jpg")
+
+	found, err := BindingFetchServerThumbnail(thumbNodeUUID, dest)
+	if err != nil || !found {
+		t.Fatalf("found=%v err=%v", found, err)
+	}
+	if got, _ := os.ReadFile(dest); !bytes.Equal(got, jpeg) {
+		t.Errorf("dest = %q", got)
+	}
+	noPart(t, dest)
+
+	big = true
+	if _, err := BindingFetchServerThumbnail(thumbNodeUUID, dest); err == nil {
+		t.Error("oversize: want error")
+	}
+	if got, _ := os.ReadFile(dest); !bytes.Equal(got, jpeg) {
+		t.Error("failed fetch clobbered the existing file")
+	}
+	noPart(t, dest)
 }

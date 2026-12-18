@@ -52,8 +52,9 @@ const (
 	// CodeServerUnsupported: the server answered 404, or a non-JSON 2xx
 	// (its web app's HTML, a proxy page), on the asset list route, i.e. it
 	// predates GET /api/v1/agent/assets. Retrying will not help until the
-	// server is updated. Only ListAssetsPage reports it;
-	// a 404 on any other endpoint keeps the CodeForStatus mapping.
+	// server is updated. ListAssetsPage reports it, and FetchThumbnail does
+	// for a non-image 2xx (a 404 there means "no thumbnail", not unsupported).
+	// A 404 on any other endpoint keeps the CodeForStatus mapping.
 	CodeServerUnsupported = "SERVER_UNSUPPORTED"
 )
 

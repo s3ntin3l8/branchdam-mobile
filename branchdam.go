@@ -1325,9 +1325,9 @@ func (e *Engine) requireOpen() *Error {
 	return nil
 }
 
-// fetchThumbnailTimeout bounds FetchServerThumbnail: one small GET, but on the
-// shells' query pool, so an unreachable server must not pin a thread for the
-// client's whole timeout.
+// fetchThumbnailTimeout bounds FetchServerThumbnail: one small GET, but the
+// shells run it on a small pool of their own, so an unreachable server must
+// not pin a thread (or the binding read lock) for the client's whole timeout.
 const fetchThumbnailTimeout = 20 * time.Second
 
 // FetchServerThumbnail downloads the server's thumbnail for nodeUUID into
