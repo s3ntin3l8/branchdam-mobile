@@ -36,10 +36,15 @@ fun GalleryFilterSheet(
     availableFolders: List<String>,
     selectedFolders: Set<String>,
     selectedMediaTypes: Set<GalleryMediaType>,
-    showOnlyBackedUp: Boolean,
+    selectedStatuses: Set<GalleryBackupStatus>,
+    favoritesSupported: Boolean,
+    favoritesOnly: Boolean,
+    pairsOnly: Boolean,
     onToggleFolder: (String) -> Unit,
     onToggleMediaType: (GalleryMediaType) -> Unit,
-    onToggleBackedUp: () -> Unit,
+    onToggleStatus: (GalleryBackupStatus) -> Unit,
+    onToggleFavorites: () -> Unit,
+    onTogglePairs: () -> Unit,
     onClear: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -63,7 +68,8 @@ fun GalleryFilterSheet(
                 )
                 TextButton(
                     onClick = onClear,
-                    enabled = selectedFolders.isNotEmpty() || selectedMediaTypes.isNotEmpty() || showOnlyBackedUp,
+                    enabled = selectedFolders.isNotEmpty() || selectedMediaTypes.isNotEmpty() ||
+                        selectedStatuses.isNotEmpty() || favoritesOnly || pairsOnly,
                 ) {
                     Text(stringResource(R.string.gallery_filter_clear))
                 }
@@ -93,10 +99,33 @@ fun GalleryFilterSheet(
                         label = { Text(stringResource(type.labelRes)) },
                     )
                 }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            SectionTitle(stringResource(R.string.gallery_filter_status_section))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GalleryBackupStatus.entries.forEach { status ->
+                    FilterChip(
+                        selected = status in selectedStatuses,
+                        onClick = { onToggleStatus(status) },
+                        label = { Text(stringResource(status.labelRes)) },
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (favoritesSupported) {
+                    FilterChip(
+                        selected = favoritesOnly,
+                        onClick = onToggleFavorites,
+                        label = { Text(stringResource(R.string.gallery_filter_favorites_only)) },
+                    )
+                }
                 FilterChip(
-                    selected = showOnlyBackedUp,
-                    onClick = onToggleBackedUp,
-                    label = { Text(stringResource(R.string.gallery_filter_backed_up)) },
+                    selected = pairsOnly,
+                    onClick = onTogglePairs,
+                    label = { Text(stringResource(R.string.gallery_filter_pairs_only)) },
                 )
             }
         }

@@ -81,7 +81,9 @@ fun GalleryScreen(
 
     val selectedMediaTypes by viewModel.selectedMediaTypes.collectAsStateWithLifecycle()
     val selectedFolders by viewModel.selectedFolders.collectAsStateWithLifecycle()
-    val showOnlyBackedUp by viewModel.showOnlyBackedUp.collectAsStateWithLifecycle()
+    val selectedStatuses by viewModel.selectedStatuses.collectAsStateWithLifecycle()
+    val favoritesOnly by viewModel.favoritesOnly.collectAsStateWithLifecycle()
+    val pairsOnly by viewModel.pairsOnly.collectAsStateWithLifecycle()
     val activeFilterCount by viewModel.activeFilterCount.collectAsStateWithLifecycle()
     val noFoldersSelected by viewModel.noFoldersSelected.collectAsStateWithLifecycle()
     val availableFolders by viewModel.availableFolders.collectAsStateWithLifecycle()
@@ -245,10 +247,15 @@ fun GalleryScreen(
                                 availableFolders = availableFolders,
                                 selectedFolders = selectedFolders,
                                 selectedMediaTypes = selectedMediaTypes,
-                                showOnlyBackedUp = showOnlyBackedUp,
+                                selectedStatuses = selectedStatuses,
+                                favoritesSupported = viewModel.favoritesSupported,
+                                favoritesOnly = favoritesOnly,
+                                pairsOnly = pairsOnly,
                                 onToggleFolder = viewModel::toggleFolder,
                                 onToggleMediaType = viewModel::toggleMediaType,
-                                onToggleBackedUp = viewModel::toggleShowOnlyBackedUp,
+                                onToggleStatus = viewModel::toggleStatus,
+                                onToggleFavorites = viewModel::toggleFavoritesOnly,
+                                onTogglePairs = viewModel::togglePairsOnly,
                                 onClear = viewModel::clearFilters,
                                 onDismiss = { showFilterMenu = false },
                             )

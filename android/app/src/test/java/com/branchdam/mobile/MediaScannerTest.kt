@@ -154,6 +154,42 @@ class MediaScannerTest {
         )
     }
 
+    private fun capturedProjection(query: (Context) -> Unit): List<String> {
+        val resolver: ContentResolver = mock()
+        val ctx: Context = mock()
+        whenever(ctx.contentResolver).thenReturn(resolver)
+        whenever(resolver.query(any<Uri>(), any(), any<Bundle>(), isNull())).thenReturn(null)
+        query(ctx)
+        val captor = argumentCaptor<Array<String>>()
+        verify(resolver).query(any<Uri>(), captor.capture(), any<Bundle>(), isNull())
+        return captor.firstValue.toList()
+    }
+
+    @Test
+    fun testRecentQueriesProjectIsFavoriteOnSdk30Plus() {
+        assertTrue(
+            capturedProjection { MediaScanner.queryRecentImages(it) }
+                .contains(MediaStore.MediaColumns.IS_FAVORITE),
+        )
+        assertTrue(
+            capturedProjection { MediaScanner.queryRecentVideos(it) }
+                .contains(MediaStore.MediaColumns.IS_FAVORITE),
+        )
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun testRecentQueriesDoNotProjectIsFavoriteBelowSdk30() {
+        assertFalse(
+            capturedProjection { MediaScanner.queryRecentImages(it) }
+                .contains(MediaStore.MediaColumns.IS_FAVORITE),
+        )
+        assertFalse(
+            capturedProjection { MediaScanner.queryRecentVideos(it) }
+                .contains(MediaStore.MediaColumns.IS_FAVORITE),
+        )
+    }
+
     @Test
     fun testQueryRecentVideos_usesBundleOverload() {
         val resolver: ContentResolver = mock()
@@ -235,6 +271,7 @@ class FakeMediaStoreProvider : ContentProvider() {
                 date_modified INTEGER,
                 bucket_display_name TEXT,
                 orientation INTEGER,
+                is_favorite INTEGER NOT NULL DEFAULT 0,
                 is_video INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent(),
@@ -252,6 +289,7 @@ class FakeMediaStoreProvider : ContentProvider() {
         dateAddedUnix: Long = 0L,
         bucket: String = "Camera",
         orientation: Int = 0,
+        isFavorite: Boolean = false,
     ) {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns._ID, id)
@@ -264,6 +302,7 @@ class FakeMediaStoreProvider : ContentProvider() {
             put(MediaStore.MediaColumns.DATE_ADDED, dateAddedUnix)
             put(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME, bucket)
             put(MediaStore.Images.Media.ORIENTATION, orientation)
+            put(MediaStore.MediaColumns.IS_FAVORITE, if (isFavorite) 1 else 0)
             put("is_video", 0)
         }
         db.insertOrThrow("media", null, values)

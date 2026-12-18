@@ -17,6 +17,8 @@ data class MediaItem(
     val orientationDegrees: Int = 0,
     val dateTakenMillis: Long = dateTakenUnix * 1000L,
     val dateAddedUnix: Long = 0L,
+    /** MediaStore `IS_FAVORITE`; always false below API 30 or when not projected. */
+    val isFavorite: Boolean = false,
 ) {
     /** Capture time in ms, or DATE_ADDED in ms when the item has no capture time. */
     val sortDateMillis: Long
