@@ -555,3 +555,69 @@ func TestSetTusUploadURL(t *testing.T) {
 		t.Fatalf("after completion = %s url %q, want COMPLETED and no URL", got.Status, got.TusUploadURL)
 	}
 }
+
+// TestOpen_MigratesLocalMediaStateWithoutDownloaded: a database from before
+// the downloaded column gains it on Open; its rows read as not downloaded and
+// the download record path works on it.
+func TestOpen_MigratesLocalMediaStateWithoutDownloaded(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "old-dl.db")
+	old, err := sql.Open("sqlite", "file:"+dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	if _, err := old.Exec(`
+	CREATE TABLE local_media_state (
+	    local_id TEXT PRIMARY KEY, node_uuid TEXT NOT NULL DEFAULT '',
+	    blake3_hash TEXT NOT NULL DEFAULT '', lifecycle_state TEXT NOT NULL DEFAULT 'ACTIVE',
+	    is_offloaded INTEGER NOT NULL DEFAULT 0, created_at_unix INTEGER NOT NULL,
+	    updated_at_unix INTEGER NOT NULL, size_bytes INTEGER NOT NULL DEFAULT 0,
+	    modified_unix INTEGER NOT NULL DEFAULT 0);
+	INSERT INTO local_media_state (local_id, node_uuid, blake3_hash, created_at_unix, updated_at_unix)
+	VALUES ('content://media/1', 'node-1', 'b3-old', 1, 1);`); err != nil {
+		t.Fatalf("create old schema: %v", err)
+	}
+	_ = old.Close()
+
+	q, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open old db: %v", err)
+	}
+	t.Cleanup(func() { _ = q.Close() })
+	if ok, err := q.IsDownloadedCopy("content://media/1"); err != nil || ok {
+		t.Fatalf("old row downloaded = %v, %v", ok, err)
+	}
+	if err := q.RecordDownloadedMedia("content://media/2", "node-2", "b3-new", 5, 6); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := q.IsDownloadedCopy("content://media/2"); !ok {
+		t.Fatal("recorded row is not a downloaded copy")
+	}
+}
+
+func TestRecordDownloadedMedia_ConflictAndForget(t *testing.T) {
+	q := newTestQueue(t)
+	if err := q.RecordLocalMediaWithBaseline("up://1", "node-1", "b3", "ACTIVE", 10, 20); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.RecordDownloadedMedia("up://1", "node-1", "b3", 1, 2); !errors.Is(err, ErrDownloadedRecordConflict) {
+		t.Fatalf("recording over an uploaded row: %v", err)
+	}
+	if err := q.ForgetDownloadedMedia("up://1"); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := q.GetMediaByLocalID("up://1"); err != nil || m.SizeBytes != 10 {
+		t.Fatalf("uploaded row changed: %+v %v", m, err)
+	}
+	if err := q.RecordDownloadedMedia("dl://1", "node-2", "b3x", 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.RecordDownloadedMedia("dl://1", "node-OTHER", "b3x", 1, 2); !errors.Is(err, ErrDownloadedRecordConflict) {
+		t.Fatalf("different node: %v", err)
+	}
+	if err := q.ForgetDownloadedMedia("dl://1"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := q.IsDownloadedCopy("dl://1"); ok {
+		t.Fatal("row still downloaded after forget")
+	}
+}

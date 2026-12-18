@@ -12,7 +12,8 @@ type ClientError struct {
 	// StatusCode is the HTTP status of a non-2xx response; 0 when the
 	// request never produced a response (transport failure) or the
 	// error is not HTTP-related. The one exception is SERVER_UNSUPPORTED
-	// from the asset list, which may carry 200 (a non-JSON 2xx answer).
+	// from the asset list and the content download, which may carry 200 (a
+	// non-JSON or HTML 2xx answer).
 	StatusCode int
 	// Body is the start of a non-2xx response body, or of the non-JSON
 	// 2xx body behind SERVER_UNSUPPORTED from the asset list (at most
@@ -56,6 +57,10 @@ const (
 	// for a non-image 2xx (a 404 there means "no thumbnail", not unsupported).
 	// A 404 on any other endpoint keeps the CodeForStatus mapping.
 	CodeServerUnsupported = "SERVER_UNSUPPORTED"
+	// CodeNotFound: the server answered 404 with its JSON error envelope, so
+	// it knows the route and has no such (listable) asset. A 404 that is not
+	// JSON means a server without the route: CodeServerUnsupported.
+	CodeNotFound = "NOT_FOUND"
 )
 
 // CodeForStatus returns the ClientError code for a non-2xx HTTP status:
