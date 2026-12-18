@@ -5,7 +5,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudQueue
-import androidx.compose.material.icons.outlined.CloudQueue as OutlinedCloudQueue
+import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -14,7 +14,7 @@ import com.branchdam.mobile.R
 
 /** Storage status of a server asset, shared by the grid badge and the detail screen. */
 internal enum class StorageStatus(@StringRes val labelRes: Int, val icon: ImageVector) {
-    SERVER_ONLY(R.string.server_gallery_status_server_only, Icons.Outlined.OutlinedCloudQueue),
+    SERVER_ONLY(R.string.server_gallery_status_server_only, Icons.Outlined.CloudQueue),
     CLOUD_ONLY(R.string.server_gallery_status_cloud, Icons.Default.Cloud),
     ON_DEVICE(R.string.server_gallery_status_local, Icons.Default.CloudDone),
     BACKED_UP(R.string.server_gallery_status_backed_up, Icons.Default.CloudQueue),

@@ -298,7 +298,7 @@
     <string name="server_gallery_empty">No assets stored on branchDAM server yet</string>
     <string name="server_gallery_unpaired">Pair this device to view your branchDAM server gallery</string>
     <string name="server_gallery_filter_all">All</string>
-    <string name="server_gallery_filter_offloaded">Cloud Only</string>
+    <string name="server_gallery_filter_offloaded">Removed from phone</string>
     <string name="server_gallery_filter_on_device">On Device</string>
     <string name="server_gallery_filter_server_only">Only on Server</string>
     <string name="server_gallery_search_placeholder">Search server assets…</string>
