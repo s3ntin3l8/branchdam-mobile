@@ -62,6 +62,7 @@ object TrashSyncObserver {
             items = bin.items,
             processed = processed,
             isOffloaded = EngineHolder::isMediaOffloaded,
+            isDownloadedCopy = EngineHolder::isDownloadedCopy,
             enqueueDelete = { uri -> EngineHolder.enqueueDeleteEvent(uri).isNotEmpty() },
         )
         // Prune entries that left the bin, but only from a complete view of
@@ -90,6 +91,7 @@ object TrashSyncObserver {
         items: List<TrashedMediaItem>,
         processed: ProcessedTrashStore,
         isOffloaded: (String) -> Boolean,
+        isDownloadedCopy: (String) -> Boolean = { false },
         enqueueDelete: (String) -> Boolean,
     ): Int {
         var eventsEnqueued = 0
@@ -108,6 +110,20 @@ object TrashSyncObserver {
                 // suppressed (the audit's "verified required" invariant).
                 if (isOffloaded(item.contentUri)) {
                     // Suppress EVENT_NODE_DELETED - retain remote master and Immich export
+                    handled.add(item.contentUri)
+                    continue
+                }
+
+                // A copy saved from the server is not the server master:
+                // deleting it must not trash the master. A check that errors
+                // fails toward keeping the master; the item is left
+                // unrecorded so the next pass asks again.
+                val downloaded = try {
+                    isDownloadedCopy(item.contentUri)
+                } catch (_: Exception) {
+                    continue
+                }
+                if (downloaded) {
                     handled.add(item.contentUri)
                     continue
                 }

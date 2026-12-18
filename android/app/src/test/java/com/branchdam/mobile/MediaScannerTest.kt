@@ -635,6 +635,30 @@ class MediaIntakeCatchUpTest {
     }
 
     @Test
+    fun savedServerAssetCopyIsKnownToTheIntakeAndStagesNothing() = runBlocking {
+        val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 1_000_000L).commit()
+
+        // The row "Save to phone" published; the core reports it COMPLETED once
+        // BindingRecordDownloadedMedia ran, so the intake must treat it as known.
+        val savedUri = "content://media/external/images/media/20"
+        EngineHolder.mockMediaStatusMap[savedUri] = "COMPLETED"
+        provider.insertImage(
+            id = 20L,
+            dateTakenMillis = 0L,
+            dateAddedUnix = 1_000_010L,
+        )
+        // Control: an unknown row in the same pass is still picked up.
+        provider.insertImage(id = 21L, dateTakenMillis = 0L, dateAddedUnix = 1_000_020L)
+
+        val result = MediaIntakeScanner.scanCatchUp(context, triggerSync = false, enqueue = ::recordEnqueue)
+
+        assertEquals(listOf(21L), enqueuedIds)
+        assertEquals(0, result.stagedCount)
+        assertTrue(ImportConfirmationNotifier.getPendingItems().isEmpty())
+    }
+
+    @Test
     fun catchUpLargerThanOnePassCompletesOverSeveralPassesWithoutSkipping() = runBlocking {
         MediaIntakeScanner.clockSecondsFn = { 2_000_000L }
         val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)

@@ -112,6 +112,12 @@ object EngineHolder {
         listServerAssetsBinding = Branchdam::bindingListServerAssetsPage
         cancelListServerAssetsBinding = Branchdam::bindingCancelListServerAssets
         fetchServerThumbnailBinding = Branchdam::bindingFetchServerThumbnail
+        downloadServerAssetBinding = Branchdam::bindingDownloadServerAsset
+        cancelServerDownloadBinding = Branchdam::bindingCancelServerDownload
+        serverDownloadProgressBinding = Branchdam::bindingGetServerDownloadProgress
+        recordDownloadedMediaBinding = Branchdam::bindingRecordDownloadedMedia
+        isDownloadedCopyBinding = Branchdam::bindingIsDownloadedCopy
+        forgetDownloadedMediaBinding = Branchdam::bindingForgetDownloadedMedia
         thumbnailCacheDirProvider = { BranchDamApplication.instance.cacheDir }
         thumbnailMisses.clear()
     }
@@ -655,6 +661,91 @@ object EngineHolder {
                 null
             }
         }
+    }
+
+    // -----------------------------------------------------------------
+    // Saving a server asset to the phone (download + downloaded-copy rows)
+    // -----------------------------------------------------------------
+
+    @androidx.annotation.VisibleForTesting
+    internal var downloadServerAssetBinding: (String, String, String) -> Unit = Branchdam::bindingDownloadServerAsset
+
+    @androidx.annotation.VisibleForTesting
+    internal var cancelServerDownloadBinding: () -> Unit = Branchdam::bindingCancelServerDownload
+
+    @androidx.annotation.VisibleForTesting
+    internal var serverDownloadProgressBinding: () -> String = Branchdam::bindingGetServerDownloadProgress
+
+    @androidx.annotation.VisibleForTesting
+    internal var recordDownloadedMediaBinding: (String, String, String, Long, Long) -> Unit =
+        Branchdam::bindingRecordDownloadedMedia
+
+    @androidx.annotation.VisibleForTesting
+    internal var isDownloadedCopyBinding: (String) -> Boolean = Branchdam::bindingIsDownloadedCopy
+
+    @androidx.annotation.VisibleForTesting
+    internal var forgetDownloadedMediaBinding: (String) -> Unit = Branchdam::bindingForgetDownloadedMedia
+
+    private fun requireEngine() {
+        check(nativeAvailable.get() && isInitialized) { "native engine unavailable" }
+    }
+
+    /**
+     * Downloads the server master of [nodeUuid] to [destPath], verified against
+     * [expectedBlake3] and resumable from `destPath.part`. Blocks until done, so
+     * call it off the main thread; it deliberately skips the query pool (no
+     * timeout, it would starve the other engine calls). Throws with the core's
+     * code in the message (CONTEXT_CANCELED after [cancelServerDownload]).
+     */
+    fun downloadServerAsset(nodeUuid: String, expectedBlake3: String, destPath: String) {
+        requireEngine()
+        downloadServerAssetBinding(nodeUuid, expectedBlake3, destPath)
+    }
+
+    /** Stops the server download in flight, keeping its part file. A no-op without an engine. */
+    fun cancelServerDownload() {
+        if (!nativeAvailable.get()) return
+        try {
+            cancelServerDownloadBinding()
+        } catch (t: Throwable) {
+            Log.w(TAG, "cancelServerDownload failed: $t")
+        }
+    }
+
+    /** The core's `{"nodeUuid","bytes","total"}` progress JSON, or `{}` when none runs. */
+    fun serverDownloadProgress(): String {
+        if (!nativeAvailable.get() || !isInitialized) return "{}"
+        return try {
+            serverDownloadProgressBinding()
+        } catch (t: Throwable) {
+            "{}"
+        }
+    }
+
+    /**
+     * Records a saved copy as backed up (see BindingRecordDownloadedMedia). A second
+     * call for the same [localId] only updates the baseline. Throws on failure.
+     */
+    fun recordDownloadedMedia(localId: String, nodeUuid: String, blake3: String, sizeBytes: Long, modifiedUnix: Long) {
+        requireEngine()
+        recordDownloadedMediaBinding(localId, nodeUuid, blake3, sizeBytes, modifiedUnix)
+    }
+
+    /** Drops the downloaded-copy row for [localId] (a no-op for any other row). Throws on failure. */
+    fun forgetDownloadedMedia(localId: String) {
+        requireEngine()
+        forgetDownloadedMediaBinding(localId)
+    }
+
+    /**
+     * True when [localId] is a copy saved from the server. Throws when the engine
+     * can't answer (not open, DB error): callers keep the server master then.
+     * Without the native library (JVM mock) nothing is a downloaded copy.
+     */
+    fun isDownloadedCopy(localId: String): Boolean {
+        if (!nativeAvailable.get()) return false
+        check(isInitialized) { "engine not initialized" }
+        return queryExecutor.submit(Callable { isDownloadedCopyBinding(localId) }).get()
     }
 
     private const val MAX_CONCURRENT_THUMBNAILS = 4

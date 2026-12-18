@@ -330,6 +330,46 @@ class TrashSyncObserverTest {
         )
     }
 
+    @Test
+    fun testDownloadedCopyIsSkippedAndAnUploadedItemStillQueuesADelete() {
+        val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val downloaded = trashed(images, 1)
+        val uploaded = trashed(images, 2)
+        val enqueued = mutableListOf<String>()
+
+        val count = TrashSyncObserver.processNewlyTrashed(
+            items = listOf(downloaded, uploaded),
+            processed = ProcessedTrashStore(prefs),
+            isOffloaded = { false },
+            isDownloadedCopy = { it == downloaded.contentUri },
+            enqueueDelete = { enqueued += it; true },
+        )
+
+        assertEquals(1, count)
+        assertEquals(listOf(uploaded.contentUri), enqueued)
+        // The downloaded copy is recorded as handled so it is not asked about again.
+        assertTrue(downloaded.contentUri in ProcessedTrashStore(prefs))
+    }
+
+    @Test
+    fun testDownloadedCopyCheckErrorKeepsTheServerMasterAndRetriesLater() {
+        val item = trashed(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 1)
+        val enqueued = mutableListOf<String>()
+        val processed = ProcessedTrashStore(prefs)
+
+        val count = TrashSyncObserver.processNewlyTrashed(
+            items = listOf(item),
+            processed = processed,
+            isOffloaded = { false },
+            isDownloadedCopy = { throw IllegalStateException("engine not initialized") },
+            enqueueDelete = { enqueued += it; true },
+        )
+
+        assertEquals(0, count)
+        assertTrue(enqueued.isEmpty())
+        assertFalse("an unanswered check is retried on the next pass", item.contentUri in processed)
+    }
+
     private fun trashCursor(vararg ids: Long): MatrixCursor {
         val cursor = MatrixCursor(
             arrayOf(
