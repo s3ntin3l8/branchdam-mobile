@@ -51,7 +51,9 @@ fun ServerGalleryDetailScreen(
 
     // Load the camera/dimensions/tags once the list resolved the asset's UUID;
     // leaving the screen cancels the load.
-    val detailUuid = item?.nodeUuid?.takeIf { it.isNotEmpty() }
+    // Only a real UUID is requested: a local-only row has an empty nodeUuid and
+    // the view model maps a missing one to the blake3 hash.
+    val detailUuid = item?.nodeUuid?.takeIf { detailUuidPattern.matches(it) }
     LaunchedEffect(detailUuid) {
         if (detailUuid != null) viewModel.loadDetail(detailUuid)
     }
@@ -228,11 +230,23 @@ fun ServerGalleryDetailScreen(
                     }
                 }
 
-                DetailsCard(uiState.detail)
+                // The view model is shared across detail entries, so a state
+                // for another asset must not render here.
+                val detail = uiState.detail
+                val detailForThisAsset = when (detail) {
+                    is ServerAssetDetailState.Idle -> null
+                    is ServerAssetDetailState.Loading -> detail.takeIf { it.nodeUuid == detailUuid }
+                    is ServerAssetDetailState.Loaded -> detail.takeIf { it.nodeUuid == detailUuid }
+                    is ServerAssetDetailState.Failed -> detail.takeIf { it.nodeUuid == detailUuid }
+                }
+                if (detailUuid != null && detailForThisAsset != null) DetailsCard(detailForThisAsset)
             }
         }
     }
 }
+
+private val detailUuidPattern =
+    Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 /** The "Details" section: a placeholder while loading, a note when the detail is unavailable. */
 @OptIn(ExperimentalLayoutApi::class)
