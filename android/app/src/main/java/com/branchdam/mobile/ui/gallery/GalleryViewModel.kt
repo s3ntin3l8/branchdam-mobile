@@ -442,7 +442,12 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                             }
                         }.awaitAll()
                         sinceFlush += batch.size
-                        _items.update { withMotionFlags(it) }
+                        // Persist progress so a process kill mid-scan keeps what was resolved.
+                        motionIndex.flush()
+                        // Only republish when a batch found a motion photo; false is the default.
+                        if (batch.any { motionFlags[motionKey(it)] == true }) {
+                            _items.update { withMotionFlags(it) }
+                        }
                     }
                 }
             } finally {
@@ -882,7 +887,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         internal var ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
 
         private const val MOTION_SCAN_CONCURRENCY = 2
-        private const val MOTION_PUBLISH_BATCH = 24
+        private const val MOTION_PUBLISH_BATCH = 96
 
         @androidx.annotation.VisibleForTesting
         internal var motionPhotoDetector: (Context, String) -> Boolean = { ctx, uri ->

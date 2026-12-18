@@ -24,6 +24,7 @@ class MotionPhotoIndex(
     private data class Entry(val modified: Long, val size: Long, val isMotion: Boolean)
 
     private val lock = Any()
+    private val flushLock = Any()
     private var entries: MutableMap<String, Entry>? = null
     private var dirty = false
 
@@ -49,7 +50,9 @@ class MotionPhotoIndex(
     }
 
     /** Writes pending entries to disk. Safe to call repeatedly. */
-    fun flush() {
+    fun flush(): Unit = synchronized(flushLock) {
+        // flushLock serializes whole write+rename cycles, so two scans (an old
+        // job's finally and a new job's first batch) never share the tmp file.
         val snapshot = synchronized(lock) {
             if (!dirty) return
             dirty = false
