@@ -940,6 +940,28 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     fun onDeleteConsentResult(approved: Boolean) = deleteCoordinator.onConsentResult(approved)
 
+    /**
+     * How many of [items] are copies saved from the server. The delete
+     * confirmation uses it: deleting such a copy removes only the local
+     * file, the server master stays. A check that can't answer counts as a
+     * saved copy, because [deleteGalleryItems] keeps the master then too.
+     */
+    suspend fun countSavedCopies(items: List<GalleryItem>): Int = withContext(ioDispatcher) {
+        items.count { item ->
+            try {
+                isDownloadedCopy(item.primaryMediaItem.contentUri)
+            } catch (e: Exception) {
+                true
+            }
+        }
+    }
+
+    /** The items currently selected, for the delete confirmation. */
+    fun selectedItems(): List<GalleryItem> {
+        val selectedIds = _selectedItemIds.value
+        return _items.value.filter { selectedIds.contains(it.mediaItem.id) }
+    }
+
     fun deleteItem(context: Context, item: GalleryItem, onComplete: (Boolean) -> Unit) {
         deleteGalleryItems(context, listOf(item)) { deleted -> onComplete(deleted.isNotEmpty()) }
     }
@@ -982,7 +1004,26 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         val accepted = deleteCoordinator.delete(deleterFactory(context), uris) { done ->
             for (uri in uris) {
                 if (uri !in done.deleted) continue
-                if (EngineHolder.enqueueDeleteEvent(uri).isEmpty()) {
+                // A copy saved from the server is not the server master:
+                // deleting it removes the local file only. A check that
+                // can't answer fails toward keeping the master.
+                val downloaded = try {
+                    isDownloadedCopy(uri)
+                } catch (e: Exception) {
+                    Log.w(TAG, "downloaded-copy check failed, keeping the server master: $uri", e)
+                    continue
+                }
+                if (downloaded) {
+                    // The file is gone, so its saved-copy row would keep
+                    // reporting a dead local ID as backed up. Best effort.
+                    try {
+                        forgetDownloadedMedia(uri)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "forgetting the deleted saved copy failed: $uri", e)
+                    }
+                    continue
+                }
+                if (enqueueDeleteEvent(uri).isEmpty()) {
                     // The file is gone from the device, but the delete event
                     // was not recorded (the engine is not open yet): the
                     // server keeps the copy. A trashed item is picked up
@@ -1033,6 +1074,15 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
         @androidx.annotation.VisibleForTesting
         internal var ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
+
+        @androidx.annotation.VisibleForTesting
+        internal var isDownloadedCopy: (String) -> Boolean = EngineHolder::isDownloadedCopy
+
+        @androidx.annotation.VisibleForTesting
+        internal var forgetDownloadedMedia: (String) -> Unit = EngineHolder::forgetDownloadedMedia
+
+        @androidx.annotation.VisibleForTesting
+        internal var enqueueDeleteEvent: (String) -> String = EngineHolder::enqueueDeleteEvent
 
         private const val MOTION_SCAN_CONCURRENCY = 2
         private const val MOTION_PUBLISH_BATCH = 96

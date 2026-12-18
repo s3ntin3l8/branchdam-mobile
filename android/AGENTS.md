@@ -61,7 +61,7 @@ Android shell (Kotlin, Jetpack Compose, WorkManager) over the gomobile-bound Go 
   foreground-promoted), appending one `APPEND_OR_REPLACE` continuation on budget exhaustion after progress with the
   originating run's constraints. `SyncWorker` must rethrow `CancellationException` and run the engine through
   `runCancellingEngine`, so losing the Wi-Fi constraint stops the Go upload.
-- **Deletes:** only the gallery's user delete queues `EVENT_NODE_DELETED` (it trashes the server master); reclaim
+- **Deletes:** only the gallery's user delete queues `EVENT_NODE_DELETED` (it trashes the server master, except for a copy saved from the server, `downloaded=1`, which only loses the local file); reclaim
   never does. After a reclaim, reset `is_offloaded` to `false` for every approved item that wasn't deleted.
 - **Strings:** all `values*/strings*.xml` merge into one table, so a name must be unique across files, and a string
   with more than one format argument must use positional forms (`%1$s`). `TestAndroidStringResourcesAreWellFormed`

@@ -147,16 +147,31 @@ fun GalleryScreen(
     }
 
     if (showDeleteConfirmDialog) {
+        val savedCopyCount by produceState<Int?>(null, selectedItemIds) {
+            value = viewModel.countSavedCopies(viewModel.selectedItems())
+        }
         AlertDialog(
             onDismissRequest = { showDeleteConfirmDialog = false },
             title = { Text(stringResource(R.string.gallery_delete_title)) },
             text = {
+                val total = selectedItemIds.size
+                val saved = savedCopyCount
                 Text(
-                    quantityStringResource(R.plurals.gallery_delete_body, selectedItemIds.size, selectedItemIds.size)
+                    when {
+                        saved == null -> ""
+                        saved == 0 ->
+                            quantityStringResource(R.plurals.gallery_delete_body, total, total)
+                        saved >= total ->
+                            quantityStringResource(R.plurals.gallery_delete_body_saved_copies, total, total)
+                        else -> stringResource(
+                            R.string.gallery_delete_body_mixed, total - saved, total, saved,
+                        )
+                    }
                 )
             },
             confirmButton = {
                 Button(
+                    enabled = savedCopyCount != null,
                     onClick = {
                         showDeleteConfirmDialog = false
                         viewModel.deleteSelectedItems(context) { count ->
