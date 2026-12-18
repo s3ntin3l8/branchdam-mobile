@@ -494,6 +494,28 @@ func TestSyncEvents_DeleteNotSentForOffloadedMedia(t *testing.T) {
 	}
 }
 
+// TestSyncEvents_DeleteNotSentForDownloadedCopy: a copy saved from the
+// server is not the master, so a delete queued for it (for example by an
+// older build) is SKIPPED and the server master is kept.
+func TestSyncEvents_DeleteNotSentForDownloadedCopy(t *testing.T) {
+	eng, q, srv := newEventTestEngine(t)
+	const hash = "c0de0000000000000000000000000000000000000000000000000000000000c1" // pragma: allowlist secret
+	if err := q.RecordDownloadedMedia("saved-copy", parentNodeUUID, hash, 10, 20); err != nil {
+		t.Fatalf("RecordDownloadedMedia: %v", err)
+	}
+	id := enqueueDelete(t, q, "saved-copy")
+	if n := syncEvents(t, eng, 10); n != 0 {
+		t.Fatalf("sent = %d, want 0", n)
+	}
+	if len(srv.sent()) != 0 {
+		t.Fatalf("server saw %d requests, want 0", len(srv.sent()))
+	}
+	ev := eventRow(t, q, id)
+	if ev.Status != queue.EventSkipped || !strings.Contains(ev.ErrorMsg, "saved from the server") {
+		t.Errorf("status=%s err=%q, want SKIPPED (saved copy)", ev.Status, ev.ErrorMsg)
+	}
+}
+
 // TestSyncEvents_EdgeNeverSentWhenServerWouldRefuse: confidence below the
 // server's 0.50 floor, an unknown relationship and a self-loop are all
 // refused fatally by the server after a 202, so they are FAILED locally and

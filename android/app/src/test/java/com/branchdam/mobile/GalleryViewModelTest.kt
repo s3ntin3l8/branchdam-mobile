@@ -86,6 +86,7 @@ class GalleryViewModelTest {
         GalleryViewModel.mediaStatusProvider = EngineHolder::getMediaStatus
         GalleryViewModel.isDownloadedCopy = EngineHolder::isDownloadedCopy
         GalleryViewModel.enqueueDeleteEvent = EngineHolder::enqueueDeleteEvent
+        GalleryViewModel.forgetDownloadedMedia = EngineHolder::forgetDownloadedMedia
         EngineHolder.mockMediaStatusMap.clear()
     }
 
@@ -115,6 +116,8 @@ class GalleryViewModelTest {
         val plain = galleryItem(20L)
         val unknown = galleryItem(30L)
         val queued = mutableListOf<String>()
+        val forgotten = mutableListOf<String>()
+        GalleryViewModel.forgetDownloadedMedia = { forgotten += it }
         GalleryViewModel.isDownloadedCopy = { uri ->
             when (uri) {
                 "content://images/10" -> true
@@ -136,6 +139,25 @@ class GalleryViewModelTest {
         // The saved copy and the copy whose check could not answer keep
         // the server master; only the ordinary camera-roll item is queued.
         assertEquals(listOf("content://images/20"), queued)
+        // The deleted saved copy's row is dropped; nothing else is.
+        assertEquals(listOf("content://images/10"), forgotten)
+    }
+
+    @Test
+    fun countSavedCopiesCountsACheckThatCannotAnswerAsSaved() = runTest(testDispatcher) {
+        GalleryViewModel.isDownloadedCopy = { uri ->
+            when (uri) {
+                "content://images/10" -> true
+                "content://images/30" -> throw IllegalStateException("engine not initialized")
+                else -> false
+            }
+        }
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+
+        assertEquals(0, viewModel.countSavedCopies(listOf(galleryItem(20L))))
+        assertEquals(1, viewModel.countSavedCopies(listOf(galleryItem(10L), galleryItem(20L))))
+        assertEquals(2, viewModel.countSavedCopies(listOf(galleryItem(10L), galleryItem(20L), galleryItem(30L))))
     }
 
     @Test

@@ -69,11 +69,15 @@ fun GalleryDetailScreen(
     var showRawPreview by remember { mutableStateOf(false) }
 
     if (showDeleteConfirmDialog && galleryItem != null) {
+        val isSavedCopy by produceState(false, galleryItem) {
+            value = viewModel.countSavedCopies(listOf(galleryItem)) > 0
+        }
         AlertDialog(
             onDismissRequest = { showDeleteConfirmDialog = false },
             title = { Text(stringResource(R.string.gallery_detail_delete_title)) },
             text = {
-                Text(stringResource(R.string.gallery_detail_delete_body, galleryItem.mediaItem.displayName))
+                val body = if (isSavedCopy) R.string.gallery_detail_delete_body_saved_copy else R.string.gallery_detail_delete_body
+                Text(stringResource(body, galleryItem.mediaItem.displayName))
             },
             confirmButton = {
                 Button(

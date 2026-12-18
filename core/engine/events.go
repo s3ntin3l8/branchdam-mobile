@@ -286,6 +286,11 @@ func (e *Engine) planNodeDeleted(evt *queue.EventItem) dispatchPlan {
 		// the only copy and must never be trashed by this device.
 		return planf(actionSkip, "delete not sent: %q was reclaimed (offloaded), the server master is kept", in.LocalID)
 	}
+	if m.downloaded {
+		// A copy saved from the server is not the master: deleting it
+		// removes the local file only.
+		return planf(actionSkip, "delete not sent: %q is a copy saved from the server, the server master is kept", in.LocalID)
+	}
 	if m.nodeUUID == "" {
 		if m.uploadPending {
 			if !e.deferralExpired(evt) {
@@ -315,6 +320,8 @@ type resolvedMedia struct {
 	// offloaded is true when the item, or another local item with the
 	// same server node, was reclaimed.
 	offloaded bool
+	// downloaded is true when the item is a copy saved from the server.
+	downloaded bool
 	// uploadPending is true while an upload of the item's content is
 	// still queued or in flight.
 	uploadPending bool
@@ -365,6 +372,11 @@ func (e *Engine) resolveLocalMedia(localID string) (resolvedMedia, error) {
 	}
 
 	out := resolvedMedia{known: true, nodeUUID: state.NodeUUID, offloaded: state.IsOffloaded}
+	dl, err := e.q.IsDownloadedCopy(state.LocalID)
+	if err != nil {
+		return resolvedMedia{}, err
+	}
+	out.downloaded = dl
 	if out.nodeUUID == "" && state.Blake3Hash != "" {
 		item, err := e.q.GetUploadItemByBlake3Hash(state.Blake3Hash)
 		if err != nil {
