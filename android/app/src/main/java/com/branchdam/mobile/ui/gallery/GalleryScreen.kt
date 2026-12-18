@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.MotionPhotosOn
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.*
@@ -597,6 +598,22 @@ private fun GalleryItemCard(
                             fontWeight = FontWeight.Bold
                         )
                     }
+                }
+            }
+
+            // Bottom-Left Motion Photo Badge (the other corners are taken)
+            if (galleryItem.isMotionPhoto) {
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomStart).padding(4.dp),
+                    color = Color.Black.copy(alpha = 0.5f),
+                    shape = CircleShape,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MotionPhotosOn,
+                        contentDescription = stringResource(R.string.gallery_badge_motion_photo),
+                        tint = Color.White,
+                        modifier = Modifier.padding(2.dp).size(16.dp)
+                    )
                 }
             }
 

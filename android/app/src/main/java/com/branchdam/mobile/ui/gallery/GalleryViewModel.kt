@@ -26,7 +26,19 @@ import com.branchdam.mobile.triage.MediaDeleteCoordinator
 import com.branchdam.mobile.triage.MediaStoreDeleter
 import com.branchdam.mobile.triage.PendingDeleteConsent
 import com.branchdam.mobile.ui.settings.GalleryFolderPrefs
+import com.branchdam.mobile.lineage.MotionPhotoExtractor
+import com.branchdam.mobile.lineage.MotionPhotoIndex
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -45,12 +57,14 @@ import java.time.ZoneId
 enum class GalleryMediaType(@StringRes val labelRes: Int) {
     PHOTO(R.string.gallery_filter_photos),
     VIDEO(R.string.gallery_filter_videos),
-    RAW(R.string.gallery_filter_raw);
+    RAW(R.string.gallery_filter_raw),
+    MOTION_PHOTO(R.string.gallery_filter_motion_photos);
 
     fun matches(item: GalleryItem): Boolean = when (this) {
         PHOTO -> !item.primaryMediaItem.isVideo
         VIDEO -> item.primaryMediaItem.isVideo
         RAW -> item.primaryMediaItem.isDng || item.primaryMediaItem.isRaw || item.companionMediaItem != null
+        MOTION_PHOTO -> item.isMotionPhoto
     }
 }
 
@@ -157,6 +171,8 @@ data class GalleryItem(
     val lineageStatus: String = "Unpaired",
     val isOffloaded: Boolean = false,
     val backupStatus: String = "NOT_ENQUEUED",
+    /** Filled in after the load by the background motion-photo scan; false until known. */
+    val isMotionPhoto: Boolean = false,
 ) {
     val mediaItem: MediaItem get() = primaryMediaItem
     val isPair: Boolean get() = companionMediaItem != null
@@ -328,6 +344,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         super.onCleared()
+        motionScanJob?.cancel()
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
     }
 
@@ -346,7 +363,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     _availableFolders.value = fastFolders
                     fastResult
                 }
-                _items.value = initialItems
+                _items.value = withMotionFlags(initialItems)
+                startMotionPhotoScan()
                 _isLoading.value = false
                 _loadError.value = null
 
@@ -361,7 +379,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                         val statuses = EngineHolder.getAllMediaStatuses()
                         val (fullResult, fullFolders) = processMediaItems(fullAll, statuses)
                         _availableFolders.value = fullFolders
-                        _items.value = fullResult
+                        _items.value = withMotionFlags(fullResult)
+                        startMotionPhotoScan()
                     }
                     // The scan is complete: a persisted folder filter that
                     // is not in it any more is dropped silently.
@@ -374,6 +393,65 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 }
             } finally {
                 _isLoading.value = false
+            }
+        }
+    }
+
+    private val motionIndex = MotionPhotoIndex(
+        File(application.noBackupFilesDir, MotionPhotoIndex.FILE_NAME),
+    ) { uri -> motionPhotoDetector(application, uri) }
+
+    /** Resolved flags keyed by `uri|modified|size`, so a republished list keeps its badges. */
+    private val motionFlags = ConcurrentHashMap<String, Boolean>()
+    private var motionScanJob: Job? = null
+
+    private fun motionKey(m: MediaItem) = "${m.contentUri}|${m.dateModifiedUnix}|${m.sizeBytes}"
+
+    private fun withMotionFlags(list: List<GalleryItem>): List<GalleryItem> {
+        if (motionFlags.isEmpty()) return list
+        return list.map { g ->
+            val flag = motionFlags[motionKey(g.primaryMediaItem)] ?: return@map g
+            if (flag == g.isMotionPhoto) g else g.copy(isMotionPhoto = flag)
+        }
+    }
+
+    /**
+     * Fills missing motion-photo entries for JPEG/HEIC stills off the main
+     * thread: at most [MOTION_SCAN_CONCURRENCY] reads at once, yielding between
+     * items, republishing in batches. Replaces any scan already running.
+     */
+    private fun startMotionPhotoScan() {
+        motionScanJob?.cancel()
+        val snapshot = _items.value
+        motionScanJob = viewModelScope.launch(ioDispatcher) {
+            val gate = Semaphore(MOTION_SCAN_CONCURRENCY)
+            var sinceFlush = 0
+            val todo = snapshot.map { it.primaryMediaItem }
+                .filter { MotionPhotoIndex.isCandidate(it.mimeType) && motionFlags[motionKey(it)] == null }
+            try {
+                coroutineScope {
+                    todo.chunked(MOTION_PUBLISH_BATCH).forEach { batch ->
+                        batch.map { m ->
+                            async {
+                                gate.withPermit {
+                                    ensureActive()
+                                    val r = motionIndex.resolve(m.contentUri, m.mimeType, m.dateModifiedUnix, m.sizeBytes)
+                                    motionFlags[motionKey(m)] = r
+                                    yield()
+                                }
+                            }
+                        }.awaitAll()
+                        sinceFlush += batch.size
+                        // Persist progress so a process kill mid-scan keeps what was resolved.
+                        motionIndex.flush()
+                        // Only republish when a batch found a motion photo; false is the default.
+                        if (batch.any { motionFlags[motionKey(it)] == true }) {
+                            _items.update { withMotionFlags(it) }
+                        }
+                    }
+                }
+            } finally {
+                if (sinceFlush > 0 || todo.isNotEmpty()) motionIndex.flush()
             }
         }
     }
@@ -795,6 +873,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     @androidx.annotation.VisibleForTesting
+    internal fun reloadMotionPhotosForTesting() = startMotionPhotoScan()
+
+    @androidx.annotation.VisibleForTesting
     internal fun setItemsForTesting(testItems: List<GalleryItem>) {
         _items.value = testItems
     }
@@ -804,6 +885,14 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
         @androidx.annotation.VisibleForTesting
         internal var ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
+
+        private const val MOTION_SCAN_CONCURRENCY = 2
+        private const val MOTION_PUBLISH_BATCH = 96
+
+        @androidx.annotation.VisibleForTesting
+        internal var motionPhotoDetector: (Context, String) -> Boolean = { ctx, uri ->
+            MotionPhotoExtractor.detectMotionPhoto(ctx, android.net.Uri.parse(uri)).isMotionPhoto
+        }
 
         @androidx.annotation.VisibleForTesting
         internal var defaultDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Default
