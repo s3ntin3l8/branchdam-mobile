@@ -31,6 +31,11 @@ func (q *Queue) RecordLocalMedia(localID, nodeUUID, blake3Hash, lifecycleState s
 // re-enqueued item still read as OFFLOADED, and made the delete event for
 // it be skipped ("the server master is kept"), so a photo the user
 // deleted stayed on the server.
+//
+// It also clears the downloaded flag: a localID that was once a saved
+// server copy and is now enqueued from a real local file is an uploaded
+// item again, so IsDownloadedCopy must read false (otherwise the system
+// trash path would keep skipping its delete event).
 func (q *Queue) RecordLocalMediaWithBaseline(localID, nodeUUID, blake3Hash, lifecycleState string, sizeBytes, modifiedUnix int64) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()

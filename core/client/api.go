@@ -465,6 +465,10 @@ const MaxThumbnailBytes = 4 << 20 // 4 MiB
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
+// ValidNodeUUID reports whether s is a canonical node UUID. It is the one
+// check the client's asset routes and the binding's download share.
+func ValidNodeUUID(s string) bool { return uuidPattern.MatchString(s) }
+
 // FetchThumbnail calls GET /api/v1/agent/assets/{nodeUUID}/thumbnail and
 // streams the image to w (at most MaxThumbnailBytes; the body is never
 // buffered or JSON-decoded). found is false with a nil error when the server
