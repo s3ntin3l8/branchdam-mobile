@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.22](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.21...branchdam-mobile-v0.7.22) (2026-12-18)
+
+
+### Bug Fixes
+
+* **android:** show previews for on-device videos and photos in the Server gallery ([#483](https://github.com/s3ntin3l8/branchdam-mobile/issues/483)) ([4a11668](https://github.com/s3ntin3l8/branchdam-mobile/commit/4a116682ecfd5a12acddaa0c0935b677d9d10adc))
+
 ## [0.7.21](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.20...branchdam-mobile-v0.7.21) (2026-12-18)
 
 
