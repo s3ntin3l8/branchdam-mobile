@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.7.21](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.20...branchdam-mobile-v0.7.21) (2026-12-18)
+
+
+### Features
+
+* **android:** filter the Gallery by a server collection's dates and upload what is missing ([41d131f](https://github.com/s3ntin3l8/branchdam-mobile/commit/41d131f3bc300eb0f238fc1678f084583a5a124a))
+* **android:** filter the Gallery by backup status, favorites and RAW+JPEG pairs ([7e46625](https://github.com/s3ntin3l8/branchdam-mobile/commit/7e4662503cf8735322eb71e04cec4851f5a5648f))
+* **android:** filter the Gallery by date range ([45f8efa](https://github.com/s3ntin3l8/branchdam-mobile/commit/45f8efa683079329164f483fab7c366f28656de0))
+* **android:** group the Gallery by day or month with a date scrubber ([1b8378d](https://github.com/s3ntin3l8/branchdam-mobile/commit/1b8378d612b916e5b13cc27063ecfbaa41630003))
+* **android:** load server thumbnails in the Server Gallery ([249f7d9](https://github.com/s3ntin3l8/branchdam-mobile/commit/249f7d9adbb4ea920b55d9b89b2c4f72037e810b))
+* **android:** mark motion photos in the Gallery and filter by them ([e6a1cd6](https://github.com/s3ntin3l8/branchdam-mobile/commit/e6a1cd60db57011cae58a327ce0c6bcc778275c8))
+* **android:** multi-select folder and media-type filters in the Gallery ([e7a885b](https://github.com/s3ntin3l8/branchdam-mobile/commit/e7a885bc1555d81e3b539db755f575b0d4852e17))
+* **android:** save a server-only asset to the phone ([0bb60ed](https://github.com/s3ntin3l8/branchdam-mobile/commit/0bb60edc40b40852220ae696109c6b35bdd45547))
+* **android:** show a server asset's camera, dimensions and tags ([e5f0b35](https://github.com/s3ntin3l8/branchdam-mobile/commit/e5f0b35ef9d67de278e3e66fd6c593a5afbb996c))
+* **android:** show server-only assets, type, verification and tier in the Server Gallery ([6cb4542](https://github.com/s3ntin3l8/branchdam-mobile/commit/6cb4542a00d6be6b54d3b33d2ceed22b9bdea4c1))
+* **core:** download a server asset and record the saved copy as backed up ([1790165](https://github.com/s3ntin3l8/branchdam-mobile/commit/1790165a92a84bd2b053b0b6bf8aa7c033e07fde))
+
+
+### Bug Fixes
+
+* **android:** don't trash the server master when the Gallery deletes a saved server copy ([ba20bf0](https://github.com/s3ntin3l8/branchdam-mobile/commit/ba20bf01f5893cab6f798fec94b932c0d0589aee))
+* **android:** load the whole camera roll into the Gallery, undated media included ([6efe653](https://github.com/s3ntin3l8/branchdam-mobile/commit/6efe653b1ecf2eb10b3a5a7a05cb9e3b5130334c))
+* **android:** preview and play videos in the lineage review ([ea49234](https://github.com/s3ntin3l8/branchdam-mobile/commit/ea49234866ec2f164240fd9d2a3eaa12c1e24232))
+* **core:** report a non-JSON 200 from the asset list as SERVER_UNSUPPORTED ([0a2933e](https://github.com/s3ntin3l8/branchdam-mobile/commit/0a2933e9ed9f961d6d464060eb7f5d00e484daaf))
+* **ios:** list the whole library in the Gallery in date order ([d72c0c2](https://github.com/s3ntin3l8/branchdam-mobile/commit/d72c0c229de862dae831178aaca923b365944eb2))
+* **ios:** show previews and play videos in the lineage review ([eebf526](https://github.com/s3ntin3l8/branchdam-mobile/commit/eebf526eec7df95da9a60feaa02ff34d8524baa4))
+
 ## [0.7.20](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.19...branchdam-mobile-v0.7.20) (2026-12-17)
 
 
