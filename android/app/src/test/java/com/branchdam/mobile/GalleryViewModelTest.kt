@@ -84,7 +84,58 @@ class GalleryViewModelTest {
         GalleryViewModel.enqueueMedia = EngineHolder::enqueueMedia
         GalleryViewModel.enqueueLineageEvent = EngineHolder::enqueueLineageEvent
         GalleryViewModel.mediaStatusProvider = EngineHolder::getMediaStatus
+        GalleryViewModel.isDownloadedCopy = EngineHolder::isDownloadedCopy
+        GalleryViewModel.enqueueDeleteEvent = EngineHolder::enqueueDeleteEvent
         EngineHolder.mockMediaStatusMap.clear()
+    }
+
+    private fun galleryItem(id: Long) = GalleryItem(
+        primaryMediaItem = MediaItem(
+            id = id, contentUri = "content://images/$id",
+            filePath = "/sdcard/DCIM/PXL_$id.jpg", displayName = "PXL_$id.jpg",
+            mimeType = "image/jpeg", sizeBytes = 1000L,
+            dateTakenUnix = 1000L, isRaw = false
+        )
+    )
+
+    private fun contextDeleting(vararg ids: Long): Context {
+        val resolver = mock<ContentResolver>()
+        for (id in ids) {
+            whenever(resolver.delete(eq(Uri.parse("content://images/$id")), anyOrNull(), anyOrNull())).thenReturn(1)
+        }
+        val ctx = mock<Context>()
+        whenever(ctx.contentResolver).thenReturn(resolver)
+        return ctx
+    }
+
+    @Test
+    fun deletingASavedServerCopyQueuesNoNodeDelete() = runTest(testDispatcher) {
+        GalleryViewModel.deleterFactory = { ctx -> MediaStoreDeleter.forContext(ctx, sdkInt = 28) }
+        val saved = galleryItem(10L)
+        val plain = galleryItem(20L)
+        val unknown = galleryItem(30L)
+        val queued = mutableListOf<String>()
+        GalleryViewModel.isDownloadedCopy = { uri ->
+            when (uri) {
+                "content://images/10" -> true
+                "content://images/30" -> throw IllegalStateException("engine not initialized")
+                else -> false
+            }
+        }
+        GalleryViewModel.enqueueDeleteEvent = { uri -> queued += uri; "event-id" }
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+
+        var deleted: Boolean? = null
+        for (item in listOf(saved, plain, unknown)) {
+            viewModel.deleteItem(contextDeleting(10L, 20L, 30L), item) { deleted = it }
+            advanceUntilIdle()
+            assertEquals(true, deleted)
+        }
+
+        // The saved copy and the copy whose check could not answer keep
+        // the server master; only the ordinary camera-roll item is queued.
+        assertEquals(listOf("content://images/20"), queued)
     }
 
     @Test

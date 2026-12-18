@@ -982,7 +982,17 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         val accepted = deleteCoordinator.delete(deleterFactory(context), uris) { done ->
             for (uri in uris) {
                 if (uri !in done.deleted) continue
-                if (EngineHolder.enqueueDeleteEvent(uri).isEmpty()) {
+                // A copy saved from the server is not the server master:
+                // deleting it removes the local file only. A check that
+                // can't answer fails toward keeping the master.
+                val downloaded = try {
+                    isDownloadedCopy(uri)
+                } catch (e: Exception) {
+                    Log.w(TAG, "downloaded-copy check failed, keeping the server master: $uri", e)
+                    continue
+                }
+                if (downloaded) continue
+                if (enqueueDeleteEvent(uri).isEmpty()) {
                     // The file is gone from the device, but the delete event
                     // was not recorded (the engine is not open yet): the
                     // server keeps the copy. A trashed item is picked up
@@ -1033,6 +1043,12 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
         @androidx.annotation.VisibleForTesting
         internal var ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
+
+        @androidx.annotation.VisibleForTesting
+        internal var isDownloadedCopy: (String) -> Boolean = EngineHolder::isDownloadedCopy
+
+        @androidx.annotation.VisibleForTesting
+        internal var enqueueDeleteEvent: (String) -> String = EngineHolder::enqueueDeleteEvent
 
         private const val MOTION_SCAN_CONCURRENCY = 2
         private const val MOTION_PUBLISH_BATCH = 96
