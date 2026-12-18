@@ -37,7 +37,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
+import coil.decode.VideoFrameDecoder
 import coil.request.ImageRequest
+import android.content.Context
+import androidx.compose.ui.platform.testTag
+import com.branchdam.mobile.ui.components.PlayAffordance
+import com.branchdam.mobile.ui.components.VIDEO_PLAY_AFFORDANCE_TAG
+import com.branchdam.mobile.ui.components.VideoPlayerSurface
 import com.branchdam.mobile.ui.theme.BranchDamTheme
 
 data class AuditCandidate(
@@ -100,7 +106,7 @@ fun AuditQueueScreen(
 }
 
 @Composable
-private fun AuditCard(
+internal fun AuditCard(
     candidate: AuditCandidate,
     onConfirm: () -> Unit,
     onReject: () -> Unit,
@@ -276,12 +282,9 @@ private fun AssetPreviewCard(
         ) {
             if (uri != null) {
                 val auditContext = LocalContext.current
-                val imageRequest = remember(uri) {
-                    val builder = ImageRequest.Builder(auditContext)
-                        .data(Uri.parse(uri))
-                        .crossfade(true)
-                    ExifOrientationHelper.applyExifOrientation(builder, auditContext, uri)
-                    builder.build()
+                val isVideo = remember(filename, mimeType) { isVideoSide(filename, mimeType) }
+                val imageRequest = remember(uri, filename, mimeType) {
+                    buildAuditImageRequest(auditContext, uri, filename, mimeType)
                 }
                 SubcomposeAsyncImage(
                     model = imageRequest,
@@ -320,6 +323,9 @@ private fun AssetPreviewCard(
                         }
                     }
                 )
+                if (isVideo) {
+                    PlayAffordance(Modifier.size(40.dp), iconSize = 28.dp)
+                }
             } else {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -609,24 +615,13 @@ private fun FullImageComparisonDialog(
                     val activeUri = if (selectedTab == 0) masterUri else childUri
                     val activeFilename = if (selectedTab == 0) candidate.masterFilename else candidate.childFilename
 
+                    val activeMime = if (selectedTab == 0) candidate.masterMimeType else candidate.childMimeType
+
                     if (activeUri != null) {
-                        val dialogContext = LocalContext.current
-                        val dialogRequest = remember(activeUri) {
-                            val builder = ImageRequest.Builder(dialogContext)
-                                .data(Uri.parse(activeUri))
-                                .size(1000, 1000)
-                                .scale(coil.size.Scale.FIT)
-                                .precision(coil.size.Precision.INEXACT)
-                                .allowHardware(true)
-                                .crossfade(true)
-                            ExifOrientationHelper.applyExifOrientation(builder, dialogContext, activeUri)
-                            builder.build()
-                        }
-                        AsyncImage(
-                            model = dialogRequest,
-                            contentDescription = activeFilename,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize()
+                        AuditComparisonMedia(
+                            uri = activeUri,
+                            filename = activeFilename,
+                            mimeType = activeMime,
                         )
                     } else {
                         Text(
@@ -693,7 +688,7 @@ private fun FullImageComparisonDialog(
     }
 }
 
-private fun detectFormatBadge(filename: String, mimeType: String?): String {
+internal fun detectFormatBadge(filename: String, mimeType: String?): String {
     val lowerFile = filename.lowercase()
     val lowerMime = mimeType?.lowercase() ?: ""
     return when {
@@ -723,3 +718,100 @@ fun AuditCardPreview() {
         )
     }
 }
+
+/** True when a side of a pair is a video, by MIME type or by the format badge. */
+internal fun isVideoSide(filename: String, mimeType: String?): Boolean =
+    mimeType?.startsWith("video/", ignoreCase = true) == true ||
+        detectFormatBadge(filename, mimeType) == "VIDEO"
+
+/**
+ * Builds the Coil request for a lineage-review thumbnail or the full-size
+ * comparison. Coil's default decoders cannot read an mp4, so a video side
+ * gets [VideoFrameDecoder.Factory] to produce a poster frame.
+ */
+internal fun buildAuditImageRequest(
+    context: Context,
+    uri: String,
+    filename: String,
+    mimeType: String?,
+    fullSize: Boolean = false,
+): ImageRequest {
+    val builder = ImageRequest.Builder(context)
+        .data(Uri.parse(uri))
+        .crossfade(true)
+    if (fullSize) {
+        builder
+            .size(1000, 1000)
+            .scale(coil.size.Scale.FIT)
+            .precision(coil.size.Precision.INEXACT)
+            .allowHardware(true)
+    }
+    if (isVideoSide(filename, mimeType)) {
+        builder.decoderFactory(VideoFrameDecoder.Factory())
+    } else {
+        ExifOrientationHelper.applyExifOrientation(builder, context, uri)
+    }
+    return builder.build()
+}
+
+/**
+ * The full-size side of the comparison dialog: an image with loading and
+ * error slots, or, for a video, a poster frame that plays inline on tap.
+ * The player lives only while this is composed, so closing the dialog (or
+ * switching tabs) releases it.
+ */
+@Composable
+internal fun AuditComparisonMedia(
+    uri: String,
+    filename: String,
+    mimeType: String?,
+    modifier: Modifier = Modifier,
+) {
+    if (isVideoSide(filename, mimeType)) {
+        VideoPlayerSurface(
+            contentUri = uri,
+            contentDescription = filename,
+            modifier = modifier,
+        )
+        return
+    }
+    val context = LocalContext.current
+    val request = remember(uri, filename, mimeType) {
+        buildAuditImageRequest(context, uri, filename, mimeType, fullSize = true)
+    }
+    SubcomposeAsyncImage(
+        model = request,
+        contentDescription = filename,
+        contentScale = ContentScale.Fit,
+        modifier = modifier.fillMaxSize(),
+        loading = {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
+            }
+        },
+        error = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag(AUDIT_PREVIEW_ERROR_TAG)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Image,
+                    contentDescription = null,
+                    modifier = Modifier.size(48.dp),
+                    tint = MaterialTheme.colorScheme.outline
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.audit_no_preview, filename),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    )
+}
+
+internal const val AUDIT_PREVIEW_ERROR_TAG = "audit_preview_error"
