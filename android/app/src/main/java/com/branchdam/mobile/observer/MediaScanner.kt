@@ -39,7 +39,10 @@ object MediaScanner {
 
     internal const val RECENT_SORT_ORDER = "$EFFECTIVE_DATE_SQL DESC, ${MediaStore.MediaColumns._ID} DESC"
 
-    /** Undated rows are never excluded; [minDateTakenUnix] <= 0 means no lower bound. */
+    /**
+     * Filters by the effective date (taken, else added); [minDateTakenUnix] <= 0 means
+     * no lower bound, so undated rows are included.
+     */
     internal fun recentSelection(minDateTakenUnix: Long): Pair<String, Array<String>> =
         "(CAST(? AS INTEGER) <= 0 OR $EFFECTIVE_DATE_SQL > CAST(? AS INTEGER))" to arrayOf(minDateTakenUnix.toString(), minDateTakenUnix.toString())
 
