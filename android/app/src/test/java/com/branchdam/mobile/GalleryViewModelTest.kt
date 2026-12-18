@@ -15,6 +15,7 @@ import com.branchdam.mobile.observer.MediaItem
 import com.branchdam.mobile.observer.UploadStaging
 import com.branchdam.mobile.triage.MediaStoreDeleter
 import com.branchdam.mobile.ui.gallery.GalleryBackupStatus
+import com.branchdam.mobile.ui.gallery.GalleryDateRange
 import com.branchdam.mobile.ui.gallery.GalleryItem
 import com.branchdam.mobile.ui.gallery.GalleryMediaType
 import com.branchdam.mobile.ui.gallery.GalleryViewModel
@@ -688,6 +689,82 @@ class GalleryViewModelTest {
         assertEquals(setOf(1L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
         assertEquals(2, viewModel.activeFilterCount.value)
         assertTrue(viewModel.pairsOnly.value)
+    }
+
+    private fun dayItem(id: Long, takenMillis: Long, addedUnix: Long = 0L) = GalleryItem(
+        primaryMediaItem = MediaItem(
+            id = id, contentUri = "content://images/$id",
+            filePath = "/sdcard/IMG_$id.jpg", displayName = "IMG_$id.jpg",
+            mimeType = "image/jpeg", sizeBytes = 1L,
+            dateTakenUnix = takenMillis / 1000L, isRaw = false,
+            dateTakenMillis = takenMillis, dateAddedUnix = addedUnix,
+        )
+    )
+
+    @Test
+    fun testDateRangeIsHalfOpenAndMatchesUndatedByDateAdded() = runTest(testDispatcher) {
+        galleryPrefs().edit().clear().commit()
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        val zone = java.time.ZoneId.of("UTC")
+        val range = GalleryDateRange.ofLocalDays(
+            java.time.LocalDate.of(2026, 8, 10), java.time.LocalDate.of(2026, 8, 24), zone,
+        )
+        fun at(day: java.time.LocalDate, hour: Int = 12) =
+            day.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+        val firstDay = dayItem(1L, at(java.time.LocalDate.of(2026, 8, 10), 0))
+        val lastDay = dayItem(2L, at(java.time.LocalDate.of(2026, 8, 24), 23))
+        val before = dayItem(3L, range.fromMillis - 1)
+        val dayAfter = dayItem(4L, range.toMillisExclusive)
+        val undatedIn = dayItem(5L, 0L, addedUnix = at(java.time.LocalDate.of(2026, 8, 15)) / 1000L)
+        val undatedOut = dayItem(6L, 0L, addedUnix = at(java.time.LocalDate.of(2026, 9, 1)) / 1000L)
+        viewModel.setItemsForTesting(listOf(firstDay, lastDay, before, dayAfter, undatedIn, undatedOut))
+        advanceUntilIdle()
+        assertEquals(6, viewModel.displayedItems.value.size)
+
+        viewModel.setDateRange(range)
+        advanceUntilIdle()
+        assertEquals(setOf(1L, 2L, 5L), viewModel.displayedItems.value.map { it.mediaItem.id }.toSet())
+        assertEquals(1, viewModel.activeFilterCount.value)
+
+        // ANDs with another filter.
+        viewModel.togglePairsOnly()
+        advanceUntilIdle()
+        assertTrue(viewModel.displayedItems.value.isEmpty())
+        viewModel.togglePairsOnly()
+
+        // Persisted across a new view model.
+        val second = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        assertEquals(range, second.dateRange.value)
+
+        viewModel.setDateRange(null)
+        advanceUntilIdle()
+        assertNull(viewModel.dateRange.value)
+        assertEquals(6, viewModel.displayedItems.value.size)
+        assertEquals(0, viewModel.activeFilterCount.value)
+        assertNull(GalleryViewModel(ApplicationProvider.getApplicationContext()).dateRange.value)
+    }
+
+    @Test
+    fun testOfLocalDaysAcrossDstChangeInBerlin() {
+        val berlin = java.time.ZoneId.of("Europe/Berlin")
+        // 2026-10-25 is the last Sunday of October: 25 h long, CEST -> CET.
+        val day = java.time.LocalDate.of(2026, 10, 25)
+        val range = GalleryDateRange.ofLocalDays(day, day, berlin)
+        assertEquals(
+            java.time.Instant.parse("2026-10-24T22:00:00Z").toEpochMilli(),
+            range.fromMillis,
+        )
+        assertEquals(
+            java.time.Instant.parse("2026-10-25T23:00:00Z").toEpochMilli(),
+            range.toMillisExclusive,
+        )
+        assertEquals(25L * 3_600_000L, range.toMillisExclusive - range.fromMillis)
+
+        val spanning = GalleryDateRange.ofLocalDays(java.time.LocalDate.of(2026, 10, 24), java.time.LocalDate.of(2026, 10, 26), berlin)
+        assertEquals(java.time.Instant.parse("2026-10-23T22:00:00Z").toEpochMilli(), spanning.fromMillis)
+        assertEquals(java.time.Instant.parse("2026-10-26T23:00:00Z").toEpochMilli(), spanning.toMillisExclusive)
     }
 
     @Test

@@ -161,6 +161,12 @@ object BranchDamKeys {
     /** Gallery filter: RAW+JPEG pairs only. */
     const val GALLERY_FILTER_PAIRS = "branchdam_gallery_filter_pairs"
 
+    /** Gallery filter: date range start, epoch ms (inclusive). Absent = any date. */
+    const val GALLERY_FILTER_DATE_FROM = "branchdam_gallery_filter_date_from"
+
+    /** Gallery filter: date range end, epoch ms (exclusive). Absent = any date. */
+    const val GALLERY_FILTER_DATE_TO = "branchdam_gallery_filter_date_to"
+
     /**
      * Legacy interim "backed up only" toggle. Read once to migrate to
      * [GALLERY_FILTER_STATUSES] and then removed; never written.

@@ -38,6 +38,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.ZoneId
 
 /** A media-type filter chip. An empty selection means every type. */
 enum class GalleryMediaType(@StringRes val labelRes: Int) {
@@ -70,6 +72,38 @@ enum class GalleryBackupStatus(@StringRes val labelRes: Int) {
         BACKED_UP -> !item.isOffloaded && item.backupStatus == "COMPLETED"
         CLOUD_ONLY -> item.isOffloaded
     }
+}
+
+/**
+ * A half-open `[fromMillis, toMillisExclusive)` window on
+ * [MediaItem.sortDateMillis] (capture date, else date added).
+ */
+data class GalleryDateRange(val fromMillis: Long, val toMillisExclusive: Long) {
+    fun contains(millis: Long): Boolean = millis >= fromMillis && millis < toMillisExclusive
+
+    companion object {
+        /**
+         * The range covering the local days [first]..[last] inclusive in [zone]:
+         * from the start of [first] to the start of the day after [last]. The
+         * instants come from the zone rules, so a 23 h or 25 h day is exact.
+         */
+        fun ofLocalDays(first: LocalDate, last: LocalDate, zone: ZoneId): GalleryDateRange =
+            GalleryDateRange(
+                fromMillis = first.atStartOfDay(zone).toInstant().toEpochMilli(),
+                toMillisExclusive = last.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),
+            )
+    }
+}
+
+/** "Aug 10, 2026 – Aug 24, 2026": the first and last local day of [range]. */
+fun formatDateRange(
+    range: GalleryDateRange,
+    formatter: java.time.format.DateTimeFormatter,
+    zone: ZoneId,
+): String {
+    val first = java.time.Instant.ofEpochMilli(range.fromMillis).atZone(zone).toLocalDate()
+    val last = java.time.Instant.ofEpochMilli(range.toMillisExclusive - 1).atZone(zone).toLocalDate()
+    return "${formatter.format(first)} – ${formatter.format(last)}"
 }
 
 enum class GallerySortProperty {
@@ -158,12 +192,20 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private val _pairsOnly = MutableStateFlow(prefs.getBoolean(BranchDamKeys.GALLERY_FILTER_PAIRS, false))
     val pairsOnly: StateFlow<Boolean> = _pairsOnly.asStateFlow()
 
+    private val _dateRange = MutableStateFlow(readDateRange())
+
+    /** Date window the Gallery is narrowed to; null means any date. */
+    val dateRange: StateFlow<GalleryDateRange?> = _dateRange.asStateFlow()
+
     /** Number of active filter selections, for the badge on the filter icon. */
     val activeFilterCount: StateFlow<Int> = combine(
-        _selectedMediaTypes, _selectedFolders, _selectedStatuses, _favoritesOnly, _pairsOnly,
-    ) { types, folders, statuses, favorites, pairs ->
-        types.size + folders.size + statuses.size + (if (favorites) 1 else 0) + (if (pairs) 1 else 0)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+        combine(_selectedMediaTypes, _selectedFolders, _selectedStatuses, _favoritesOnly, _pairsOnly) {
+                types, folders, statuses, favorites, pairs ->
+            types.size + folders.size + statuses.size + (if (favorites) 1 else 0) + (if (pairs) 1 else 0)
+        },
+        _dateRange,
+    ) { count, range -> count + (if (range != null) 1 else 0) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     private val _availableFolders = MutableStateFlow<List<String>>(emptyList())
     val availableFolders: StateFlow<List<String>> = _availableFolders.asStateFlow()
@@ -180,11 +222,13 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         val statuses: Set<GalleryBackupStatus>,
         val favoritesOnly: Boolean,
         val pairsOnly: Boolean,
+        val dateRange: GalleryDateRange? = null,
     )
 
     private val filters = combine(
-        _selectedMediaTypes, _selectedFolders, _selectedStatuses, _favoritesOnly, _pairsOnly, ::Filters,
-    )
+        combine(_selectedMediaTypes, _selectedFolders, _selectedStatuses, _favoritesOnly, _pairsOnly, ::Filters),
+        _dateRange,
+    ) { base, range -> base.copy(dateRange = range) }
 
     val displayedItems: StateFlow<List<GalleryItem>> = combine(
         _items,
@@ -199,6 +243,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             val passesFavorite = !filters.favoritesOnly || item.primaryMediaItem.isFavorite ||
                 item.companionMediaItem?.isFavorite == true
             val passesPair = !filters.pairsOnly || item.companionMediaItem != null
+            val passesDate = filters.dateRange?.contains(item.primaryMediaItem.sortDateMillis) ?: true
 
             val passesFolder = if (chosen.isEmpty()) {
                 if (folderSelection.noneSelected) false
@@ -209,7 +254,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 chosen.any { item.primaryMediaItem.folderName.equals(it, ignoreCase = true) } ||
                     (item.companionMediaItem != null && chosen.any { item.companionMediaItem.folderName.equals(it, ignoreCase = true) })
             }
-            passesType && passesStatus && passesFavorite && passesPair && passesFolder
+            passesType && passesStatus && passesFavorite && passesPair && passesDate && passesFolder
         }
 
         when (sortProp) {
@@ -539,8 +584,31 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         prefs.edit().putBoolean(BranchDamKeys.GALLERY_FILTER_PAIRS, next).apply()
     }
 
+    fun setDateRange(range: GalleryDateRange?) {
+        clearSelection()
+        _dateRange.value = range
+        val editor = prefs.edit()
+        if (range == null) {
+            editor.remove(BranchDamKeys.GALLERY_FILTER_DATE_FROM).remove(BranchDamKeys.GALLERY_FILTER_DATE_TO)
+        } else {
+            editor.putLong(BranchDamKeys.GALLERY_FILTER_DATE_FROM, range.fromMillis)
+                .putLong(BranchDamKeys.GALLERY_FILTER_DATE_TO, range.toMillisExclusive)
+        }
+        editor.apply()
+    }
+
+    private fun readDateRange(): GalleryDateRange? {
+        if (!prefs.contains(BranchDamKeys.GALLERY_FILTER_DATE_FROM) ||
+            !prefs.contains(BranchDamKeys.GALLERY_FILTER_DATE_TO)
+        ) return null
+        val from = prefs.getLong(BranchDamKeys.GALLERY_FILTER_DATE_FROM, 0L)
+        val to = prefs.getLong(BranchDamKeys.GALLERY_FILTER_DATE_TO, 0L)
+        return if (to > from) GalleryDateRange(from, to) else null
+    }
+
     fun clearFilters() {
         clearSelection()
+        _dateRange.value = null
         _selectedMediaTypes.value = emptySet()
         _selectedFolders.value = emptySet()
         _selectedStatuses.value = emptySet()
@@ -552,6 +620,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             .remove(BranchDamKeys.GALLERY_FILTER_STATUSES)
             .remove(BranchDamKeys.GALLERY_FILTER_FAVORITES)
             .remove(BranchDamKeys.GALLERY_FILTER_PAIRS)
+            .remove(BranchDamKeys.GALLERY_FILTER_DATE_FROM)
+            .remove(BranchDamKeys.GALLERY_FILTER_DATE_TO)
             .remove(BranchDamKeys.GALLERY_FILTER_BACKED_UP)
             .apply()
     }
