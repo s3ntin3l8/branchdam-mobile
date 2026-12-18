@@ -135,5 +135,3 @@ fun PlayAffordance(modifier: Modifier = Modifier, iconSize: Dp = 40.dp) {
         }
     }
 }
-
-
