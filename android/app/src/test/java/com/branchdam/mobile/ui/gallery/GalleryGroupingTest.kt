@@ -50,6 +50,19 @@ class GalleryGroupingTest {
     }
 
     @Test
+    fun itemsOrderedByAnotherSortStillYieldUniqueSectionKeys() {
+        // A list still sorted by size/name while the sort flips to DATE.
+        val items = listOf(
+            item(1, berlinTime(2026, 8, 10, 9)),
+            item(2, berlinTime(2026, 8, 9, 9)),
+            item(3, berlinTime(2026, 8, 10, 18)),
+        )
+        val sections = group(items, GalleryGrouping.DAY)
+        assertEquals(listOf(LocalDate.of(2026, 8, 10), LocalDate.of(2026, 8, 9)), sections.map { it.key })
+        assertEquals(listOf(1L, 3L), sections[0].items.map { it.mediaItem.id })
+    }
+
+    @Test
     fun monthGroupingSplitsAtMonthBoundary() {
         val items = listOf(
             item(1, berlinTime(2026, 9, 1, 0, 30)),

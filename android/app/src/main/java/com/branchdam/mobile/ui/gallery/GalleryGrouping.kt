@@ -30,7 +30,7 @@ data class GallerySection(
 )
 
 /**
- * Splits [items] (already sorted, either direction) into runs that share a
+ * Splits [items] (already sorted, either direction) into sections that share a
  * day or month of [MediaItem.sortDateMillis] in [zone]. Order is preserved,
  * so DESC input yields newest-first sections and ASC input oldest-first.
  */
@@ -42,38 +42,28 @@ fun groupItems(
     labels: GalleryGroupLabels = GalleryGroupLabels(),
     locale: Locale = Locale.getDefault(),
 ): List<GallerySection> {
-    val sections = ArrayList<GallerySection>()
-    var currentKey: Any? = null
-    var bucket = ArrayList<GalleryItem>()
-
-    fun flush() {
-        val key = currentKey ?: return
+    // Bucket by key (first-seen order) rather than by run, so an input that is
+    // momentarily ordered by another sort still yields unique section keys.
+    val buckets = LinkedHashMap<Any, ArrayList<GalleryItem>>()
+    for (item in items) {
+        val date = Instant.ofEpochMilli(item.primaryMediaItem.sortDateMillis).atZone(zone).toLocalDate()
+        val key: Any = if (grouping == GalleryGrouping.DAY) date else YearMonth.from(date)
+        buckets.getOrPut(key) { ArrayList() } += item
+    }
+    return buckets.map { (key, bucket) ->
         val day = if (key is LocalDate) key else (key as YearMonth).atDay(1)
         val label = when (key) {
             is LocalDate -> dayLabel(key, today, labels, locale)
             else -> MONTH_LABEL.withLocale(locale).format(day)
         }
-        sections += GallerySection(
+        GallerySection(
             key = key,
             label = label,
             items = bucket,
             bubbleLabel = BUBBLE_LABEL.withLocale(locale).format(day),
             year = day.year,
         )
-        bucket = ArrayList()
     }
-
-    for (item in items) {
-        val date = Instant.ofEpochMilli(item.primaryMediaItem.sortDateMillis).atZone(zone).toLocalDate()
-        val key: Any = if (grouping == GalleryGrouping.DAY) date else YearMonth.from(date)
-        if (key != currentKey) {
-            flush()
-            currentKey = key
-        }
-        bucket += item
-    }
-    flush()
-    return sections
 }
 
 private val MONTH_LABEL = DateTimeFormatter.ofPattern("LLLL yyyy")

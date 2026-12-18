@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,6 +64,7 @@ fun GalleryDateScrubber(
 ) {
     val scope = rememberCoroutineScope()
     val lastIndex = (entries.size - 1).coerceAtLeast(0)
+    val currentLastIndex by rememberUpdatedState(lastIndex)
     var dragging by remember { mutableStateOf(false) }
     var dragIndex by remember { mutableStateOf(0) }
     var recentlyScrolled by remember { mutableStateOf(false) }
@@ -100,24 +102,28 @@ fun GalleryDateScrubber(
                     contentDescription = description
                     bubble?.let { stateDescription = it }
                 }
-                .pointerInput(entries.size) {
-                    detectVerticalDragGestures(
-                        onDragStart = { offset ->
-                            dragging = true
-                            dragIndex = indexForY(offset.y, size.height.toFloat(), lastIndex)
-                            scope.launch { gridState.scrollToItem(dragIndex) }
-                        },
-                        onDragEnd = { dragging = false },
-                        onDragCancel = { dragging = false },
-                        onVerticalDrag = { change, _ ->
-                            change.consume()
-                            val index = indexForY(change.position.y, size.height.toFloat(), lastIndex)
-                            if (index != dragIndex) {
-                                dragIndex = index
-                                scope.launch { gridState.scrollToItem(index) }
-                            }
-                        },
-                    )
+                .pointerInput(Unit) {
+                    try {
+                        detectVerticalDragGestures(
+                            onDragStart = { offset ->
+                                dragging = true
+                                dragIndex = indexForY(offset.y, size.height.toFloat(), currentLastIndex)
+                                scope.launch { gridState.scrollToItem(dragIndex) }
+                            },
+                            onDragEnd = { dragging = false },
+                            onDragCancel = { dragging = false },
+                            onVerticalDrag = { change, _ ->
+                                change.consume()
+                                val index = indexForY(change.position.y, size.height.toFloat(), currentLastIndex)
+                                if (index != dragIndex) {
+                                    dragIndex = index
+                                    scope.launch { gridState.scrollToItem(index) }
+                                }
+                            },
+                        )
+                    } finally {
+                        dragging = false
+                    }
                 }
                 .onSizeChanged { heightPx = it.height },
         ) {
