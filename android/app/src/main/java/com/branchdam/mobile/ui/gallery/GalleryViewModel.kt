@@ -81,6 +81,21 @@ enum class GalleryBackupStatus(@StringRes val labelRes: Int) {
 data class GalleryDateRange(val fromMillis: Long, val toMillisExclusive: Long) {
     fun contains(millis: Long): Boolean = millis >= fromMillis && millis < toMillisExclusive
 
+    /** The first local day of this range in [zone]. */
+    fun firstLocalDay(zone: ZoneId): LocalDate =
+        java.time.Instant.ofEpochMilli(fromMillis).atZone(zone).toLocalDate()
+
+    /** The last local day (inclusive) of this range in [zone]. */
+    fun lastLocalDay(zone: ZoneId): LocalDate =
+        java.time.Instant.ofEpochMilli(toMillisExclusive - 1).atZone(zone).toLocalDate()
+
+    /**
+     * The (start, end) UTC-midnight millis the M3 date-range picker uses to
+     * represent this range's first and last local day in [zone].
+     */
+    fun toPickerMillis(zone: ZoneId): Pair<Long, Long> =
+        pickerMillisOf(firstLocalDay(zone)) to pickerMillisOf(lastLocalDay(zone))
+
     companion object {
         /**
          * The range covering the local days [first]..[last] inclusive in [zone]:
@@ -92,6 +107,19 @@ data class GalleryDateRange(val fromMillis: Long, val toMillisExclusive: Long) {
                 fromMillis = first.atStartOfDay(zone).toInstant().toEpochMilli(),
                 toMillisExclusive = last.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),
             )
+
+        /** The M3 picker's UTC-midnight millis for [day]. */
+        fun pickerMillisOf(day: LocalDate): Long =
+            day.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+
+        /**
+         * The range for the picker's selection: UTC-midnight [startMillis] and
+         * [endMillis] (a single-day pick when null) become local days in [zone].
+         */
+        fun fromPickerMillis(startMillis: Long, endMillis: Long?, zone: ZoneId): GalleryDateRange {
+            fun day(m: Long) = java.time.Instant.ofEpochMilli(m).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+            return ofLocalDays(day(startMillis), day(endMillis ?: startMillis), zone)
+        }
     }
 }
 
@@ -101,9 +129,7 @@ fun formatDateRange(
     formatter: java.time.format.DateTimeFormatter,
     zone: ZoneId,
 ): String {
-    val first = java.time.Instant.ofEpochMilli(range.fromMillis).atZone(zone).toLocalDate()
-    val last = java.time.Instant.ofEpochMilli(range.toMillisExclusive - 1).atZone(zone).toLocalDate()
-    return "${formatter.format(first)} – ${formatter.format(last)}"
+    return "${formatter.format(range.firstLocalDay(zone))} – ${formatter.format(range.lastLocalDay(zone))}"
 }
 
 enum class GallerySortProperty {

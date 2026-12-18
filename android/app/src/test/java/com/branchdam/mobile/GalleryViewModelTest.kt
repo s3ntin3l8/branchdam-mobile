@@ -16,6 +16,7 @@ import com.branchdam.mobile.observer.UploadStaging
 import com.branchdam.mobile.triage.MediaStoreDeleter
 import com.branchdam.mobile.ui.gallery.GalleryBackupStatus
 import com.branchdam.mobile.ui.gallery.GalleryDateRange
+import com.branchdam.mobile.ui.gallery.formatDateRange
 import com.branchdam.mobile.ui.gallery.GalleryItem
 import com.branchdam.mobile.ui.gallery.GalleryMediaType
 import com.branchdam.mobile.ui.gallery.GalleryViewModel
@@ -765,6 +766,37 @@ class GalleryViewModelTest {
         val spanning = GalleryDateRange.ofLocalDays(java.time.LocalDate.of(2026, 10, 24), java.time.LocalDate.of(2026, 10, 26), berlin)
         assertEquals(java.time.Instant.parse("2026-10-23T22:00:00Z").toEpochMilli(), spanning.fromMillis)
         assertEquals(java.time.Instant.parse("2026-10-26T23:00:00Z").toEpochMilli(), spanning.toMillisExclusive)
+    }
+
+    @Test
+    fun testPickerMillisRoundTripAndLabel() {
+        val berlin = java.time.ZoneId.of("Europe/Berlin")
+        val formatter = java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM)
+            .withLocale(java.util.Locale.US)
+        fun d(m: Int, day: Int) = java.time.LocalDate.of(2026, m, day)
+        val cases = listOf(
+            Triple(d(8, 10), d(8, 24), "Aug 10, 2026 – Aug 24, 2026"),
+            Triple(d(8, 10), d(8, 10), "Aug 10, 2026 – Aug 10, 2026"),
+            // 23 h day (CET -> CEST) and 25 h day (CEST -> CET).
+            Triple(d(3, 29), d(3, 29), "Mar 29, 2026 – Mar 29, 2026"),
+            Triple(d(10, 25), d(10, 25), "Oct 25, 2026 – Oct 25, 2026"),
+            Triple(d(10, 24), d(10, 26), "Oct 24, 2026 – Oct 26, 2026"),
+        )
+        for ((first, last, label) in cases) {
+            val range = GalleryDateRange.ofLocalDays(first, last, berlin)
+            val (startMillis, endMillis) = range.toPickerMillis(berlin)
+            assertEquals(first.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli(), startMillis)
+            assertEquals(last.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli(), endMillis)
+            assertEquals(range, GalleryDateRange.fromPickerMillis(startMillis, endMillis, berlin))
+            assertEquals(label, formatDateRange(range, formatter, berlin))
+        }
+        // A single-day pick has no end date.
+        val start = GalleryDateRange.pickerMillisOf(d(10, 25))
+        assertEquals(
+            GalleryDateRange.ofLocalDays(d(10, 25), d(10, 25), berlin),
+            GalleryDateRange.fromPickerMillis(start, null, berlin),
+        )
+        assertEquals(23L * 3_600_000L, GalleryDateRange.ofLocalDays(d(3, 29), d(3, 29), berlin).let { it.toMillisExclusive - it.fromMillis })
     }
 
     @Test

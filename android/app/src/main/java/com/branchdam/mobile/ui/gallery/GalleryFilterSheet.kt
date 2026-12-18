@@ -1,5 +1,6 @@
 package com.branchdam.mobile.ui.gallery
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -9,6 +10,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DatePickerDialog
@@ -31,10 +37,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.branchdam.mobile.R
-import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
@@ -142,6 +145,17 @@ fun GalleryFilterSheet(
                             ?: stringResource(R.string.gallery_filter_date_pick)
                     )
                 },
+                trailingIcon = dateRange?.let {
+                    {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = stringResource(R.string.gallery_filter_date_clear),
+                            modifier = Modifier
+                                .size(FilterChipDefaults.IconSize)
+                                .clickable { onSetDateRange(null) },
+                        )
+                    }
+                },
             )
             if (showPicker) {
                 DateRangePickerDialog(
@@ -183,14 +197,10 @@ private fun DateRangePickerDialog(
     onConfirm: (GalleryDateRange) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    fun utcMillis(day: LocalDate) = day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    val initialMillis = initial?.toPickerMillis(zone)
     val state = rememberDateRangePickerState(
-        initialSelectedStartDateMillis = initial?.let {
-            utcMillis(Instant.ofEpochMilli(it.fromMillis).atZone(zone).toLocalDate())
-        },
-        initialSelectedEndDateMillis = initial?.let {
-            utcMillis(Instant.ofEpochMilli(it.toMillisExclusive - 1).atZone(zone).toLocalDate())
-        },
+        initialSelectedStartDateMillis = initialMillis?.first,
+        initialSelectedEndDateMillis = initialMillis?.second,
     )
     DatePickerDialog(
         onDismissRequest = onDismiss,
@@ -199,9 +209,7 @@ private fun DateRangePickerDialog(
                 enabled = state.selectedStartDateMillis != null,
                 onClick = {
                     val start = state.selectedStartDateMillis ?: return@TextButton
-                    val end = state.selectedEndDateMillis ?: start
-                    fun day(m: Long) = Instant.ofEpochMilli(m).atZone(ZoneOffset.UTC).toLocalDate()
-                    onConfirm(GalleryDateRange.ofLocalDays(day(start), day(end), zone))
+                    onConfirm(GalleryDateRange.fromPickerMillis(start, state.selectedEndDateMillis, zone))
                 },
             ) { Text(stringResource(R.string.common_ok)) }
         },
