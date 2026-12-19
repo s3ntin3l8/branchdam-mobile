@@ -38,7 +38,8 @@ public class BackgroundSyncManager: @unchecked Sendable {
     /// install synced only while charging). An install that already
     /// existed keeps its effective behaviour: charging-only unless it had
     /// turned "Sync on Low Battery" on. A fresh install gets the new
-    /// default (off). Does nothing once the new key exists.
+    /// default (off). The new key is written on the first run either way,
+    /// so this does nothing once it exists.
     static func migrateChargingSettingIfNeeded(defaults: UserDefaults = .standard) {
         let newKey = BranchDamKeys.syncOnlyWhileCharging.rawValue
         guard defaults.object(forKey: newKey) == nil else { return }
@@ -51,8 +52,10 @@ public class BackgroundSyncManager: @unchecked Sendable {
             BranchDamKeys.pairedServerUrl.rawValue,
         ]
         let isExistingInstall = existingInstallKeys.contains { defaults.object(forKey: $0) != nil }
-        guard isExistingInstall else { return }
-        defaults.set(!defaults.bool(forKey: legacyKey), forKey: newKey)
+        // Always write the key, so the guard above holds on every later
+        // launch: a fresh install must not be reclassified as an existing
+        // one once onboarding has stored its own keys.
+        defaults.set(isExistingInstall ? !defaults.bool(forKey: legacyKey) : false, forKey: newKey)
     }
 
     /// Runs one sync batch through the engine. A seam (internal, so only

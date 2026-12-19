@@ -831,6 +831,79 @@ final class BackgroundSyncManagerTests: XCTestCase {
         manager.updatePath(isExpensive: false, usesCellular: false)
         XCTAssertFalse(manager.isOnCellular)
     }
+
+    // MARK: - Charging setting
+
+    private func withChargingKeysCleared(_ body: () -> Void) {
+        let keys = [
+            BranchDamKeys.syncOnlyWhileCharging.rawValue,
+            BranchDamKeys.syncOnBatteryOnly.rawValue,
+            BranchDamKeys.onboardingStarted.rawValue,
+            BranchDamKeys.onboardingCompleted.rawValue,
+            BranchDamKeys.serverUrl.rawValue,
+            BranchDamKeys.pairedServerUrl.rawValue,
+        ]
+        let saved = keys.map { UserDefaults.standard.object(forKey: $0) }
+        keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, saved) {
+                if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
+            }
+        }
+        body()
+    }
+
+    func testOnlyWhileChargingSetsExternalPowerAndLowBatteryToggleDoesNot() {
+        withChargingKeysCleared {
+            let manager = BackgroundSyncManager.shared
+            XCTAssertFalse(manager.syncOnlyWhileCharging, "default off")
+            XCTAssertFalse(manager.makeBackgroundSyncRequest().requiresExternalPower)
+
+            // The legacy low-battery toggle must not move requiresExternalPower either way.
+            UserDefaults.standard.set(false, forKey: BranchDamKeys.syncOnBatteryOnly.rawValue)
+            XCTAssertFalse(manager.makeBackgroundSyncRequest().requiresExternalPower)
+            UserDefaults.standard.set(true, forKey: BranchDamKeys.syncOnBatteryOnly.rawValue)
+            XCTAssertFalse(manager.makeBackgroundSyncRequest().requiresExternalPower)
+
+            manager.syncOnlyWhileCharging = true
+            XCTAssertTrue(manager.makeBackgroundSyncRequest().requiresExternalPower)
+            UserDefaults.standard.set(false, forKey: BranchDamKeys.syncOnBatteryOnly.rawValue)
+            XCTAssertTrue(manager.makeBackgroundSyncRequest().requiresExternalPower)
+        }
+    }
+
+    func testChargingMigrationKeepsEffectiveBehaviour() {
+        withChargingKeysCleared {
+            let defaults = UserDefaults.standard
+            let newKey = BranchDamKeys.syncOnlyWhileCharging.rawValue
+
+            // Fresh install: nothing stored, the new key is written as off.
+            BackgroundSyncManager.migrateChargingSettingIfNeeded()
+            XCTAssertEqual(defaults.object(forKey: newKey) as? Bool, false)
+
+            // Onboarding stores its own keys; a later launch must not
+            // reclassify the fresh install as an existing one.
+            defaults.set(true, forKey: BranchDamKeys.onboardingStarted.rawValue)
+            BackgroundSyncManager.migrateChargingSettingIfNeeded()
+            XCTAssertEqual(defaults.object(forKey: newKey) as? Bool, false)
+
+            // Existing install on the default (low-battery toggle never touched): was charging-only.
+            defaults.set(true, forKey: BranchDamKeys.onboardingCompleted.rawValue)
+            BackgroundSyncManager.migrateChargingSettingIfNeeded()
+            XCTAssertEqual(defaults.object(forKey: newKey) as? Bool, true)
+
+            // Runs once: a later change by the user is not overwritten.
+            defaults.set(false, forKey: newKey)
+            BackgroundSyncManager.migrateChargingSettingIfNeeded()
+            XCTAssertEqual(defaults.object(forKey: newKey) as? Bool, false)
+
+            // Existing user who had turned low-battery sync on: was not charging-only.
+            defaults.removeObject(forKey: newKey)
+            defaults.set(true, forKey: BranchDamKeys.syncOnBatteryOnly.rawValue)
+            BackgroundSyncManager.migrateChargingSettingIfNeeded()
+            XCTAssertEqual(defaults.object(forKey: newKey) as? Bool, false)
+        }
+    }
 }
 
 private final class LockedCounter: @unchecked Sendable {
@@ -925,69 +998,5 @@ private final class SyncCallRecorder: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return _calls
-    }
-
-    // MARK: - Charging setting
-
-    private func withChargingKeysCleared(_ body: () -> Void) {
-        let keys = [
-            BranchDamKeys.syncOnlyWhileCharging.rawValue,
-            BranchDamKeys.syncOnBatteryOnly.rawValue,
-            BranchDamKeys.onboardingCompleted.rawValue,
-        ]
-        let saved = keys.map { UserDefaults.standard.object(forKey: $0) }
-        keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
-        defer {
-            for (key, value) in zip(keys, saved) {
-                if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
-            }
-        }
-        body()
-    }
-
-    func testOnlyWhileChargingSetsExternalPowerAndLowBatteryToggleDoesNot() {
-        withChargingKeysCleared {
-            let manager = BackgroundSyncManager.shared
-            XCTAssertFalse(manager.syncOnlyWhileCharging, "default off")
-            XCTAssertFalse(manager.makeBackgroundSyncRequest().requiresExternalPower)
-
-            // The legacy low-battery toggle must not move requiresExternalPower either way.
-            UserDefaults.standard.set(false, forKey: BranchDamKeys.syncOnBatteryOnly.rawValue)
-            XCTAssertFalse(manager.makeBackgroundSyncRequest().requiresExternalPower)
-            UserDefaults.standard.set(true, forKey: BranchDamKeys.syncOnBatteryOnly.rawValue)
-            XCTAssertFalse(manager.makeBackgroundSyncRequest().requiresExternalPower)
-
-            manager.syncOnlyWhileCharging = true
-            XCTAssertTrue(manager.makeBackgroundSyncRequest().requiresExternalPower)
-            UserDefaults.standard.set(false, forKey: BranchDamKeys.syncOnBatteryOnly.rawValue)
-            XCTAssertTrue(manager.makeBackgroundSyncRequest().requiresExternalPower)
-        }
-    }
-
-    func testChargingMigrationKeepsEffectiveBehaviour() {
-        withChargingKeysCleared {
-            let defaults = UserDefaults.standard
-            let newKey = BranchDamKeys.syncOnlyWhileCharging.rawValue
-
-            // Fresh install: nothing stored, stays unset (default off).
-            BackgroundSyncManager.migrateChargingSettingIfNeeded()
-            XCTAssertNil(defaults.object(forKey: newKey))
-
-            // Existing install on the default (low-battery toggle never touched): was charging-only.
-            defaults.set(true, forKey: BranchDamKeys.onboardingCompleted.rawValue)
-            BackgroundSyncManager.migrateChargingSettingIfNeeded()
-            XCTAssertEqual(defaults.object(forKey: newKey) as? Bool, true)
-
-            // Runs once: a later change by the user is not overwritten.
-            defaults.set(false, forKey: newKey)
-            BackgroundSyncManager.migrateChargingSettingIfNeeded()
-            XCTAssertEqual(defaults.object(forKey: newKey) as? Bool, false)
-
-            // Existing user who had turned low-battery sync on: was not charging-only.
-            defaults.removeObject(forKey: newKey)
-            defaults.set(true, forKey: BranchDamKeys.syncOnBatteryOnly.rawValue)
-            BackgroundSyncManager.migrateChargingSettingIfNeeded()
-            XCTAssertEqual(defaults.object(forKey: newKey) as? Bool, false)
-        }
     }
 }

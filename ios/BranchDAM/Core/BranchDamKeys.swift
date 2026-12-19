@@ -173,6 +173,7 @@ extension BranchDamKeys {
         public static let AUTO_IMPORT_CAMERA_ROLL = "branchdam_auto_import_camera_roll"
         public static let SYNC_INTERVAL_MINUTES = "branchdam_sync_interval_minutes"
         public static let SYNC_ON_BATTERY_ONLY = "branchdam_sync_on_battery_only"
+        public static let SYNC_ONLY_WHILE_CHARGING = "branchdam_sync_only_while_charging"
         public static let UPLOAD_BATCH_SIZE = "branchdam_upload_batch_size"
         public static let SYNC_TIMEOUT_SECS = "branchdam_sync_timeout_secs"
         public static let OBSERVER_DEBOUNCE_MS = "branchdam_observer_debounce_ms"

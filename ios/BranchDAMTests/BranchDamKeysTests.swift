@@ -57,6 +57,10 @@ final class BranchDamKeysTests: XCTestCase {
             BranchDamKeys.syncAuthFailedAt.rawValue,
             BranchDamKeys.Android.SYNC_AUTH_FAILED_AT
         )
+        XCTAssertEqual(
+            BranchDamKeys.syncOnlyWhileCharging.rawValue,
+            BranchDamKeys.Android.SYNC_ONLY_WHILE_CHARGING
+        )
     }
 
     override func tearDown() {
