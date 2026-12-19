@@ -14,12 +14,13 @@ public struct GalleryItem: Identifiable, Hashable, Equatable, Sendable {
     public let isVideo: Bool
     public let isFavorite: Bool
     public let isLivePhoto: Bool
+    public let creationDate: Date?
 
     public var isBackedUp: Bool { backupStatus == "COMPLETED" || isOffloaded }
     fileprivate var hasResourceMetadata: Bool { !lineageStatus.isEmpty }
     public var isPendingUpload: Bool { backupStatus == "PENDING" || backupStatus == "IN_PROGRESS" }
 
-    public init(id: String, asset: PHAsset, lineageStatus: String, isRaw: Bool, isOffloaded: Bool, backupStatus: String, derivativeLocalId: String? = nil, isVideo: Bool, isFavorite: Bool, isLivePhoto: Bool) {
+    public init(id: String, asset: PHAsset, lineageStatus: String, isRaw: Bool, isOffloaded: Bool, backupStatus: String, derivativeLocalId: String? = nil, isVideo: Bool, isFavorite: Bool, isLivePhoto: Bool, creationDate: Date?) {
         self.id = id
         self.asset = asset
         self.lineageStatus = lineageStatus
@@ -30,10 +31,11 @@ public struct GalleryItem: Identifiable, Hashable, Equatable, Sendable {
         self.isVideo = isVideo
         self.isFavorite = isFavorite
         self.isLivePhoto = isLivePhoto
+        self.creationDate = creationDate
     }
 
     public static func == (lhs: GalleryItem, rhs: GalleryItem) -> Bool {
-        lhs.id == rhs.id && lhs.lineageStatus == rhs.lineageStatus && lhs.isOffloaded == rhs.isOffloaded && lhs.backupStatus == rhs.backupStatus && lhs.derivativeLocalId == rhs.derivativeLocalId && lhs.isVideo == rhs.isVideo && lhs.isFavorite == rhs.isFavorite && lhs.isLivePhoto == rhs.isLivePhoto
+        lhs.id == rhs.id && lhs.lineageStatus == rhs.lineageStatus && lhs.isOffloaded == rhs.isOffloaded && lhs.backupStatus == rhs.backupStatus && lhs.derivativeLocalId == rhs.derivativeLocalId && lhs.isVideo == rhs.isVideo && lhs.isFavorite == rhs.isFavorite && lhs.isLivePhoto == rhs.isLivePhoto && lhs.creationDate == rhs.creationDate
     }
 
     public func hash(into hasher: inout Hasher) {
@@ -90,18 +92,60 @@ public enum GalleryBackupStatusFilter: String, CaseIterable, Sendable {
     }
 }
 
+/// Half-open: `from` is inside the range, `toExclusive` is not.
+public struct GalleryDateRange: Equatable, Sendable {
+    public let from: Date
+    public let toExclusive: Date
+
+    public init(from: Date, toExclusive: Date) {
+        self.from = from
+        self.toExclusive = toExclusive
+    }
+
+    /// Every instant of the days `first` through `last` in the calendar's time zone.
+    public static func ofLocalDays(first: Date, last: Date, calendar: Calendar) -> GalleryDateRange {
+        let lastStart = calendar.startOfDay(for: last)
+        // Adding a day, not 24 hours: a day with a DST change is 23 or 25 long.
+        let dayAfter = calendar.date(byAdding: .day, value: 1, to: lastStart)!
+        return GalleryDateRange(from: calendar.startOfDay(for: first),
+                                toExclusive: calendar.startOfDay(for: dayAfter))
+    }
+
+    /// An instant within the last day, for showing and editing it.
+    var lastInstant: Date { toExclusive.addingTimeInterval(-1) }
+
+    func contains(_ date: Date?) -> Bool {
+        guard let date else { return false }
+        return date >= from && date < toExclusive
+    }
+
+    func label(now: Date = Date(), calendar: Calendar = .current) -> String {
+        func day(_ date: Date) -> String {
+            let style = Date.FormatStyle.dateTime.month(.abbreviated).day()
+            return calendar.isDate(date, equalTo: now, toGranularity: .year)
+                ? date.formatted(style)
+                : date.formatted(style.year())
+        }
+        let first = day(from)
+        let last = day(lastInstant)
+        return first == last ? first : "\(first) – \(last)"
+    }
+}
+
 public struct GalleryFilters: Equatable, Sendable {
     public var mediaTypes: Set<GalleryMediaTypeFilter> = []
     public var statuses: Set<GalleryBackupStatusFilter> = []
     public var favoritesOnly = false
     public var pairsOnly = false
+    public var dateRange: GalleryDateRange?
 
     public init(mediaTypes: Set<GalleryMediaTypeFilter> = [], statuses: Set<GalleryBackupStatusFilter> = [],
-                favoritesOnly: Bool = false, pairsOnly: Bool = false) {
+                favoritesOnly: Bool = false, pairsOnly: Bool = false, dateRange: GalleryDateRange? = nil) {
         self.mediaTypes = mediaTypes
         self.statuses = statuses
         self.favoritesOnly = favoritesOnly
         self.pairsOnly = pairsOnly
+        self.dateRange = dateRange
     }
 
     public var isActive: Bool { self != GalleryFilters() }
@@ -110,11 +154,17 @@ public struct GalleryFilters: Equatable, Sendable {
         func values<Value: RawRepresentable & Hashable>(_ key: BranchDamKeys) -> Set<Value> where Value.RawValue == String {
             Set((defaults.stringArray(forKey: key.rawValue) ?? []).compactMap(Value.init(rawValue:)))
         }
+        var dateRange: GalleryDateRange?
+        if let from = defaults.object(forKey: BranchDamKeys.galleryFilterDateFrom.rawValue) as? Date,
+           let toExclusive = defaults.object(forKey: BranchDamKeys.galleryFilterDateToExclusive.rawValue) as? Date {
+            dateRange = GalleryDateRange(from: from, toExclusive: toExclusive)
+        }
         return GalleryFilters(
             mediaTypes: values(.galleryFilterMediaTypes),
             statuses: values(.galleryFilterStatuses),
             favoritesOnly: defaults.bool(forKey: BranchDamKeys.galleryFilterFavorites.rawValue),
-            pairsOnly: defaults.bool(forKey: BranchDamKeys.galleryFilterPairs.rawValue)
+            pairsOnly: defaults.bool(forKey: BranchDamKeys.galleryFilterPairs.rawValue),
+            dateRange: dateRange
         )
     }
 
@@ -123,6 +173,8 @@ public struct GalleryFilters: Equatable, Sendable {
         defaults.set(statuses.map(\.rawValue).sorted(), forKey: BranchDamKeys.galleryFilterStatuses.rawValue)
         defaults.set(favoritesOnly, forKey: BranchDamKeys.galleryFilterFavorites.rawValue)
         defaults.set(pairsOnly, forKey: BranchDamKeys.galleryFilterPairs.rawValue)
+        defaults.set(dateRange?.from, forKey: BranchDamKeys.galleryFilterDateFrom.rawValue)
+        defaults.set(dateRange?.toExclusive, forKey: BranchDamKeys.galleryFilterDateToExclusive.rawValue)
     }
 }
 
@@ -170,6 +222,7 @@ public class GalleryViewModel: ObservableObject {
                 && (filters.statuses.isEmpty || filters.statuses.contains { $0.matches(item) })
                 && (!filters.favoritesOnly || item.isFavorite)
                 && (!filters.pairsOnly || item.lineageStatus == "Paired" || item.lineageStatus == "RAW+JPEG")
+                && (filters.dateRange?.contains(item.creationDate) ?? true)
         }
     }
 
@@ -442,7 +495,8 @@ public class GalleryViewModel: ObservableObject {
                 GalleryItem(id: metadata[index].id, asset: assets[index], lineageStatus: "", isRaw: false,
                             isOffloaded: false, backupStatus: "NOT_ENQUEUED",
                             isVideo: assets[index].mediaType == .video, isFavorite: assets[index].isFavorite,
-                            isLivePhoto: assets[index].mediaSubtypes.contains(.photoLive))
+                            isLivePhoto: assets[index].mediaSubtypes.contains(.photoLive),
+                            creationDate: assets[index].creationDate)
             }
         }
 
@@ -494,7 +548,8 @@ public class GalleryViewModel: ObservableObject {
                     lineageStatus: hasAlternatePhoto ? "RAW+JPEG" : (meta.isRaw ? "RAW" : "Unpaired"),
                     isRaw: meta.isRaw, isOffloaded: backupStatus == "OFFLOADED", backupStatus: backupStatus,
                     isVideo: meta.isVideo, isFavorite: assets[index].isFavorite,
-                    isLivePhoto: assets[index].mediaSubtypes.contains(.photoLive)
+                    isLivePhoto: assets[index].mediaSubtypes.contains(.photoLive),
+                    creationDate: assets[index].creationDate
                 )
             }
             refined.append(contentsOf: batch)
@@ -510,7 +565,8 @@ public class GalleryViewModel: ObservableObject {
                 return GalleryItem(id: item.id, asset: item.asset, lineageStatus: annotation.badge,
                                    isRaw: item.isRaw, isOffloaded: item.isOffloaded,
                                    backupStatus: item.backupStatus, derivativeLocalId: annotation.derivativeLocalId,
-                                   isVideo: item.isVideo, isFavorite: item.isFavorite, isLivePhoto: item.isLivePhoto)
+                                   isVideo: item.isVideo, isFavorite: item.isFavorite, isLivePhoto: item.isLivePhoto,
+                                   creationDate: item.creationDate)
             }
             await publish(.refine(0..<refined.count, paired))
         }
@@ -609,6 +665,10 @@ public struct GalleryView: View {
     public var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                if let range = viewModel.filters.dateRange {
+                    dateRangeCapsule(range)
+                }
+
                 galleryContent
 
                 if viewModel.isSelectionMode && !viewModel.selectedItems.isEmpty {
@@ -712,6 +772,25 @@ public struct GalleryView: View {
                 await viewModel.load()
             }
         }
+    }
+
+    private func dateRangeCapsule(_ range: GalleryDateRange) -> some View {
+        Button {
+            viewModel.filters.dateRange = nil
+        } label: {
+            HStack(spacing: 6) {
+                Text(range.label())
+                Image(systemName: "xmark.circle.fill")
+            }
+            .font(.caption.bold())
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Color.accentColor.opacity(0.15))
+            .clipShape(Capsule())
+        }
+        .accessibilityLabel(Text("Remove date filter"))
+        .accessibilityValue(range.label())
+        .padding(.vertical, 6)
     }
 
     @ViewBuilder
@@ -862,6 +941,20 @@ private struct GalleryFilterSheet: View {
                         }
                     }
                 }
+                Section(header: Text("Date")) {
+                    Toggle("Filter by date", isOn: isDateFiltered)
+                    if let range = filters.dateRange {
+                        // Moving one end past the other drags the other along.
+                        DatePicker("From", selection: Binding(
+                            get: { range.from },
+                            set: { setDays(first: $0, last: max($0, range.lastInstant)) }
+                        ), displayedComponents: .date)
+                        DatePicker("To", selection: Binding(
+                            get: { range.lastInstant },
+                            set: { setDays(first: min($0, range.from), last: $0) }
+                        ), displayedComponents: .date)
+                    }
+                }
                 Section {
                     Toggle("Favorites only", isOn: $filters.favoritesOnly)
                     Toggle("RAW+JPEG pairs only", isOn: $filters.pairsOnly)
@@ -882,6 +975,25 @@ private struct GalleryFilterSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    /// Turning it on starts with the past month.
+    private var isDateFiltered: Binding<Bool> {
+        Binding(
+            get: { filters.dateRange != nil },
+            set: { isOn in
+                if isOn {
+                    let now = Date()
+                    setDays(first: Calendar.current.date(byAdding: .month, value: -1, to: now) ?? now, last: now)
+                } else {
+                    filters.dateRange = nil
+                }
+            }
+        )
+    }
+
+    private func setDays(first: Date, last: Date) {
+        filters.dateRange = .ofLocalDays(first: first, last: last, calendar: .current)
     }
 
     private func row(_ title: LocalizedStringKey, isOn: Bool, toggle: @escaping () -> Void) -> some View {
