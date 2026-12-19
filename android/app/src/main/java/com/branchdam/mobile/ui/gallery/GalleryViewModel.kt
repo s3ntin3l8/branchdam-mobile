@@ -192,6 +192,15 @@ data class GalleryItem(
     val isUploadFailed: Boolean get() = backupStatus == "FAILED"
 }
 
+/** A photo the server trashed everywhere and asks this phone to remove. */
+@Immutable
+data class PendingRemovalItem(
+    val id: Long,
+    /** The camera-roll item's content URI. */
+    val contentUri: String,
+    val fileName: String,
+)
+
 class GalleryViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefs = application.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
@@ -421,6 +430,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun loadItems() {
+        refreshPendingRemovals()
         viewModelScope.launch {
             _isLoading.value = true
             try {
@@ -1000,6 +1010,90 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     fun onDeleteConsentResult(approved: Boolean) = deleteCoordinator.onConsentResult(approved)
 
+    private val _pendingRemovals = MutableStateFlow<List<PendingRemovalItem>>(emptyList())
+
+    /**
+     * Photos the server trashed "everywhere" that the user has not decided
+     * on: the banner "Server trashed N photos. Remove from phone?".
+     */
+    val pendingRemovals: StateFlow<List<PendingRemovalItem>> = _pendingRemovals.asStateFlow()
+
+    /**
+     * Reloads [pendingRemovals] from the core. A removal whose local file is
+     * already gone is answered `not_found` right away (it needs nobody's
+     * decision), so it never shows in the banner.
+     */
+    fun refreshPendingRemovals() {
+        viewModelScope.launch {
+            val context = getApplication<Application>()
+            val pending = withContext(ioDispatcher) {
+                val all = pendingRemovalsProvider()
+                val gone = all.filter { !localItemExists(context, it.localId) }
+                if (gone.isNotEmpty() && recordRemovalResults(gone.associate { it.id to REMOVAL_NOT_FOUND })) {
+                    val goneIds = gone.mapTo(HashSet()) { it.id }
+                    all.filter { it.id !in goneIds }
+                } else {
+                    all
+                }
+            }
+            _pendingRemovals.value = pending.map { PendingRemovalItem(it.id, it.localId, it.fileName) }
+        }
+    }
+
+    /**
+     * Carries out the user's choice for the pending removals: [removeIds] are
+     * deleted from the phone through one system confirmation, every other
+     * pending removal is kept.
+     *
+     * Afterwards the items that were deleted are acked `removed` and the ones
+     * the user kept `declined`. A removal the user chose to remove that was
+     * not deleted stays pending. If the user cancels the system dialog
+     * nothing is acked at all, so the banner stays. No delete event is
+     * queued for a removed item: the server asked for it.
+     */
+    fun removePendingFromPhone(context: Context, removeIds: Set<Long>, onFinished: (Int) -> Unit = {}) {
+        val pending = _pendingRemovals.value
+        val toRemove = pending.filter { it.id in removeIds }
+        val toKeep = pending.filter { it.id !in removeIds }
+        if (toRemove.isEmpty()) {
+            // Nothing to delete, so no dialog: the user kept them all.
+            viewModelScope.launch {
+                withContext(ioDispatcher) {
+                    recordRemovalResults(toKeep.associate { it.id to REMOVAL_DECLINED })
+                }
+                refreshPendingRemovals()
+                onFinished(0)
+            }
+            return
+        }
+        val uris = toRemove.map { it.contentUri }
+        val accepted = deleteCoordinator.delete(deleterFactory(context), uris) { done ->
+            val removed = toRemove.filter { it.contentUri in done.deleted }
+            val cancelled = removed.isEmpty()
+            if (!cancelled) {
+                val results = LinkedHashMap<Long, String>()
+                removed.forEach { results[it.id] = REMOVAL_REMOVED }
+                toKeep.forEach { results[it.id] = REMOVAL_DECLINED }
+                if (!recordRemovalResults(results)) {
+                    Log.w(TAG, "recording ${results.size} removal answer(s) failed; they stay pending")
+                }
+                val removedUris = removed.mapTo(HashSet()) { it.contentUri }
+                _items.update { list ->
+                    list.filter {
+                        it.primaryMediaItem.contentUri !in removedUris &&
+                            it.companionMediaItem?.contentUri !in removedUris
+                    }
+                }
+            }
+            refreshPendingRemovals()
+            withContext(Dispatchers.Main) { onFinished(removed.size) }
+        }
+        if (!accepted) {
+            Log.w(TAG, "removal ignored: another delete is still waiting for confirmation")
+            onFinished(0)
+        }
+    }
+
     /**
      * How many of [items] are copies saved from the server. The delete
      * confirmation uses it: deleting such a copy removes only the local
@@ -1143,6 +1237,30 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
         @androidx.annotation.VisibleForTesting
         internal var enqueueDeleteEvent: (String) -> String = EngineHolder::enqueueDeleteEvent
+
+        @androidx.annotation.VisibleForTesting
+        internal var pendingRemovalsProvider: () -> List<EngineHolder.PendingRemoval> = EngineHolder::getPendingRemovals
+
+        @androidx.annotation.VisibleForTesting
+        internal var recordRemovalResults: (Map<Long, String>) -> Boolean = EngineHolder::recordRemovalResults
+
+        /** Whether the camera-roll item still exists; a removal for a vanished one is `not_found`. */
+        @androidx.annotation.VisibleForTesting
+        internal var localItemExists: (Context, String) -> Boolean = { ctx, uri ->
+            try {
+                ctx.contentResolver.query(android.net.Uri.parse(uri), arrayOf("_id"), null, null, null)
+                    ?.use { it.moveToFirst() } ?: true
+            } catch (e: SecurityException) {
+                true
+            } catch (e: Exception) {
+                Log.w(TAG, "existence check failed for $uri", e)
+                true
+            }
+        }
+
+        private const val REMOVAL_REMOVED = "removed"
+        private const val REMOVAL_DECLINED = "declined"
+        private const val REMOVAL_NOT_FOUND = "not_found"
 
         private const val MOTION_SCAN_CONCURRENCY = 2
         private const val MOTION_PUBLISH_BATCH = 96

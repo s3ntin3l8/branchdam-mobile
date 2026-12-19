@@ -53,6 +53,25 @@
     <string name="gallery_collection_until">Until %1$s</string>
     <string name="gallery_collection_upload_all">Upload all</string>
     <string name="gallery_collection_all_backed_up">Everything in this collection\'s dates is backed up</string>
+    <plurals name="gallery_removals_banner">
+        <item quantity="one">Server trashed %1$d photo. Remove from phone?</item>
+        <item quantity="other">Server trashed %1$d photos. Remove from phone?</item>
+    </plurals>
+    <string name="gallery_removals_remove">Remove</string>
+    <string name="gallery_removals_review">Review</string>
+    <string name="gallery_removals_review_title">Trashed on server</string>
+    <string name="gallery_removals_review_hint">Choose what to remove from this phone. Items you keep stay here.</string>
+    <string name="gallery_removals_item_keep">Keep</string>
+    <string name="gallery_removals_item_remove">Remove</string>
+    <plurals name="gallery_removals_confirm">
+        <item quantity="one">Remove %1$d photo</item>
+        <item quantity="other">Remove %1$d photos</item>
+    </plurals>
+    <string name="gallery_removals_cancel">Cancel</string>
+    <plurals name="gallery_removals_done">
+        <item quantity="one">Removed %1$d photo from this phone</item>
+        <item quantity="other">Removed %1$d photos from this phone</item>
+    </plurals>
     <plurals name="gallery_collection_banner">
         <item quantity="one">%1$s · %2$d not backed up from this phone</item>
         <item quantity="other">%1$s · %2$d not backed up from this phone</item>

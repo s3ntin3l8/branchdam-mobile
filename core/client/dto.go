@@ -30,6 +30,46 @@ type HandshakeResponse struct {
 	// its node to the server trash. nil when the server does not say (an
 	// older server).
 	TrashOnDeviceDeletion *bool `json:"trashOnDeviceDeletion,omitempty"`
+	// PendingRemovalsCount is how many removals the server holds for this
+	// device after an "everywhere" trash (branchDAM#1261). nil when the
+	// server does not say (an older server).
+	PendingRemovalsCount *int64 `json:"pendingRemovalsCount,omitempty"`
+}
+
+// Removal is one pending removal from GET /api/v1/agent/removals.
+type Removal struct {
+	ID int64 `json:"id"`
+	// NodeUUID is the uuid this device knows the node by (the one it
+	// uploaded under, or an alias).
+	NodeUUID string `json:"nodeUuid"`
+	FileName string `json:"fileName"`
+	// TrashedAt is Unix seconds.
+	TrashedAt int64 `json:"trashedAt"`
+}
+
+// RemovalList is one page of GET /api/v1/agent/removals.
+type RemovalList struct {
+	Items      []Removal `json:"items"`
+	NextCursor string    `json:"nextCursor,omitempty"`
+}
+
+// Removal results a device reports with AckRemovals.
+const (
+	RemovalRemoved      = "removed"
+	RemovalDeclined     = "declined"
+	RemovalNotFound     = "not_found"
+	RemovalKeptModified = "kept_modified"
+)
+
+// RemovalResult is one entry of POST /api/v1/agent/removals/ack.
+type RemovalResult struct {
+	ID     int64  `json:"id"`
+	Result string `json:"result"`
+}
+
+// RemovalAck is the body of POST /api/v1/agent/removals/ack.
+type RemovalAck struct {
+	Results []RemovalResult `json:"results"`
 }
 
 // StorageLocation is one entry of HandshakeResponse.StorageLocations.

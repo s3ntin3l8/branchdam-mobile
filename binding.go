@@ -688,6 +688,48 @@ func BindingGetServerStates() (string, error) {
 	return string(b), nil
 }
 
+// BindingGetPendingRemovals returns a JSON array of the removals the server
+// queued for this phone after it trashed the photos "everywhere" and the user
+// has not decided on: {id, localId, fileName, trashedAtUnix}. A removal
+// cancelled on the server (restored) drops out on the next sync. The shell
+// shows "Server trashed N photos. Remove from phone?" while it is not empty.
+func BindingGetPendingRemovals() (string, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return "[]", err
+	}
+	defer release()
+	return e.PendingRemovalsJSON()
+}
+
+// BindingIsRemovedByServer reports whether the user removed localID from the
+// phone because the server asked. The system-trash observer skips such an
+// item, so its delete is never reported back.
+func BindingIsRemovedByServer(localID string) (bool, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	return e.IsRemovedByServer(localID)
+}
+
+// BindingRecordRemovalResults stores the user's answers and sends them to the
+// server. resultsJSON is an object of removal id -> "removed" (the system
+// delete went through; the removal is then never reported back as a delete
+// event), "declined" (the user kept it), "not_found" (the item is already
+// gone) or "kept_modified". Call it only after the system delete dialog was
+// answered: nothing is recorded for a cancelled dialog, so the removals stay
+// pending. A failed send is retried by the next sync.
+func BindingRecordRemovalResults(resultsJSON string) error {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return err
+	}
+	defer release()
+	return e.RecordRemovalResults(resultsJSON)
+}
+
 // BindingRequestReupload records that the user confirmed uploading localID
 // again although the server trashed it. Call it right before enqueueing the
 // item: that enqueue re-queues the upload and sends the bytes instead of

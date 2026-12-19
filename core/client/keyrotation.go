@@ -363,3 +363,22 @@ func (c *Client) recordTrashOnDeletion(v *bool) {
 		c.trashOnDeletion.Store(1)
 	}
 }
+
+// PendingRemovals reports how many removals the server holds for this device
+// from the latest handshake of this process: (n, true), or (0, false) while
+// unknown (no handshake yet, or a server without the field).
+func (c *Client) PendingRemovals() (n int64, known bool) {
+	v := c.pendingRemovals.Load()
+	if v == 0 {
+		return 0, false
+	}
+	return v - 1, true
+}
+
+func (c *Client) recordPendingRemovals(v *int64) {
+	if v == nil {
+		c.pendingRemovals.Store(0)
+		return
+	}
+	c.pendingRemovals.Store(max(*v, 0) + 1)
+}

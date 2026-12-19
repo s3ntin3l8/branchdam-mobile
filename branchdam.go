@@ -30,6 +30,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -758,7 +759,94 @@ func (e *Engine) SyncBatch(opts SyncOptions) (SyncResult, error) {
 			slog.Warn("sync: refreshing server states failed", "err", err)
 		}
 	}
+	e.syncRemovals(stdCtx)
 	return result, nil
+}
+
+// removalCheckInterval is how long SyncBatch lets pass without a handshake
+// before it handshakes to learn pendingRemovalsCount. Shorter than the key
+// rotation check: a photo trashed on the server should reach the phone's
+// banner within minutes.
+const removalCheckInterval = 15 * time.Minute
+
+// syncRemovals fetches the removals the server queued for this device and
+// sends the answers it has not got yet (see engine.SyncRemovals). Best
+// effort, after the real work: a failure is logged and never fails the cycle.
+func (e *Engine) syncRemovals(ctx context.Context) {
+	if e.client.HandshakeDue(removalCheckInterval) {
+		hctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_, err := e.client.Handshake(hctx, "")
+		cancel()
+		if err != nil {
+			slog.Debug("sync: handshake for pending removals failed", "err", err)
+		}
+	}
+	if err := e.engine.SyncRemovals(ctx); err != nil {
+		slog.Warn("sync: syncing removals failed", "err", err)
+	}
+}
+
+// PendingRemovalsJSON returns the removals the server queued for this device
+// that the user has not decided on, as a JSON array of
+// {id, localId, fileName, trashedAtUnix} (see BindingGetPendingRemovals).
+func (e *Engine) PendingRemovalsJSON() (string, error) {
+	if err := e.requireOpen(); err != nil {
+		return "[]", err
+	}
+	rows, err := e.engine.GetPendingRemovals()
+	if err != nil {
+		return "[]", newError(CodeDBError, "list pending removals: %v", err)
+	}
+	b, err := json.Marshal(rows)
+	if err != nil {
+		return "[]", newError(CodeDBError, "encode pending removals: %v", err)
+	}
+	return string(b), nil
+}
+
+// IsRemovedByServer reports whether localID was removed from the phone to
+// carry out a server removal (see BindingIsRemovedByServer).
+func (e *Engine) IsRemovedByServer(localID string) (bool, error) {
+	if err := e.requireOpen(); err != nil {
+		return false, err
+	}
+	removed, err := e.queue.IsRemovedByServer(localID)
+	if err != nil {
+		return false, newError(CodeDBError, "is removed by server: %v", err)
+	}
+	return removed, nil
+}
+
+// RecordRemovalResults stores the user's answers to pending removals, a JSON
+// object of removal id -> "removed" | "declined" | "not_found" |
+// "kept_modified", and sends them to the server (see
+// BindingRecordRemovalResults).
+func (e *Engine) RecordRemovalResults(resultsJSON string) error {
+	if err := e.requireOpen(); err != nil {
+		return err
+	}
+	var raw map[string]string
+	if err := json.Unmarshal([]byte(resultsJSON), &raw); err != nil {
+		return newError(CodeInvalidInput, "results must be a JSON object of removal id -> result: %v", err)
+	}
+	results := make(map[int64]string, len(raw))
+	for k, v := range raw {
+		id, err := strconv.ParseInt(k, 10, 64)
+		if err != nil {
+			return newError(CodeInvalidInput, "removal id %q is not a number", k)
+		}
+		results[id] = v
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := e.engine.RecordRemovalResults(ctx, results); err != nil {
+		var be *Error
+		if errors.As(err, &be) {
+			return be
+		}
+		return newError(CodeInvalidInput, "record removal results: %v", err)
+	}
+	return nil
 }
 
 // SetDeviceState gives the engine the phone's latest storage, battery and

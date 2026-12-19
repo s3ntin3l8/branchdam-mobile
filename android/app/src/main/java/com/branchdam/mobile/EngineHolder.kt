@@ -423,6 +423,83 @@ object EngineHolder {
     }
 
     /**
+     * A removal the server queued after it trashed the photo "everywhere":
+     * [id] is the server's, [localId] the camera-roll item's content URI.
+     */
+    data class PendingRemoval(
+        val id: Long,
+        val localId: String,
+        val fileName: String,
+        val trashedAtUnix: Long,
+    )
+
+    /**
+     * The removals the user has not decided on yet (oldest trash first).
+     * Empty when the engine is not initialized or the query fails.
+     */
+    fun getPendingRemovals(): List<PendingRemoval> {
+        if (!nativeAvailable.get()) return mockPendingRemovals.toList()
+        if (!isInitialized) return emptyList()
+        return try {
+            val jsonStr = queryExecutor.submit(Callable { Branchdam.bindingGetPendingRemovals() }).get()
+            if (jsonStr.isNullOrEmpty() || jsonStr == "[]") return emptyList()
+            val arr = org.json.JSONArray(jsonStr)
+            List(arr.length()) { i ->
+                val o = arr.getJSONObject(i)
+                PendingRemoval(
+                    id = o.getLong("id"),
+                    localId = o.getString("localId"),
+                    fileName = o.optString("fileName", ""),
+                    trashedAtUnix = o.optLong("trashedAtUnix", 0L),
+                )
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "getPendingRemovals failed: $t")
+            emptyList()
+        }
+    }
+
+    /**
+     * Stores the user's answer to each removal (id -> "removed", "declined"
+     * or "not_found") and sends them to the server. Returns false when the
+     * answers were not stored, so the removals stay pending.
+     */
+    fun recordRemovalResults(results: Map<Long, String>): Boolean {
+        if (results.isEmpty()) return true
+        if (!nativeAvailable.get()) {
+            mockRemovalResults.putAll(results)
+            mockPendingRemovals.removeAll { it.id in results }
+            return true
+        }
+        if (!isInitialized) return false
+        return try {
+            val json = org.json.JSONObject()
+            for ((id, result) in results) json.put(id.toString(), result)
+            queryExecutor.submit(Callable { Branchdam.bindingRecordRemovalResults(json.toString()) }).get()
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "recordRemovalResults failed: $t")
+            false
+        }
+    }
+
+    /**
+     * True when [localId] was removed from the phone because the server
+     * asked, so its delete must never be reported back. A failure reads as
+     * false: the core skips such a delete event itself.
+     */
+    fun isRemovedByServer(localId: String): Boolean {
+        if (!nativeAvailable.get()) return localId in mockRemovedByServer
+        if (!isInitialized) return false
+        return try {
+            queryExecutor.submit(Callable { Branchdam.bindingIsRemovedByServer(localId) }).get()
+        } catch (t: Throwable) {
+            Log.w(TAG, "isRemovedByServer failed: $t")
+            false
+        }
+    }
+
+    /**
      * Records the user's confirmed "upload again" for an item the server
      * trashed. Call it right before [enqueueMedia] for the same [localId]:
      * that enqueue then re-queues the upload and sends the bytes.
@@ -518,6 +595,9 @@ object EngineHolder {
 
     @androidx.annotation.VisibleForTesting
     internal val mockMediaStatusMap = java.util.concurrent.ConcurrentHashMap<String, String>()
+    internal val mockPendingRemovals = java.util.concurrent.CopyOnWriteArrayList<PendingRemoval>()
+    internal val mockRemovalResults = java.util.concurrent.ConcurrentHashMap<Long, String>()
+    internal val mockRemovedByServer: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     internal val mockServerStateMap = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     @androidx.annotation.VisibleForTesting

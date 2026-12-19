@@ -291,6 +291,11 @@ func (e *Engine) planNodeDeleted(evt *queue.EventItem) dispatchPlan {
 		// removes the local file only.
 		return planf(actionSkip, "delete not sent: %q is a copy saved from the server, the server master is kept", in.LocalID)
 	}
+	if m.removedByServer {
+		// The user removed it because the server trashed it everywhere:
+		// reporting the delete back would echo the server's own trash.
+		return planf(actionSkip, "delete not sent: %q was removed because the server asked", in.LocalID)
+	}
 	if m.nodeUUID == "" {
 		if m.uploadPending {
 			if !e.deferralExpired(evt) {
@@ -322,6 +327,9 @@ type resolvedMedia struct {
 	offloaded bool
 	// downloaded is true when the item is a copy saved from the server.
 	downloaded bool
+	// removedByServer is true when the user removed the item from the
+	// phone to carry out a removal the server queued.
+	removedByServer bool
 	// uploadPending is true while an upload of the item's content is
 	// still queued or in flight.
 	uploadPending bool
@@ -377,6 +385,11 @@ func (e *Engine) resolveLocalMedia(localID string) (resolvedMedia, error) {
 		return resolvedMedia{}, err
 	}
 	out.downloaded = dl
+	rm, err := e.q.IsRemovedByServer(state.LocalID)
+	if err != nil {
+		return resolvedMedia{}, err
+	}
+	out.removedByServer = rm
 	if out.nodeUUID == "" && state.Blake3Hash != "" {
 		item, err := e.q.GetUploadItemByBlake3Hash(state.Blake3Hash)
 		if err != nil {
