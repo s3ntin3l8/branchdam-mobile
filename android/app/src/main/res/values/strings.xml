@@ -60,6 +60,10 @@
         <item quantity="one">Upload %1$d item (%2$s) that is not backed up yet?</item>
         <item quantity="other">Upload %1$d items (%2$s) that are not backed up yet?</item>
     </plurals>
+    <plurals name="gallery_collection_upload_confirm_folders">
+        <item quantity="one">Upload %1$d item (%2$s) from %3$s that is not backed up yet?</item>
+        <item quantity="other">Upload %1$d items (%2$s) from %3$s that are not backed up yet?</item>
+    </plurals>
     <string name="gallery_filter_pairs_only">RAW+JPEG pairs only</string>
     <string name="gallery_sort_media">Sort media</string>
     <string name="gallery_sort_date_newest">Date (Newest First)</string>

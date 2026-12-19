@@ -355,19 +355,24 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     /**
      * While a collection is active: the items in its date range this phone has
-     * not backed up (NOT_ENQUEUED or FAILED). Only the Settings folder choice
-     * narrows it further, so the transient Gallery filters (status, type, ...)
-     * never change what "Upload all" would send.
+     * not backed up (NOT_ENQUEUED or FAILED). Two folder choices narrow it
+     * further: the Settings folders and, when any are selected, the Gallery's
+     * Folders filter (a statement of *what* to upload). The transient Gallery
+     * filters (status, type, ...) never change what "Upload all" would send.
      */
     val collectionBanner: StateFlow<CollectionBanner?> = combine(
-        _items, _dateRange, _selectedCollection, _folderSelection,
-    ) { items, range, collection, folderSelection ->
+        _items, _dateRange, _selectedCollection, _folderSelection, _selectedFolders,
+    ) { items, range, collection, folderSelection, chipFolders ->
         if (collection == null || range == null) return@combine null
         CollectionBanner(
             range = range,
+            folders = chipFolders.sorted(),
             missing = items.filter { item ->
                 range.contains(item.primaryMediaItem.sortDateMillis) &&
                     passesSettingsFolders(item, folderSelection) &&
+                    (chipFolders.isEmpty() ||
+                        chipFolders.contains(item.primaryMediaItem.folderName) ||
+                        (item.companionMediaItem != null && chipFolders.contains(item.companionMediaItem.folderName))) &&
                     item.isMissingFromServer()
             },
         )
