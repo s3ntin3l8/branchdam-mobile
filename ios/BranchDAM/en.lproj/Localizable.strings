@@ -82,6 +82,22 @@
 "Could Not Load Gallery" = "Could Not Load Gallery";
 "No Media Found" = "No Media Found";
 "No photos or videos in your library." = "No photos or videos in your library.";
+"Photos" = "Photos";
+"Videos" = "Videos";
+"Live Photos" = "Live Photos";
+"Media Type" = "Media Type";
+"Not backed up" = "Not backed up";
+"Uploading" = "Uploading";
+"Failed" = "Failed";
+"Backed up" = "Backed up";
+"Cloud only" = "Cloud only";
+"Favorites only" = "Favorites only";
+"RAW+JPEG pairs only" = "RAW+JPEG pairs only";
+"Reset" = "Reset";
+"Reset Filters" = "Reset Filters";
+"No Matching Media" = "No Matching Media";
+"No photos or videos match the filters." = "No photos or videos match the filters.";
+"Backup failed" = "Backup failed";
 
 /* Gallery detail */
 "Asset Details" = "Asset Details";

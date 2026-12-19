@@ -10,11 +10,16 @@ public struct GalleryItem: Identifiable, Hashable, Equatable, Sendable {
     public let backupStatus: String
     public let derivativeLocalId: String?
 
+    // Captured from `asset` at fetch time so filtering needs no PhotoKit.
+    public let isVideo: Bool
+    public let isFavorite: Bool
+    public let isLivePhoto: Bool
+
     public var isBackedUp: Bool { backupStatus == "COMPLETED" || isOffloaded }
     fileprivate var hasResourceMetadata: Bool { !lineageStatus.isEmpty }
     public var isPendingUpload: Bool { backupStatus == "PENDING" || backupStatus == "IN_PROGRESS" }
 
-    public init(id: String, asset: PHAsset, lineageStatus: String, isRaw: Bool, isOffloaded: Bool, backupStatus: String, derivativeLocalId: String? = nil) {
+    public init(id: String, asset: PHAsset, lineageStatus: String, isRaw: Bool, isOffloaded: Bool, backupStatus: String, derivativeLocalId: String? = nil, isVideo: Bool, isFavorite: Bool, isLivePhoto: Bool) {
         self.id = id
         self.asset = asset
         self.lineageStatus = lineageStatus
@@ -22,10 +27,13 @@ public struct GalleryItem: Identifiable, Hashable, Equatable, Sendable {
         self.isOffloaded = isOffloaded
         self.backupStatus = backupStatus
         self.derivativeLocalId = derivativeLocalId
+        self.isVideo = isVideo
+        self.isFavorite = isFavorite
+        self.isLivePhoto = isLivePhoto
     }
 
     public static func == (lhs: GalleryItem, rhs: GalleryItem) -> Bool {
-        lhs.id == rhs.id && lhs.lineageStatus == rhs.lineageStatus && lhs.isOffloaded == rhs.isOffloaded && lhs.backupStatus == rhs.backupStatus && lhs.derivativeLocalId == rhs.derivativeLocalId
+        lhs.id == rhs.id && lhs.lineageStatus == rhs.lineageStatus && lhs.isOffloaded == rhs.isOffloaded && lhs.backupStatus == rhs.backupStatus && lhs.derivativeLocalId == rhs.derivativeLocalId && lhs.isVideo == rhs.isVideo && lhs.isFavorite == rhs.isFavorite && lhs.isLivePhoto == rhs.isLivePhoto
     }
 
     public func hash(into hasher: inout Hasher) {
@@ -33,17 +41,137 @@ public struct GalleryItem: Identifiable, Hashable, Equatable, Sendable {
     }
 }
 
+public enum GalleryMediaTypeFilter: String, CaseIterable, Sendable {
+    case photos, videos, raw, livePhotos
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .photos: return "Photos"
+        case .videos: return "Videos"
+        case .raw: return "RAW"
+        case .livePhotos: return "Live Photos"
+        }
+    }
+
+    func matches(_ item: GalleryItem) -> Bool {
+        switch self {
+        case .photos: return !item.isVideo
+        case .videos: return item.isVideo
+        // The JPEG half of a RAW+JPEG pair counts as RAW, as on Android.
+        case .raw: return item.isRaw || item.lineageStatus == "RAW+JPEG"
+        case .livePhotos: return item.isLivePhoto
+        }
+    }
+}
+
+public enum GalleryBackupStatusFilter: String, CaseIterable, Sendable {
+    case notBackedUp, uploading, failed, backedUp, cloudOnly
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .notBackedUp: return "Not backed up"
+        case .uploading: return "Uploading"
+        case .failed: return "Failed"
+        case .backedUp: return "Backed up"
+        case .cloudOnly: return "Cloud only"
+        }
+    }
+
+    func matches(_ item: GalleryItem) -> Bool {
+        // An unresolved item's status is a placeholder, not an answer.
+        guard item.hasResourceMetadata else { return false }
+        switch self {
+        case .notBackedUp: return item.backupStatus == "NOT_ENQUEUED"
+        case .uploading: return item.isPendingUpload
+        case .failed: return item.backupStatus == "FAILED"
+        case .backedUp: return item.backupStatus == "COMPLETED"
+        case .cloudOnly: return item.backupStatus == "OFFLOADED"
+        }
+    }
+}
+
+public struct GalleryFilters: Equatable, Sendable {
+    public var mediaTypes: Set<GalleryMediaTypeFilter> = []
+    public var statuses: Set<GalleryBackupStatusFilter> = []
+    public var favoritesOnly = false
+    public var pairsOnly = false
+
+    public init(mediaTypes: Set<GalleryMediaTypeFilter> = [], statuses: Set<GalleryBackupStatusFilter> = [],
+                favoritesOnly: Bool = false, pairsOnly: Bool = false) {
+        self.mediaTypes = mediaTypes
+        self.statuses = statuses
+        self.favoritesOnly = favoritesOnly
+        self.pairsOnly = pairsOnly
+    }
+
+    public var isActive: Bool { self != GalleryFilters() }
+
+    static func load(from defaults: UserDefaults) -> GalleryFilters {
+        func values<Value: RawRepresentable & Hashable>(_ key: BranchDamKeys) -> Set<Value> where Value.RawValue == String {
+            Set((defaults.stringArray(forKey: key.rawValue) ?? []).compactMap(Value.init(rawValue:)))
+        }
+        return GalleryFilters(
+            mediaTypes: values(.galleryFilterMediaTypes),
+            statuses: values(.galleryFilterStatuses),
+            favoritesOnly: defaults.bool(forKey: BranchDamKeys.galleryFilterFavorites.rawValue),
+            pairsOnly: defaults.bool(forKey: BranchDamKeys.galleryFilterPairs.rawValue)
+        )
+    }
+
+    func save(to defaults: UserDefaults) {
+        defaults.set(mediaTypes.map(\.rawValue).sorted(), forKey: BranchDamKeys.galleryFilterMediaTypes.rawValue)
+        defaults.set(statuses.map(\.rawValue).sorted(), forKey: BranchDamKeys.galleryFilterStatuses.rawValue)
+        defaults.set(favoritesOnly, forKey: BranchDamKeys.galleryFilterFavorites.rawValue)
+        defaults.set(pairsOnly, forKey: BranchDamKeys.galleryFilterPairs.rawValue)
+    }
+}
+
 @MainActor
 public class GalleryViewModel: ObservableObject {
-    @Published public var items: [GalleryItem] = []
+    @Published public var items: [GalleryItem] = [] {
+        didSet { updateVisibleItems() }
+    }
+    /// `items` that pass `filters`: what the grid shows and batch actions act on.
+    @Published public private(set) var visibleItems: [GalleryItem] = []
+    @Published public var filters: GalleryFilters {
+        didSet {
+            filters.save(to: defaults)
+            updateVisibleItems()
+            // A hidden item must not stay selected for upload or reclaim.
+            selectedIds.formIntersection(visibleItems.map(\.id))
+        }
+    }
     @Published public var isLoading = true
+    /// True until the load has read every item's status and pairing.
+    @Published public private(set) var isResolving = false
 
     // Multi-Selection State
     @Published public var isSelectionMode = false
     @Published public var selectedIds = Set<String>()
     @Published public var batchStatusMessage: String? = nil
 
-    public init() {}
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.filters = GalleryFilters.load(from: defaults)
+    }
+
+    private func updateVisibleItems() {
+        visibleItems = Self.applyFilters(items, filters)
+    }
+
+    /// Values within a section are ORed, sections are ANDed, and an empty
+    /// section constrains nothing.
+    nonisolated static func applyFilters(_ items: [GalleryItem], _ filters: GalleryFilters) -> [GalleryItem] {
+        guard filters.isActive else { return items }
+        return items.filter { item in
+            (filters.mediaTypes.isEmpty || filters.mediaTypes.contains { $0.matches(item) })
+                && (filters.statuses.isEmpty || filters.statuses.contains { $0.matches(item) })
+                && (!filters.favoritesOnly || item.isFavorite)
+                && (!filters.pairsOnly || item.lineageStatus == "Paired" || item.lineageStatus == "RAW+JPEG")
+        }
+    }
 
     nonisolated private static let batchSize = 200
     private var loadTask: Task<Void, Never>?
@@ -58,6 +186,7 @@ public class GalleryViewModel: ObservableObject {
         guard !Task.isCancelled else { return }
         loadTask?.cancel()
         isLoading = true
+        isResolving = true
 
         let task = Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return }
@@ -80,6 +209,10 @@ public class GalleryViewModel: ObservableObject {
         } onCancel: {
             task.cancel()
         }
+        // A newer load owns the flag once it has replaced this one.
+        if loadTask == task {
+            isResolving = false
+        }
     }
 
     public func toggleSelection(id: String) {
@@ -91,7 +224,15 @@ public class GalleryViewModel: ObservableObject {
     }
 
     public func selectAll() {
-        selectedIds = Set(items.map { $0.id })
+        selectedIds = Set(visibleItems.map(\.id))
+    }
+
+    var selectedItems: [GalleryItem] {
+        visibleItems.filter { selectedIds.contains($0.id) }
+    }
+
+    var isAllVisibleSelected: Bool {
+        !visibleItems.isEmpty && selectedItems.count == visibleItems.count
     }
 
     public func clearSelection() {
@@ -99,7 +240,7 @@ public class GalleryViewModel: ObservableObject {
     }
 
     private var eligibleUploadItems: [GalleryItem] {
-        items.filter { selectedIds.contains($0.id) && $0.hasResourceMetadata && !$0.isBackedUp }
+        selectedItems.filter { $0.hasResourceMetadata && !$0.isBackedUp }
     }
 
     fileprivate var eligibleUploadCount: Int { eligibleUploadItems.count }
@@ -136,7 +277,7 @@ public class GalleryViewModel: ObservableObject {
     }
 
     public func batchReclaim() {
-        let targets = items.filter { selectedIds.contains($0.id) }
+        let targets = selectedItems
 
         clearSelection()
         isSelectionMode = false
@@ -299,7 +440,9 @@ public class GalleryViewModel: ObservableObject {
         func placeholders(for range: Range<Int>) -> [GalleryItem] {
             range.map { index in
                 GalleryItem(id: metadata[index].id, asset: assets[index], lineageStatus: "", isRaw: false,
-                            isOffloaded: false, backupStatus: "NOT_ENQUEUED")
+                            isOffloaded: false, backupStatus: "NOT_ENQUEUED",
+                            isVideo: assets[index].mediaType == .video, isFavorite: assets[index].isFavorite,
+                            isLivePhoto: assets[index].mediaSubtypes.contains(.photoLive))
             }
         }
 
@@ -349,7 +492,9 @@ public class GalleryViewModel: ObservableObject {
                 return GalleryItem(
                     id: meta.id, asset: assets[index],
                     lineageStatus: hasAlternatePhoto ? "RAW+JPEG" : (meta.isRaw ? "RAW" : "Unpaired"),
-                    isRaw: meta.isRaw, isOffloaded: backupStatus == "OFFLOADED", backupStatus: backupStatus
+                    isRaw: meta.isRaw, isOffloaded: backupStatus == "OFFLOADED", backupStatus: backupStatus,
+                    isVideo: meta.isVideo, isFavorite: assets[index].isFavorite,
+                    isLivePhoto: assets[index].mediaSubtypes.contains(.photoLive)
                 )
             }
             refined.append(contentsOf: batch)
@@ -364,7 +509,8 @@ public class GalleryViewModel: ObservableObject {
                 guard let annotation = annotations[item.id] else { return item }
                 return GalleryItem(id: item.id, asset: item.asset, lineageStatus: annotation.badge,
                                    isRaw: item.isRaw, isOffloaded: item.isOffloaded,
-                                   backupStatus: item.backupStatus, derivativeLocalId: annotation.derivativeLocalId)
+                                   backupStatus: item.backupStatus, derivativeLocalId: annotation.derivativeLocalId,
+                                   isVideo: item.isVideo, isFavorite: item.isFavorite, isLivePhoto: item.isLivePhoto)
             }
             await publish(.refine(0..<refined.count, paired))
         }
@@ -456,6 +602,7 @@ private struct AssetThumbnailView: View {
 @MainActor
 public struct GalleryView: View {
     @StateObject private var viewModel = GalleryViewModel()
+    @State private var isShowingFilters = false
 
     public init() {}
 
@@ -464,7 +611,7 @@ public struct GalleryView: View {
             VStack(spacing: 0) {
                 galleryContent
 
-                if viewModel.isSelectionMode && !viewModel.selectedIds.isEmpty {
+                if viewModel.isSelectionMode && !viewModel.selectedItems.isEmpty {
                     let eligibleUploadCount = viewModel.eligibleUploadCount
                     HStack(spacing: 16) {
                         Button {
@@ -483,7 +630,7 @@ public struct GalleryView: View {
                         Button(role: .destructive) {
                             viewModel.batchReclaim()
                         } label: {
-                            Label("Reclaim (\(viewModel.selectedIds.count))", systemImage: "trash.fill")
+                            Label("Reclaim (\(viewModel.selectedItems.count))", systemImage: "trash.fill")
                                 .font(.subheadline.bold())
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 10)
@@ -520,8 +667,9 @@ public struct GalleryView: View {
                             viewModel.isSelectionMode = false
                             viewModel.clearSelection()
                         }
-                    } else if !viewModel.isLoading && !viewModel.items.isEmpty {
-                        Text("\(viewModel.items.count) items")
+                    } else if !viewModel.isLoading && !viewModel.items.isEmpty
+                                && !(viewModel.isResolving && viewModel.visibleItems.isEmpty) {
+                        Text("\(viewModel.visibleItems.count) items")
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -529,8 +677,8 @@ public struct GalleryView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 12) {
                         if viewModel.isSelectionMode {
-                            Button(viewModel.selectedIds.count == viewModel.items.count ? "Deselect All" : "Select All") {
-                                if viewModel.selectedIds.count == viewModel.items.count {
+                            Button(viewModel.isAllVisibleSelected ? "Deselect All" : "Select All") {
+                                if viewModel.isAllVisibleSelected {
                                     viewModel.clearSelection()
                                 } else {
                                     viewModel.selectAll()
@@ -546,8 +694,19 @@ public struct GalleryView: View {
                                 Image(systemName: "arrow.clockwise")
                             }
                         }
+                        Button {
+                            isShowingFilters = true
+                        } label: {
+                            Image(systemName: viewModel.filters.isActive
+                                  ? "line.3.horizontal.decrease.circle.fill"
+                                  : "line.3.horizontal.decrease.circle")
+                        }
+                        .accessibilityLabel("Filter")
                     }
                 }
+            }
+            .sheet(isPresented: $isShowingFilters) {
+                GalleryFilterSheet(filters: $viewModel.filters)
             }
             .task {
                 await viewModel.load()
@@ -566,13 +725,29 @@ public struct GalleryView: View {
                 systemImage: "photo.on.rectangle",
                 description: Text("No photos or videos in your library.")
             )
+        } else if viewModel.visibleItems.isEmpty {
+            // Status and pair filters match only once an item has been read.
+            if viewModel.isResolving {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ContentUnavailableView {
+                    Label("No Matching Media", systemImage: "line.3.horizontal.decrease.circle")
+                } description: {
+                    Text("No photos or videos match the filters.")
+                } actions: {
+                    Button("Reset Filters") {
+                        viewModel.filters = GalleryFilters()
+                    }
+                }
+            }
         } else {
             ScrollView {
                 LazyVGrid(
                     columns: [GridItem(.adaptive(minimum: 110), spacing: 2)],
                     spacing: 2
                 ) {
-                    ForEach(viewModel.items) { item in
+                    ForEach(viewModel.visibleItems) { item in
                         if viewModel.isSelectionMode {
                             Button {
                                 viewModel.toggleSelection(id: item.id)
@@ -637,6 +812,12 @@ public struct GalleryView: View {
                             .foregroundColor(.green)
                             .font(.system(size: 14))
                             .padding(4)
+                    } else if item.backupStatus == "FAILED" {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .foregroundColor(.red)
+                            .font(.system(size: 14))
+                            .padding(4)
+                            .accessibilityLabel("Backup failed")
                     } else if item.isPendingUpload {
                         Image(systemName: "arrow.triangle.2.circlepath")
                             .foregroundColor(.blue)
@@ -657,5 +838,63 @@ public struct GalleryView: View {
         case "RAW": return Color.accentColor.opacity(0.85)
         default: return Color.gray.opacity(0.7)
         }
+    }
+}
+
+private struct GalleryFilterSheet: View {
+    @Binding var filters: GalleryFilters
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section(header: Text("Media Type")) {
+                    ForEach(GalleryMediaTypeFilter.allCases, id: \.self) { type in
+                        row(type.title, isOn: filters.mediaTypes.contains(type)) {
+                            filters.mediaTypes.formSymmetricDifference([type])
+                        }
+                    }
+                }
+                Section(header: Text("Backup Status")) {
+                    ForEach(GalleryBackupStatusFilter.allCases, id: \.self) { status in
+                        row(status.title, isOn: filters.statuses.contains(status)) {
+                            filters.statuses.formSymmetricDifference([status])
+                        }
+                    }
+                }
+                Section {
+                    Toggle("Favorites only", isOn: $filters.favoritesOnly)
+                    Toggle("RAW+JPEG pairs only", isOn: $filters.pairsOnly)
+                }
+            }
+            .navigationTitle("Filter")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Reset") {
+                        filters = GalleryFilters()
+                    }
+                    .disabled(!filters.isActive)
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func row(_ title: LocalizedStringKey, isOn: Bool, toggle: @escaping () -> Void) -> some View {
+        Button(action: toggle) {
+            HStack {
+                Text(title)
+                    .foregroundColor(.primary)
+                Spacer()
+                if isOn {
+                    Image(systemName: "checkmark")
+                }
+            }
+        }
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }

@@ -35,6 +35,22 @@ public enum BranchDamKeys: String {
     /// when deciding whether to show a confirmation notification.
     case autoImportCameraRoll = "branchdam_auto_import_camera_roll"
 
+    /// Gallery filter: selected media types (`GalleryMediaTypeFilter` raw
+    /// values). Empty or absent = all. The stored values of this key and
+    /// `galleryFilterStatuses` are platform-specific: Android writes its
+    /// Kotlin enum names, so only the key strings are shared.
+    case galleryFilterMediaTypes = "branchdam_gallery_filter_media_types"
+
+    /// Gallery filter: selected backup statuses (`GalleryBackupStatusFilter`
+    /// raw values). Empty or absent = all.
+    case galleryFilterStatuses = "branchdam_gallery_filter_statuses"
+
+    /// Gallery filter: favorites only.
+    case galleryFilterFavorites = "branchdam_gallery_filter_favorites"
+
+    /// Gallery filter: RAW+JPEG pairs only.
+    case galleryFilterPairs = "branchdam_gallery_filter_pairs"
+
     /// Whether camera-roll imports may include hidden photos. Defaults to off.
     case includeHiddenPhotos = "branchdam_include_hidden_photos"
 
