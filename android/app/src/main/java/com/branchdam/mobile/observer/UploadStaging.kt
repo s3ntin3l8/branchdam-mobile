@@ -295,7 +295,7 @@ object UploadStaging {
         val id = enqueueMedia(
             upload.path,
             item.displayName,
-            item.dateTakenUnix,
+            item.captureUnix,
             item.contentUri,
             recorded,
         )
@@ -396,7 +396,7 @@ object UploadStaging {
             videoFile = microVideoFile(context, item),
             partFile = microVideoPartFile(context, item),
             videoFilename = item.displayName.substringBeforeLast('.') + MICRO_VIDEO_SUFFIX,
-            capturedAtUnix = item.dateTakenUnix,
+            capturedAtUnix = item.captureUnix,
             skipIfAlreadyQueued = skipIfAlreadyQueued,
             statusProvider = statusProvider,
             detectMotionPhoto = { MotionPhotoExtractor.detectMotionPhoto(context, uri).isMotionPhoto },

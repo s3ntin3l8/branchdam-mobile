@@ -302,6 +302,44 @@ class UploadStagingTest {
     }
 
     @Test
+    fun aPhotoWithoutDateTakenIsEnqueuedWithItsFilenameDate() {
+        val context = mediaStoreContext(sizeBytes = 1L, modifiedUnix = 1L)
+        val item = imageItem(7L, displayName = "IMG-20260817-WA0002.jpg").copy(dateAddedUnix = 1_797_000_000L)
+        var capturedAt: Long? = null
+
+        UploadStaging.enqueue(
+            context = context,
+            item = item,
+            resolvePath = { _, _ -> UploadPath("/data/user/0/app/upload_staging/7_a.jpg", isOriginal = true) },
+            enqueueMedia = { _, _, taken, _, _ ->
+                capturedAt = taken
+                1L
+            },
+        )
+
+        // 12:00 local on 2026-08-17: within a day of UTC noon whatever the zone.
+        val utcNoon = java.time.LocalDateTime.of(2026, 8, 17, 12, 0).toEpochSecond(java.time.ZoneOffset.UTC)
+        assertTrue("got $capturedAt", kotlin.math.abs(capturedAt!! - utcNoon) <= 14 * 3600L)
+        assertEquals(item.captureUnix, capturedAt)
+    }
+
+    @Test
+    fun aRealDateTakenIsEnqueuedUnchanged() {
+        val context = mediaStoreContext(sizeBytes = 4_096L, modifiedUnix = 1L)
+        var capturedAt: Long? = null
+        UploadStaging.enqueue(
+            context = context,
+            item = testItem(),
+            resolvePath = { _, _ -> UploadPath("/data/user/0/app/upload_staging/1_a.jpg", isOriginal = true) },
+            enqueueMedia = { _, _, taken, _, _ ->
+                capturedAt = taken
+                1L
+            },
+        )
+        assertEquals(1_700_000_000L, capturedAt)
+    }
+
+    @Test
     fun aRedactedUploadRecordsNoBaseline() {
         val context = mediaStoreContext(sizeBytes = 4_096L, modifiedUnix = 1_700_000_000L)
         var captured: LocalFileState? = null

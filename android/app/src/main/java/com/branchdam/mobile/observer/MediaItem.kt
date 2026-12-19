@@ -22,11 +22,19 @@ data class MediaItem(
     /** MediaStore `DATE_MODIFIED` (seconds); 0 when not projected. Part of the motion-photo index key. */
     val dateModifiedUnix: Long = 0L,
 ) {
-    /** Capture time in ms, or DATE_ADDED in ms when the item has no capture time. */
-    val sortDateMillis: Long
-        get() = if (dateTakenMillis > 0L) dateTakenMillis else dateAddedUnix * 1000L
+    /**
+     * Capture time in unix seconds: DATE_TAKEN, else a date in the filename,
+     * else DATE_ADDED, else DATE_MODIFIED (see [CaptureTime]). The upload sends
+     * this, so the Gallery and the server date the item alike.
+     */
+    val captureUnix: Long
+        get() = CaptureTime.resolveUnix(dateTakenMillis, displayName, dateAddedUnix, dateModifiedUnix)
 
-    /** True when the item has no capture time, so [sortDateMillis] is its added date. */
+    /** Gallery sort date in ms; DATE_TAKEN (with its milliseconds) when present, else [captureUnix]. */
+    val sortDateMillis: Long
+        get() = if (dateTakenMillis > 0L) dateTakenMillis else captureUnix * 1000L
+
+    /** True when the item has no DATE_TAKEN, so [sortDateMillis] is the fallback [captureUnix] (filename date, else added/modified date). */
     val isUndated: Boolean
         get() = dateTakenMillis <= 0L
 

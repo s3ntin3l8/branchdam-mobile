@@ -193,7 +193,7 @@
     <string name="gallery_detail_raw_name">RAW Master File Name</string>
     <string name="gallery_detail_raw_size">RAW Master Size</string>
     <string name="gallery_detail_date_taken">Date Taken</string>
-    <string name="gallery_detail_date_added">Date added</string>
+    <string name="gallery_detail_date_added">Date</string>
     <string name="gallery_detail_file_size">File Size</string>
     <string name="gallery_detail_mime_type">MIME Type</string>
     <string name="gallery_detail_burst_id">Burst ID</string>

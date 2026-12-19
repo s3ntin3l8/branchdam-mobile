@@ -365,7 +365,7 @@ fun GalleryDetailScreen(
                             DetailRow(label = stringResource(R.string.gallery_detail_raw_size), value = formatFileSize(galleryItem.companionMediaItem.sizeBytes))
                         }
                         if (galleryItem.primaryMediaItem.isUndated) {
-                            DetailRow(label = stringResource(R.string.gallery_detail_date_added), value = formatDateTaken(galleryItem.primaryMediaItem.dateAddedUnix))
+                            DetailRow(label = stringResource(R.string.gallery_detail_date_added), value = formatDateTaken(galleryItem.primaryMediaItem.captureUnix))
                         } else {
                             DetailRow(label = stringResource(R.string.gallery_detail_date_taken), value = formatDateTaken(galleryItem.primaryMediaItem.dateTakenUnix))
                         }
