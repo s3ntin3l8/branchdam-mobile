@@ -63,7 +63,8 @@ enum ServerGalleryFormat {
 extension ServerStorageStatus {
     var label: String {
         switch self {
-        case .cloudOnly: return String(localized: "Cloud Only (Offloaded)")
+        case .serverOnly: return String(localized: "Only on server")
+        case .cloudOnly: return String(localized: "Removed from this iPhone")
         case .onDevice: return String(localized: "Backed Up & On Device")
         case .backedUp: return String(localized: "Backed Up")
         }
@@ -71,6 +72,7 @@ extension ServerStorageStatus {
 
     var systemImage: String {
         switch self {
+        case .serverOnly: return "icloud"
         case .cloudOnly: return "cloud.fill"
         case .onDevice: return "checkmark.icloud.fill"
         case .backedUp: return "icloud"
@@ -79,7 +81,7 @@ extension ServerStorageStatus {
 
     var tint: Color {
         switch self {
-        case .cloudOnly: return .accentColor
+        case .serverOnly, .cloudOnly: return .accentColor
         case .onDevice: return .green
         case .backedUp: return .secondary
         }
@@ -219,8 +221,9 @@ struct ServerGalleryView: View {
 
                 Picker("Filter", selection: $viewModel.filter) {
                     Text("All").tag(ServerGalleryFilter.all)
-                    Text("Cloud Only").tag(ServerGalleryFilter.cloudOnly)
+                    Text("Removed").tag(ServerGalleryFilter.cloudOnly)
                     Text("On Device").tag(ServerGalleryFilter.onDevice)
+                    Text("Server Only").tag(ServerGalleryFilter.serverOnly)
                 }
                 .pickerStyle(.segmented)
 

@@ -84,6 +84,9 @@ public struct ActiveUploadProgress: Codable, Equatable, Sendable {
 /// Display only: it never feeds a reclaim decision (`node-status` stays the
 /// only gate).
 public enum ServerStorageStatus: Equatable, Sendable {
+    /// No local row for the asset's BLAKE3: this device never had it.
+    case serverOnly
+    /// Removed from this device (reclaimed).
     case cloudOnly
     case onDevice
     case backedUp
@@ -91,7 +94,8 @@ public enum ServerStorageStatus: Equatable, Sendable {
 
 /// One asset the branchDAM server holds (`ServerAssetItem` in `branchdam.go`),
 /// merged by the core with this device's `queue.db` by BLAKE3. A server
-/// asset with no local row has `isOffloaded: true` and an empty `localId`.
+/// asset with no local row has `serverOnly` and `isOffloaded` true and an
+/// empty `localId`.
 public struct ServerAssetItem: Codable, Equatable, Sendable {
     public let localId: String
     public let nodeUuid: String
@@ -101,6 +105,10 @@ public struct ServerAssetItem: Codable, Equatable, Sendable {
     public let capturedAtUnix: Int64
     public let isOffloaded: Bool
     public let lifecycleState: String
+    public let mimeType: String
+    public let verified: Bool
+    public let tier: String
+    public let serverOnly: Bool
 
     public init(
         localId: String = "",
@@ -110,7 +118,11 @@ public struct ServerAssetItem: Codable, Equatable, Sendable {
         sizeBytes: Int64 = 0,
         capturedAtUnix: Int64 = 0,
         isOffloaded: Bool = false,
-        lifecycleState: String = ""
+        lifecycleState: String = "",
+        mimeType: String = "",
+        verified: Bool = false,
+        tier: String = "",
+        serverOnly: Bool = false
     ) {
         self.localId = localId
         self.nodeUuid = nodeUuid
@@ -120,6 +132,10 @@ public struct ServerAssetItem: Codable, Equatable, Sendable {
         self.capturedAtUnix = capturedAtUnix
         self.isOffloaded = isOffloaded
         self.lifecycleState = lifecycleState
+        self.mimeType = mimeType
+        self.verified = verified
+        self.tier = tier
+        self.serverOnly = serverOnly
     }
 
     /// Every field is optional on the wire: a missing one takes its zero value.
@@ -133,12 +149,18 @@ public struct ServerAssetItem: Codable, Equatable, Sendable {
         capturedAtUnix = try c.decodeIfPresent(Int64.self, forKey: .capturedAtUnix) ?? 0
         isOffloaded = try c.decodeIfPresent(Bool.self, forKey: .isOffloaded) ?? false
         lifecycleState = try c.decodeIfPresent(String.self, forKey: .lifecycleState) ?? ""
+        mimeType = try c.decodeIfPresent(String.self, forKey: .mimeType) ?? ""
+        verified = try c.decodeIfPresent(Bool.self, forKey: .verified) ?? false
+        tier = try c.decodeIfPresent(String.self, forKey: .tier) ?? ""
+        serverOnly = try c.decodeIfPresent(Bool.self, forKey: .serverOnly) ?? false
     }
 
+    /// `serverOnly` wins (such an asset is also `isOffloaded`); then
     /// `isOffloaded` is cloud only; otherwise a non-empty `localId` is on
     /// device; otherwise backed up. A server asset never counts as on
     /// device without a local row (same rule as Android's `storageStatus`).
     public var storageStatus: ServerStorageStatus {
+        if serverOnly { return .serverOnly }
         if isOffloaded { return .cloudOnly }
         if !localId.isEmpty { return .onDevice }
         return .backedUp

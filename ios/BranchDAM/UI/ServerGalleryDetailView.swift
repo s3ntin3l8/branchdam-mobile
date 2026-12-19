@@ -22,8 +22,11 @@ struct ServerGalleryDetailView: View {
                 row("Filename", item.filename)
                 row("Node UUID", item.nodeUuid, monospaced: true)
                 row("BLAKE3-256", item.blake3Hash, monospaced: true)
+                row("Type", item.mimeType)
                 row("File Size", ServerGalleryFormat.size(item.sizeBytes))
                 row("Captured", captured)
+                row("Verified", item.verified ? String(localized: "Yes") : String(localized: "No"))
+                row("Storage Tier", item.tier)
                 row("Lifecycle State", item.lifecycleState)
                 row("Storage Status", item.storageStatus.label)
             }

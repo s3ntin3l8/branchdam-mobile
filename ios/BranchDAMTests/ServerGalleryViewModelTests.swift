@@ -45,7 +45,8 @@ private func asset(
     _ name: String,
     localId: String = "",
     offloaded: Bool = false,
-    hash: String? = nil
+    hash: String? = nil,
+    serverOnly: Bool = false
 ) -> ServerAssetItem {
     ServerAssetItem(
         localId: localId,
@@ -55,7 +56,8 @@ private func asset(
         sizeBytes: 10,
         capturedAtUnix: 1,
         isOffloaded: offloaded,
-        lifecycleState: "ACTIVE"
+        lifecycleState: "ACTIVE",
+        serverOnly: serverOnly
     )
 }
 
@@ -75,7 +77,7 @@ final class ServerGalleryViewModelTests: XCTestCase {
         for _ in 0..<500 where !condition() { await Task.yield() }
     }
 
-    func testServerOnlyAssetsAreCloudOnly() async {
+    func testOffloadedAssetsAreCloudOnly() async {
         let fake = FakeServerAssetListing()
         fake.result = .success(ServerAssetList(assets: [asset("a.jpg", offloaded: true)]))
         let model = makeModel(fake)
@@ -90,6 +92,35 @@ final class ServerGalleryViewModelTests: XCTestCase {
         XCTAssertEqual(asset("b", localId: "L1").storageStatus, .onDevice)
         // No local row and not offloaded: backed up, never on device.
         XCTAssertEqual(asset("c").storageStatus, .backedUp)
+    }
+
+    func testServerOnlyIsSeparateFromCloudOnly() {
+        XCTAssertEqual(asset("a", offloaded: true, serverOnly: true).storageStatus, .serverOnly)
+        XCTAssertEqual(asset("b", offloaded: true).storageStatus, .cloudOnly)
+    }
+
+    func testDecodesTypeVerificationTierAndServerOnly() throws {
+        let json = Data("""
+        {"nodeUuid":"n","isOffloaded":true,"mimeType":"video/mp4","verified":true,
+         "tier":"TIER3_MASTER_ARCHIVE","serverOnly":true}
+        """.utf8)
+        let item = try JSONDecoder().decode(ServerAssetItem.self, from: json)
+        XCTAssertEqual(item.mimeType, "video/mp4")
+        XCTAssertTrue(item.verified)
+        XCTAssertEqual(item.tier, "TIER3_MASTER_ARCHIVE")
+        XCTAssertTrue(item.serverOnly)
+        XCTAssertEqual(item.storageStatus, .serverOnly)
+    }
+
+    /// An older core sends none of the newer keys.
+    func testDecodesWithoutTheNewerKeys() throws {
+        let json = Data(#"{"nodeUuid":"n","isOffloaded":true}"#.utf8)
+        let item = try JSONDecoder().decode(ServerAssetItem.self, from: json)
+        XCTAssertEqual(item.mimeType, "")
+        XCTAssertFalse(item.verified)
+        XCTAssertEqual(item.tier, "")
+        XCTAssertFalse(item.serverOnly)
+        XCTAssertEqual(item.storageStatus, .cloudOnly)
     }
 
     func testFailedRefreshKeepsPreviousListAndSetsLoadError() async {
@@ -176,16 +207,19 @@ final class ServerGalleryViewModelTests: XCTestCase {
             asset("cloud.jpg", offloaded: true),
             asset("device.jpg", localId: "L1"),
             asset("backed.jpg"),
+            asset("server.jpg", offloaded: true, serverOnly: true),
         ]))
         let model = makeModel(fake)
         await refresh(model)
-        XCTAssertEqual(model.filteredItems.count, 3)
+        XCTAssertEqual(model.filteredItems.count, 4)
         model.filter = .cloudOnly
         XCTAssertEqual(model.filteredItems.map(\.filename), ["cloud.jpg"])
         model.filter = .onDevice
         XCTAssertEqual(model.filteredItems.map(\.filename), ["device.jpg"])
+        model.filter = .serverOnly
+        XCTAssertEqual(model.filteredItems.map(\.filename), ["server.jpg"])
         model.filter = .all
-        XCTAssertEqual(model.filteredItems.count, 3)
+        XCTAssertEqual(model.filteredItems.count, 4)
     }
 
     func testSearchMatchesFilenameNodeAndHashCaseInsensitively() async {
