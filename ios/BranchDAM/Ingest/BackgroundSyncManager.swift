@@ -27,7 +27,49 @@ public class BackgroundSyncManager: @unchecked Sendable {
     /// the native engine. Read once per sync, on the calling thread.
     var runSyncBatch: @Sendable (_ timeoutSecs: Int32, _ batchSize: Int32) -> SyncBatchOutcome = {
         timeoutSecs, batchSize in
-        BranchDamCoreBridge.shared.syncBatchOutcome(timeoutSecs: timeoutSecs, batchSize: batchSize)
+        // The core sends telemetry at the end of the batch, with these figures.
+        BackgroundSyncManager.shared.pushDeviceState()
+        return BranchDamCoreBridge.shared.syncBatchOutcome(timeoutSecs: timeoutSecs, batchSize: batchSize)
+    }
+
+    /// The core's telemetry network type for a path: "none" offline,
+    /// "cellular" on mobile data (including a phone hotspot), else "wifi".
+    static func telemetryNetworkType(offline: Bool, mobileData: Bool) -> String {
+        if offline { return "none" }
+        return mobileData ? "cellular" : "wifi"
+    }
+
+    /// Sends telemetry outside a sync batch (the core allows one per 15
+    /// minutes). Blocks; call it off the main thread.
+    func reportTelemetryIfDue() {
+        pushDeviceState()
+        BranchDamCoreBridge.shared.reportTelemetry()
+    }
+
+    /// Reads the phone's storage, battery and connection and hands them to
+    /// the core for its telemetry report.
+    func pushDeviceState() {
+        let keys: Set<URLResourceKey> = [
+            .volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey,
+        ]
+        let values = try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: keys)
+        let total = Int64(values?.volumeTotalCapacity ?? 0)
+        let free = values?.volumeAvailableCapacityForImportantUsage ?? 0
+        let battery = Self.onMainActorSync { () -> (name: String, level: Int, charging: Bool) in
+            let device = UIDevice.current
+            device.isBatteryMonitoringEnabled = true
+            let level = device.batteryLevel < 0 ? 0 : Int((device.batteryLevel * 100).rounded())
+            let charging = device.batteryState == .charging || device.batteryState == .full
+            return (device.name, level, charging)
+        }
+        BranchDamCoreBridge.shared.setDeviceState(
+            deviceName: battery.name,
+            totalBytes: total,
+            freeBytes: free,
+            batteryLevel: battery.level,
+            isCharging: battery.charging,
+            networkType: Self.telemetryNetworkType(offline: isOffline, mobileData: isOnCellular)
+        )
     }
 
     /// Persists whether the server rejected this device's credentials:

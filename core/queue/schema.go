@@ -93,4 +93,11 @@ CREATE TABLE IF NOT EXISTS lineage_review (
     updated_at_unix     INTEGER NOT NULL,
     PRIMARY KEY (parent_local_id, child_local_id)
 );
+
+-- device_state holds small per-install values that must outlive the process,
+-- e.g. when the last telemetry report was tried.
+CREATE TABLE IF NOT EXISTS device_state (
+    key                 TEXT    PRIMARY KEY,
+    value_unix          INTEGER NOT NULL DEFAULT 0
+);
 `

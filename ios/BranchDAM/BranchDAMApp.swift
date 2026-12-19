@@ -64,6 +64,13 @@ struct BranchDAMApp: App {
             if phase == .background {
                 BackgroundSyncManager.shared.scheduleBackgroundSync()
             }
+            // Telemetry outside a sync batch; the core sends at most one
+            // per 15 minutes.
+            if phase == .active {
+                DispatchQueue.global(qos: .utility).async {
+                    BackgroundSyncManager.shared.reportTelemetryIfDue()
+                }
+            }
         }
     }
 

@@ -698,6 +698,43 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         #endif
     }
 
+    /// Hands the core the phone's storage, battery and connection for the
+    /// telemetry it sends at the end of each sync batch. `networkType` is
+    /// "wifi", "cellular" or "none". Best effort: a failure is logged.
+    public func setDeviceState(
+        deviceName: String,
+        totalBytes: Int64,
+        freeBytes: Int64,
+        batteryLevel: Int,
+        isCharging: Bool,
+        networkType: String
+    ) {
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        guard isInitialized else { return }
+        do {
+            try Self.callBinding {
+                BranchdamBindingSetDeviceState(
+                    "ios", deviceName, totalBytes, freeBytes, Int64(batteryLevel), isCharging, networkType, $0)
+            }
+        } catch {
+            NSLog("setDeviceState failed: %@", String(describing: error))
+        }
+        #endif
+    }
+
+    /// Sends telemetry outside a sync batch; the core sends at most one per
+    /// 15 minutes and logs a failed send instead of returning it.
+    public func reportTelemetry() {
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        guard isInitialized else { return }
+        do {
+            try Self.callBinding { BranchdamBindingReportTelemetry($0) }
+        } catch {
+            NSLog("reportTelemetry failed: %@", String(describing: error))
+        }
+        #endif
+    }
+
     public func isMediaOffloaded(localID: String) -> Bool {
         #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return false }

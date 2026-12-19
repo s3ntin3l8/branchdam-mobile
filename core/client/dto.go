@@ -1,5 +1,7 @@
 package client
 
+import "strings"
+
 type HandshakeRequest struct {
 	AgentID                string `json:"agentId"`
 	ClientVersion          string `json:"clientVersion"`
@@ -98,6 +100,45 @@ type MobileTelemetry struct {
 	IsCharging        bool   `json:"isCharging"`
 	NetworkType       string `json:"networkType"`
 	TimestampUnix     int64  `json:"timestampUnix"`
+
+	// FailedQueueCount, BackedUp* and SafeToFreeCount fill the rest of the
+	// mobile block; SafeToFreeBytes and PendingQueueCount above feed it too.
+	FailedQueueCount int64 `json:"failedQueueCount"`
+	BackedUpBytes    int64 `json:"backedUpBytes"`
+	BackedUpCount    int64 `json:"backedUpCount"`
+	SafeToFreeCount  int64 `json:"safeToFreeCount"`
+}
+
+// Network types of the telemetry mobile block.
+const (
+	NetworkWiFi     = "wifi"
+	NetworkCellular = "cellular"
+	NetworkNone     = "none"
+)
+
+// NormalizeNetworkType maps a shell's connection label onto the three values
+// the server accepts; anything unrecognised is reported as "none".
+func NormalizeNetworkType(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "wifi", "wi-fi", "ethernet":
+		return NetworkWiFi
+	case "cellular", "mobile":
+		return NetworkCellular
+	}
+	return NetworkNone
+}
+
+// MobileBlockDTO mirrors the mobile sub-object of POST /api/v1/agent/telemetry.
+type MobileBlockDTO struct {
+	PendingQueueCount int64  `json:"pendingQueueCount"`
+	FailedQueueCount  int64  `json:"failedQueueCount"`
+	BackedUpBytes     int64  `json:"backedUpBytes"`
+	BackedUpCount     int64  `json:"backedUpCount"`
+	SafeToFreeBytes   int64  `json:"safeToFreeBytes"`
+	SafeToFreeCount   int64  `json:"safeToFreeCount"`
+	BatteryLevel      int    `json:"batteryLevel"`
+	IsCharging        bool   `json:"isCharging"`
+	NetworkType       string `json:"networkType"`
 }
 
 // DefaultAndroidMountPath is the primary external storage root on Android.
@@ -127,6 +168,7 @@ type TelemetryInput struct {
 	ClientVersion  string            `json:"clientVersion,omitempty"`
 	TimestampUnix  int64             `json:"timestampUnix"`
 	ScratchStorage ScratchStorageDTO `json:"scratchStorage"`
+	Mobile         *MobileBlockDTO   `json:"mobile,omitempty"`
 }
 
 type UploadResponse struct {

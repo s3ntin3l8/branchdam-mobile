@@ -258,6 +258,46 @@ object EngineHolder {
         }
     }
 
+    /**
+     * Reads the phone's storage, battery and connection for the core's
+     * telemetry. Set by [BranchDamApplication]; null in unit tests.
+     */
+    @Volatile
+    var deviceStateProvider: (() -> DeviceState?)? = null
+
+    /**
+     * Hands the core the current device figures, so the telemetry it sends
+     * at the end of a sync cycle (or from [reportTelemetry]) carries them.
+     * Best effort: a failure is logged and never reaches the caller.
+     */
+    private fun pushDeviceState() {
+        try {
+            val s = deviceStateProvider?.invoke() ?: return
+            Branchdam.bindingSetDeviceState(
+                s.platform, s.deviceName, s.totalBytes, s.freeBytes,
+                s.batteryLevel.toLong(), s.isCharging, s.networkType,
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "pushDeviceState failed: $t")
+        }
+    }
+
+    /**
+     * Sends telemetry outside a sync cycle; the core sends at most one per
+     * 15 minutes. Blocks the calling thread; call it off the main thread.
+     */
+    fun reportTelemetry() {
+        if (!nativeAvailable.get() || !isInitialized) return
+        try {
+            syncExecutor.submit(Callable {
+                pushDeviceState()
+                Branchdam.bindingReportTelemetry()
+            }).get()
+        } catch (t: Throwable) {
+            Log.w(TAG, "reportTelemetry failed: $t")
+        }
+    }
+
     fun syncBatch(timeoutSecs: Int = 120, batchSize: Int = 10): Boolean =
         syncBatchDetailed(timeoutSecs, batchSize) is SyncBatchOutcome.Success
 
@@ -277,6 +317,7 @@ object EngineHolder {
     fun syncBatchDetailed(timeoutSecs: Int = 120, batchSize: Int = 10): SyncBatchOutcome {
         if (!nativeAvailable.get()) return SyncBatchOutcome.Failed(null, "native engine unavailable")
         val future = syncExecutor.submit(Callable {
+            pushDeviceState()
             Branchdam.bindingSyncBatch(timeoutSecs.toLong(), batchSize.toLong())
         })
         return try {

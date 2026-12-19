@@ -238,6 +238,30 @@ func BindingSyncBatchWithRetry(timeoutSecs, batchSize, retryBackoffSecs, maxRetr
 	return fmt.Sprintf("%d,%d", res.Uploaded, res.EventsSent), nil
 }
 
+// BindingSetDeviceState hands the engine the phone's storage, battery and
+// connection figures (networkType: "wifi", "cellular" or "none") for the
+// telemetry BindingSyncBatch sends at the end of each cycle. Call it before
+// each sync. See Engine.SetDeviceState.
+func BindingSetDeviceState(platform, deviceName string, totalBytes, freeBytes, batteryLevel int64, isCharging bool, networkType string) error {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return err
+	}
+	defer release()
+	return e.SetDeviceState(platform, deviceName, totalBytes, freeBytes, batteryLevel, isCharging, networkType)
+}
+
+// BindingReportTelemetry sends telemetry outside a sync cycle, at most once
+// per 15 minutes. A failed send is logged, not returned.
+func BindingReportTelemetry() error {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return err
+	}
+	defer release()
+	return e.ReportTelemetry()
+}
+
 // BindingIsMediaOffloaded returns the offload flag. On error returns false
 // (fail-closed: shell refuses to delete).
 func BindingIsMediaOffloaded(localID string) (bool, error) {

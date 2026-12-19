@@ -56,7 +56,11 @@ open class BranchDamApplication : Application(), ImageLoaderFactory {
         Thread({
             // Before the engine opens, so it can store a rotated API key.
             EngineKeyStore.install(this)
+            EngineHolder.deviceStateProvider = { DeviceStateReader.read(this) }
             initCoreEngine(dbFile.absolutePath)
+            // App start counts as activity outside a sync cycle; the core
+            // sends at most one telemetry report per 15 minutes.
+            EngineHolder.reportTelemetry()
         }, "EngineInit").apply {
             isDaemon = true
             start()
