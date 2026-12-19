@@ -1488,6 +1488,87 @@ class GalleryViewModelTest {
         assertEquals(2L, banner.totalBytes)
     }
 
+    private fun collectionFolderItem(id: Long, folder: String, status: String = "NOT_ENQUEUED") =
+        statusItem(id, berlinMillis(8, 11), status).let {
+            it.copy(primaryMediaItem = it.primaryMediaItem.copy(folderName = folder))
+        }
+
+    @Test
+    fun testBannerAndUploadHonorGalleryFolderFilter() = runTest(testDispatcher) {
+        val viewModel = freshViewModel()
+        val uris = (1L..3L).associateWith { Uri.parse("content://media/external/images/media/$it") }
+        val context = contextWithMockResolver(uris.values.associateWith { "BYTES".toByteArray() })
+        val enqueued = mutableListOf<String>()
+        var nextId = 10L
+        GalleryViewModel.enqueueMedia = { _, _, _, localId, _ -> enqueued += localId; nextId++ }
+        fun item(id: Long, folder: String) = collectionFolderItem(id, folder).let {
+            it.copy(primaryMediaItem = it.primaryMediaItem.copy(contentUri = uris.getValue(id).toString()))
+        }
+        viewModel.setItemsForTesting(listOf(item(1L, "Camera"), item(2L, "WhatsApp Images"), item(3L, "Screenshots")))
+        viewModel.selectCollection(collection())
+        viewModel.toggleFolder("Camera")
+        advanceUntilIdle()
+
+        val banner = viewModel.collectionBanner.value!!
+        assertEquals(setOf(1L), banner.missing.map { it.mediaItem.id }.toSet())
+        assertEquals(listOf("Camera"), banner.folders)
+
+        var count = -1
+        viewModel.uploadCollectionMissing(context) { count = it }
+        advanceUntilIdle()
+        assertEquals(1, count)
+        assertEquals(listOf(uris.getValue(1L).toString()), enqueued)
+    }
+
+    @Test
+    fun testBannerWithoutFolderChipKeepsSettingsFolders() = runTest(testDispatcher) {
+        galleryPrefs().edit().clear().commit()
+        GalleryFolderPrefs.write(
+            galleryPrefs(),
+            com.branchdam.mobile.ui.settings.GalleryFolderSelection(folders = setOf("Camera"), noneSelected = false),
+        )
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        viewModel.setItemsForTesting(
+            listOf(collectionFolderItem(1L, "Camera"), collectionFolderItem(2L, "WhatsApp Images"), collectionFolderItem(3L, "Screenshots"))
+        )
+        viewModel.selectCollection(collection())
+        advanceUntilIdle()
+        val banner = viewModel.collectionBanner.value!!
+        assertEquals(setOf(1L), banner.missing.map { it.mediaItem.id }.toSet())
+        assertTrue(banner.folders.isEmpty())
+    }
+
+    @Test
+    fun testBannerFolderChipMatchesCaseInsensitively() = runTest(testDispatcher) {
+        val viewModel = freshViewModel()
+        viewModel.setItemsForTesting(listOf(collectionFolderItem(1L, "Camera"), collectionFolderItem(2L, "WhatsApp Images")))
+        viewModel.selectCollection(collection())
+        viewModel.toggleFolder("camera")
+        advanceUntilIdle()
+        assertEquals(setOf(1L), viewModel.collectionBanner.value!!.missing.map { it.mediaItem.id }.toSet())
+    }
+
+    @Test
+    fun testConfirmTextNamesFolderFilter() = runTest(testDispatcher) {
+        val viewModel = freshViewModel()
+        viewModel.setItemsForTesting(listOf(collectionFolderItem(1L, "Camera"), collectionFolderItem(2L, "WhatsApp Images")))
+        viewModel.selectCollection(collection())
+        advanceUntilIdle()
+        val resources = ApplicationProvider.getApplicationContext<android.content.Context>().resources
+        val plain = com.branchdam.mobile.ui.gallery.collectionUploadConfirmText(
+            resources, viewModel.collectionBanner.value!!, "2 B",
+        )
+        assertFalse(plain.contains("Camera"))
+
+        viewModel.toggleFolder("Camera")
+        advanceUntilIdle()
+        val text = com.branchdam.mobile.ui.gallery.collectionUploadConfirmText(
+            resources, viewModel.collectionBanner.value!!, "1 B",
+        )
+        assertEquals("Upload 1 item (1 B) from Camera that is not backed up yet?", text)
+    }
+
     @Test
     fun testUploadCollectionMissingUploadsExactlyTheBannerItems() = runTest(testDispatcher) {
         val viewModel = freshViewModel()

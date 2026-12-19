@@ -83,6 +83,8 @@ data class CollectionBanner(
     val range: GalleryDateRange,
     /** Items in range that are NOT_ENQUEUED or FAILED. */
     val missing: List<GalleryItem>,
+    /** The Gallery's selected folders the list was narrowed to; empty when none. */
+    val folders: List<String> = emptyList(),
 ) {
     val count: Int get() = missing.size
     val totalBytes: Long

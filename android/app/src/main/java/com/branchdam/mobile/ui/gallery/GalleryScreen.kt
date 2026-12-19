@@ -201,14 +201,7 @@ fun GalleryScreen(
             onDismissRequest = { showUploadAllDialog = false },
             title = { Text(stringResource(R.string.gallery_collection_upload_all)) },
             text = {
-                Text(
-                    pluralStringResource(
-                        R.plurals.gallery_collection_upload_confirm,
-                        banner.count,
-                        banner.count,
-                        formatFileSize(banner.totalBytes),
-                    )
-                )
+                Text(collectionUploadConfirmText(context.resources, banner, formatFileSize(banner.totalBytes)))
             },
             confirmButton = {
                 Button(onClick = {
@@ -975,3 +968,14 @@ private fun LimitedMediaAccessBanner(
         }
     }
 }
+
+/** Confirm text for "Upload all"; names the Gallery's folder filter when one is active. */
+internal fun collectionUploadConfirmText(resources: android.content.res.Resources, banner: CollectionBanner, size: String): String =
+    if (banner.folders.isEmpty()) {
+        resources.getQuantityString(R.plurals.gallery_collection_upload_confirm, banner.count, banner.count, size)
+    } else {
+        resources.getQuantityString(
+            R.plurals.gallery_collection_upload_confirm_folders, banner.count, banner.count, size,
+            banner.folders.joinToString(", "),
+        )
+    }
