@@ -929,8 +929,12 @@ type SafeSpaceCandidate struct {
 	NodeUUID   string
 	Blake3Hash string
 	Tier       string
-	IsVerified bool
-	IsEligible bool
+	// SizeBytes and ModifiedUnix are the item's current media-store state,
+	// read only by CheckSafeSpaceCandidatesWithState.
+	SizeBytes    int64
+	ModifiedUnix int64
+	IsVerified   bool
+	IsEligible   bool
 }
 
 // SafeSpaceVerdict is the engine's per-candidate verdict.
@@ -947,19 +951,41 @@ type SafeSpaceVerdict struct {
 // carry "VERIFIED_REQUIRED: <failing gate>" as their Reason; candidates
 // without a nodeUUID are reported as ineligible with a not-found reason.
 func (e *Engine) CheckSafeSpaceCandidates(candidates []SafeSpaceCandidate) ([]SafeSpaceVerdict, error) {
+	return e.checkSafeSpaceCandidates(candidates, false)
+}
+
+// CheckSafeSpaceCandidatesWithState is CheckSafeSpaceCandidates that also
+// runs the local gate: each candidate's SizeBytes and ModifiedUnix (the
+// shell's current media-store state) must match the baseline recorded at
+// enqueue, otherwise the verdict is ineligible with a local-changed or
+// no-local-baseline reason. Use it for listings that promise what a
+// reclaim would free.
+func (e *Engine) CheckSafeSpaceCandidatesWithState(candidates []SafeSpaceCandidate) ([]SafeSpaceVerdict, error) {
+	return e.checkSafeSpaceCandidates(candidates, true)
+}
+
+func (e *Engine) checkSafeSpaceCandidates(candidates []SafeSpaceCandidate, withState bool) ([]SafeSpaceVerdict, error) {
 	if err := e.requireOpen(); err != nil {
 		return nil, err
 	}
 	localIDs := make([]string, 0, len(candidates))
+	current := make(map[string]engine.LocalFileState, len(candidates))
 	for _, c := range candidates {
 		if c.LocalID == "" {
 			return nil, newError(CodeInvalidInput, "candidate LocalID is required")
 		}
 		localIDs = append(localIDs, c.LocalID)
+		current[c.LocalID] = engine.LocalFileState{SizeBytes: c.SizeBytes, ModifiedUnix: c.ModifiedUnix}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), reclaimTimeout)
 	defer cancel()
-	raw, err := e.engine.CheckSafeSpaceCandidates(ctx, localIDs)
+	var raw []engine.SafeSpaceCandidate
+	var err error
+	if withState {
+		raw, err = e.engine.CheckSafeSpaceCandidatesWithState(ctx, localIDs, current)
+	} else {
+		raw, err = e.engine.CheckSafeSpaceCandidates(ctx, localIDs)
+	}
 	if err != nil {
 		return nil, errToError(err)
 	}

@@ -2,6 +2,20 @@ package com.branchdam.mobile.ui.safespace
 
 import androidx.compose.animation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import coil.compose.AsyncImage
+import com.branchdam.mobile.triage.NotYetSafeReason
+import com.branchdam.mobile.triage.SafeSpaceGroup
+import com.branchdam.mobile.ui.buildAuditImageRequest
+import java.time.Month
+import java.time.format.TextStyle
+import java.util.Locale
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -117,6 +131,38 @@ fun SafeSpaceScreen(
                     }
                 }
 
+                if (!uiState.isLoading && uiState.groups.isNotEmpty()) {
+                    Text(
+                        text = stringResource(R.string.safespace_will_free),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    uiState.groups.forEach { group ->
+                        SafeSpaceGroupCard(
+                            group = group,
+                            selected = group.key in uiState.selectedKeys,
+                            enabled = !uiState.isReclaiming,
+                            onToggle = { viewModel.toggleGroup(group.key) },
+                        )
+                    }
+                }
+
+                if (!uiState.isLoading && uiState.notYetSafe.isNotEmpty()) {
+                    Text(
+                        text = stringResource(R.string.safespace_not_yet_safe_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    uiState.notYetSafe.forEach { (reason, count) ->
+                        Column {
+                            Text(
+                                text = "$count × " + stringResource(notYetSafeLabel(reason)),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
+
                 uiState.loadError?.let { error ->
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
@@ -179,7 +225,7 @@ fun SafeSpaceScreen(
             // Bottom Fixed Action Button
             Button(
                 onClick = { viewModel.reclaim() },
-                enabled = uiState.verifiedCount > 0 && !uiState.isReclaiming && !uiState.isLoading,
+                enabled = uiState.selectedKeys.isNotEmpty() && !uiState.isReclaiming && !uiState.isLoading,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
@@ -192,6 +238,77 @@ fun SafeSpaceScreen(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
+            }
+        }
+    }
+}
+
+private fun notYetSafeLabel(reason: NotYetSafeReason): Int = when (reason) {
+    NotYetSafeReason.NOT_VERIFIED -> R.string.safespace_reason_not_verified
+    NotYetSafeReason.NOT_ARCHIVE_COPY -> R.string.safespace_reason_not_archive_copy
+    NotYetSafeReason.TRASHED_ON_SERVER -> R.string.safespace_reason_trashed
+    NotYetSafeReason.CHANGED_ON_PHONE -> R.string.safespace_reason_changed
+    NotYetSafeReason.OTHER -> R.string.safespace_reason_other
+}
+
+@Composable
+private fun SafeSpaceGroupCard(
+    group: SafeSpaceGroup,
+    selected: Boolean,
+    enabled: Boolean,
+    onToggle: () -> Unit,
+) {
+    val context = LocalContext.current
+    val title = if (group.isUndated) {
+        stringResource(R.string.safespace_group_unknown_date)
+    } else {
+        Month.of(group.month).getDisplayName(TextStyle.FULL, Locale.getDefault()) + " " + group.year
+    }
+    val types = listOfNotNull(
+        group.photoCount.takeIf { it > 0 }?.let { quantityStringResource(R.plurals.safespace_group_photos, it, it) },
+        group.videoCount.takeIf { it > 0 }?.let { quantityStringResource(R.plurals.safespace_group_videos, it, it) },
+    ).joinToString(", ")
+    val sizeMb = group.bytes / (1024L * 1024L)
+    val sizeText = if (sizeMb == 0L && group.bytes > 0L) {
+        stringResource(R.string.safespace_under_one_megabyte)
+    } else {
+        stringResource(R.string.safespace_megabytes, sizeMb)
+    }
+    ElevatedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onToggle),
+        shape = MaterialTheme.shapes.medium,
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = selected, onCheckedChange = { onToggle() }, enabled = enabled)
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = stringResource(
+                            R.string.safespace_group_summary,
+                            types,
+                            sizeText,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(group.items.take(6), key = { it.contentUri }) { item ->
+                    AsyncImage(
+                        model = remember(item.contentUri) {
+                            buildAuditImageRequest(context, item.contentUri, item.displayName, item.mimeType)
+                        },
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(6.dp)),
+                    )
+                }
             }
         }
     }

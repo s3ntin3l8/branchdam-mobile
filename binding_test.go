@@ -348,6 +348,19 @@ func TestBindingOffloadAndReclaimAndLineage(t *testing.T) {
 	if len(parsedVerdicts) != 2 {
 		t.Fatalf("expected 2 verdicts in JSON array, got %d", len(parsedVerdicts))
 	}
+
+	withState, err := BindingCheckSafeSpaceCandidatesWithState(
+		`[{"localId":"loc-1","sizeBytes":10,"modifiedUnix":20},{"localId":"loc-2"}]`)
+	if err != nil {
+		t.Fatalf("BindingCheckSafeSpaceCandidatesWithState failed: %v", err)
+	}
+	var stateVerdicts []SafeSpaceVerdict
+	if err := json.Unmarshal([]byte(withState), &stateVerdicts); err != nil || len(stateVerdicts) != 2 {
+		t.Fatalf("expected 2 verdicts, got %q: %v", withState, err)
+	}
+	if _, err := BindingCheckSafeSpaceCandidatesWithState("not json"); err == nil {
+		t.Fatal("expected an error for malformed states JSON")
+	}
 }
 
 func TestBindingGetServerAssets(t *testing.T) {

@@ -741,22 +741,33 @@ object EngineHolder {
     }
 
     /**
-     * Asks the engine which of [localIDs] are safe to reclaim. The engine
+     * Asks the engine which of [candidates] (local ID plus current media-store state) are safe to reclaim. The engine
      * looks up each local ID's node UUID, batches the server's
      * node-status calls and applies the same reclaim gate as
      * [reclaimSafeSpace] (verified, Tier-3 master, live). Returns null
      * when the engine is unavailable or the server could not be asked, so
      * the caller can tell "nothing eligible" from "couldn't check".
      */
-    fun checkSafeSpaceCandidates(localIDs: List<String>): List<com.branchdam.mobile.triage.SafeSpaceVerdict>? {
-        if (localIDs.isEmpty()) return emptyList()
+    fun checkSafeSpaceCandidates(
+        candidates: List<Pair<String, com.branchdam.mobile.triage.LocalFileState>>,
+    ): List<com.branchdam.mobile.triage.SafeSpaceVerdict>? {
+        if (candidates.isEmpty()) return emptyList()
         if (!nativeAvailable.get() || !isInitialized) return null
         return try {
             // The binding takes a comma-separated list; chunk it so one
             // call never carries an unbounded string across JNI.
-            localIDs.chunked(SAFE_SPACE_CHECK_CHUNK).flatMap { chunk ->
+            candidates.chunked(SAFE_SPACE_CHECK_CHUNK).flatMap { chunk ->
+                val states = org.json.JSONArray()
+                for ((id, state) in chunk) {
+                    states.put(
+                        org.json.JSONObject()
+                            .put("localId", id)
+                            .put("sizeBytes", state.sizeBytes)
+                            .put("modifiedUnix", state.modifiedUnix),
+                    )
+                }
                 val json = queryExecutor.submit(Callable {
-                    Branchdam.bindingCheckSafeSpaceCandidates(chunk.joinToString(","))
+                    Branchdam.bindingCheckSafeSpaceCandidatesWithState(states.toString())
                 }).get()
                 com.branchdam.mobile.triage.parseSafeSpaceVerdicts(json)
             }

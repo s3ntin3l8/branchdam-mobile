@@ -87,14 +87,19 @@ object SafeSpaceManager {
     }
 
     /**
-     * True when [reason] is one of the core's local reclaim gates rather
-     * than a server-side refusal. The core reports them inside its error
+     * True when [reason] is one of the core's local reclaim gates, or a local
+     * DB failure (state lookup, flag write), rather than a server-side refusal. The core reports them inside its error
      * message ("... reclaim ineligible: local-changed: ..."), so the text
      * after that prefix is matched; a bare reason matches too.
      */
     internal fun isLocalGateReason(reason: String): Boolean {
         val gate = reason.substringAfter("reclaim ineligible: ")
-        return gate.startsWith("local-changed") || gate.startsWith("no-local-baseline")
+        return gate.startsWith("local-changed") ||
+            gate.startsWith("no-local-baseline") ||
+            // A local DB read failure surfaces as "reclaim transient: local read failed: local state lookup: ...".
+            reason.contains("local state lookup") ||
+            // A local flag-write failure surfaces as "reclaim transient: local flag set failed: ...".
+            reason.contains("local flag set failed")
     }
 
     /**
