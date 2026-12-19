@@ -1567,6 +1567,37 @@ func (e *Engine) CheckSafeSpaceCandidates(ctx context.Context, localIDs []string
 	return candidates, nil
 }
 
+// CheckSafeSpaceCandidatesWithState is CheckSafeSpaceCandidates plus the
+// local gate SafeSpaceReclaim ends with: an item the server accepts is
+// still ineligible when its current media-store state (current, keyed by
+// localID; a missing key counts as unknown) does not match the baseline
+// recorded at enqueue. The batch verdict then agrees with what a reclaim
+// would do, so a listing built from it never offers an item the reclaim
+// would refuse.
+func (e *Engine) CheckSafeSpaceCandidatesWithState(ctx context.Context, localIDs []string, current map[string]LocalFileState) ([]SafeSpaceCandidate, error) {
+	candidates, err := e.CheckSafeSpaceCandidates(ctx, localIDs)
+	if err != nil {
+		return nil, err
+	}
+	for i := range candidates {
+		c := &candidates[i]
+		if !c.IsEligible {
+			continue
+		}
+		state, err := e.q.GetMediaByLocalID(c.LocalID)
+		if err != nil || state == nil {
+			c.IsEligible = false
+			c.Reason = "localID not found in local state"
+			continue
+		}
+		if reason := localChangedReason(state, current[c.LocalID]); reason != "" {
+			c.IsEligible = false
+			c.Reason = reason
+		}
+	}
+	return candidates, nil
+}
+
 // SafeSpaceReclaim marks an asset as intentionally offloaded to suppress
 // trashing deletion events. B.2.7: this is the engine-owned atomic
 // reclaim — the server is re-queried to confirm the node is found,

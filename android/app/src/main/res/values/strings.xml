@@ -447,6 +447,7 @@
     <!-- Safe Space -->
     <string name="safespace_title">Safe Space Storage</string>
     <string name="safespace_megabytes">%1$d MB</string>
+    <string name="safespace_under_one_megabyte">&lt;1 MB</string>
     <string name="safespace_checking">Checking archive status…</string>
     <string name="safespace_optimizing">Optimizing storage…</string>
     <string name="safespace_free_up">Free Up %1$d MB</string>

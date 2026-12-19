@@ -269,6 +269,11 @@ private fun SafeSpaceGroupCard(
         group.videoCount.takeIf { it > 0 }?.let { quantityStringResource(R.plurals.safespace_group_videos, it, it) },
     ).joinToString(", ")
     val sizeMb = group.bytes / (1024L * 1024L)
+    val sizeText = if (sizeMb == 0L && group.bytes > 0L) {
+        stringResource(R.string.safespace_under_one_megabyte)
+    } else {
+        stringResource(R.string.safespace_megabytes, sizeMb)
+    }
     ElevatedCard(
         modifier = Modifier
             .fillMaxWidth()
@@ -284,7 +289,7 @@ private fun SafeSpaceGroupCard(
                         text = stringResource(
                             R.string.safespace_group_summary,
                             types,
-                            stringResource(R.string.safespace_megabytes, sizeMb),
+                            sizeText,
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

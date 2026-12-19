@@ -355,6 +355,44 @@ func BindingCheckSafeSpaceCandidates(localIDs string) (string, error) {
 	return string(b), nil
 }
 
+// BindingCheckSafeSpaceCandidatesWithState is BindingCheckSafeSpaceCandidates
+// plus the local gate. states is a JSON array of
+// {"localId":..., "sizeBytes":..., "modifiedUnix":...}: the shell's current
+// media-store state for each item. An item whose state differs from the
+// baseline recorded at enqueue (or that has none) comes back ineligible with
+// a local-changed / no-local-baseline reason, as a reclaim would refuse it.
+func BindingCheckSafeSpaceCandidatesWithState(states string) (string, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	var in []struct {
+		LocalID      string `json:"localId"`
+		SizeBytes    int64  `json:"sizeBytes"`
+		ModifiedUnix int64  `json:"modifiedUnix"`
+	}
+	if strings.TrimSpace(states) == "" {
+		return "[]", nil
+	}
+	if err := json.Unmarshal([]byte(states), &in); err != nil {
+		return "", newError(CodeInvalidInput, "states is not valid JSON: %v", err)
+	}
+	candidates := make([]SafeSpaceCandidate, len(in))
+	for i, s := range in {
+		candidates[i] = SafeSpaceCandidate{LocalID: s.LocalID, SizeBytes: s.SizeBytes, ModifiedUnix: s.ModifiedUnix}
+	}
+	verdicts, checkErr := e.CheckSafeSpaceCandidatesWithState(candidates)
+	if checkErr != nil {
+		return "", checkErr
+	}
+	b, err := json.Marshal(verdicts)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
 // BindingGetServerAssets returns a JSON array of all server-backed media assets.
 func BindingGetServerAssets() (string, error) {
 	e, release, err := acquireBindingEngine()

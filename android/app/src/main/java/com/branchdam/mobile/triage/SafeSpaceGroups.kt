@@ -17,9 +17,6 @@ data class SafeSpaceGroup(
     val isUndated: Boolean get() = year == 0
 }
 
-private val MediaItem.isVideo: Boolean
-    get() = mimeType.startsWith("video/", ignoreCase = true)
-
 /** Groups [items] by the month they were taken (else added), newest month first; undated items last. */
 fun groupSafeSpaceByMonth(items: List<MediaItem>, zone: ZoneId = ZoneId.systemDefault()): List<SafeSpaceGroup> {
     val byKey = LinkedHashMap<String, MutableList<MediaItem>>()

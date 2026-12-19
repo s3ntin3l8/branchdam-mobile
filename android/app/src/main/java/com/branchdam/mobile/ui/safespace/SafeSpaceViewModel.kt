@@ -15,6 +15,7 @@ import com.branchdam.mobile.triage.NotYetSafeReason
 import com.branchdam.mobile.triage.SafeSpaceGroup
 import com.branchdam.mobile.triage.bucketNotYetSafe
 import com.branchdam.mobile.triage.groupSafeSpaceByMonth
+import com.branchdam.mobile.triage.queryLocalFileState
 import com.branchdam.mobile.triage.reclaimCandidateItems
 import com.branchdam.mobile.triage.selectedBytes
 import com.branchdam.mobile.triage.selectedItems
@@ -36,7 +37,7 @@ data class SafeSpaceUiState(
     val selectedKeys: Set<String> = emptySet(),
     /** Items not yet safe to free, by the engine's reason. */
     val notYetSafe: Map<NotYetSafeReason, Int> = emptyMap(),
-    /** Items verified on a live Tier-3 master, ready to reclaim. */
+    /** Items in the selected groups: verified on a live Tier-3 master, ready to reclaim. */
     val verifiedCount: Int = 0,
     /** Backed-up items checked against the server. */
     val checkedCount: Int = 0,
@@ -71,7 +72,11 @@ class SafeSpaceViewModel(application: Application) : AndroidViewModel(applicatio
                 MediaScanner.queryRecentVideos(context, limit = 0)
             val candidates = reclaimCandidateItems(allItems, EngineHolder.getAllMediaStatuses())
 
-            val verdicts = EngineHolder.checkSafeSpaceCandidates(candidates.map { it.contentUri })
+            // The batch check also runs the engine's local gate, so an item whose bytes
+            // changed since upload (or that has no baseline) is not offered as freeable.
+            val verdicts = EngineHolder.checkSafeSpaceCandidates(
+                candidates.map { it.contentUri to queryLocalFileState(context, it.contentUri) },
+            )
             if (verdicts == null) {
                 _uiState.update {
                     it.copy(
@@ -112,7 +117,11 @@ class SafeSpaceViewModel(application: Application) : AndroidViewModel(applicatio
     fun toggleGroup(key: String) {
         _uiState.update {
             val keys = if (key in it.selectedKeys) it.selectedKeys - key else it.selectedKeys + key
-            it.copy(selectedKeys = keys, reclaimableBytes = selectedBytes(it.groups, keys))
+            it.copy(
+                selectedKeys = keys,
+                reclaimableBytes = selectedBytes(it.groups, keys),
+                verifiedCount = selectedItems(it.groups, keys).size,
+            )
         }
     }
 
