@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import Photos
 
@@ -101,40 +102,15 @@ extension ServerAssetItem {
     fileprivate var gridID: String { "\(nodeUuid)_\(localId)_\(blake3Hash)" }
 }
 
-/// The PhotoKit thumbnail of an on-device asset, else a cloud placeholder.
-@MainActor
-struct ServerAssetPreview: View {
-    let item: ServerAssetItem
-    var contentMode: ContentMode = .fill
-    @State private var image: UIImage?
+/// Where `ServerAssetPreview` gets its images. Tests swap both.
+struct ServerAssetImages: Sendable {
+    var server: ServerThumbnailFetching = BranchDamCoreBridge.shared
+    var local: @Sendable (_ assetID: String) async -> UIImage? = { await ServerAssetImages.photoKit(assetID: $0) }
 
-    var body: some View {
-        Group {
-            if let image, item.thumbnailAssetID != nil {
-                Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: contentMode)
-            } else {
-                VStack(spacing: 4) {
-                    Image(systemName: "cloud.fill")
-                        .font(.title)
-                        .foregroundColor(.accentColor)
-                    Text(item.filename)
-                        .font(.caption2)
-                        .lineLimit(1)
-                        .padding(.horizontal, 4)
-                }
-            }
-        }
-        .task(id: item.thumbnailAssetID) {
-            image = await Self.thumbnail(assetID: item.thumbnailAssetID)
-        }
-    }
-
-    private static func thumbnail(assetID: String?) async -> UIImage? {
+    private static func photoKit(assetID: String) async -> UIImage? {
         // Never prompt for library access from here.
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        guard let assetID, status == .authorized || status == .limited,
+        guard status == .authorized || status == .limited,
               let asset = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil).firstObject else {
             return nil
         }
@@ -152,6 +128,108 @@ struct ServerAssetPreview: View {
                 continuation.resume(returning: image)
             }
         }
+    }
+
+    /// The image at `url`, decoded no larger than it takes to fill (or fit)
+    /// `pixelSize`.
+    static func downsample(_ url: URL, to pixelSize: CGSize, contentMode: ContentMode) async -> UIImage? {
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? CGFloat, width > 0,
+              let height = properties[kCGImagePropertyPixelHeight] as? CGFloat, height > 0 else {
+            return nil
+        }
+        let widthScale = pixelSize.width / width
+        let heightScale = pixelSize.height / height
+        let scale = contentMode == .fill ? max(widthScale, heightScale) : min(widthScale, heightScale)
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: (max(width, height) * min(scale, 1)).rounded(.up),
+        ] as CFDictionary
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options).map { UIImage(cgImage: $0) }
+    }
+}
+
+private struct ServerAssetImagesKey: EnvironmentKey {
+    static let defaultValue = ServerAssetImages()
+}
+
+extension EnvironmentValues {
+    var serverAssetImages: ServerAssetImages {
+        get { self[ServerAssetImagesKey.self] }
+        set { self[ServerAssetImagesKey.self] = newValue }
+    }
+}
+
+/// The PhotoKit thumbnail of an on-device asset, else the server's, else a
+/// cloud placeholder. Fills the size it is given.
+@MainActor
+struct ServerAssetPreview: View {
+    let item: ServerAssetItem
+    var contentMode: ContentMode = .fill
+    @Environment(\.serverAssetImages) private var images
+    @Environment(\.displayScale) private var displayScale
+    @State private var image: UIImage?
+
+    private struct Request: Equatable {
+        let assetID: String?
+        let nodeUuid: String
+        let pixelWidth: CGFloat
+        let pixelHeight: CGFloat
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            content
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                // Cancelled when the view disappears.
+                .task(id: Request(
+                    assetID: item.thumbnailAssetID,
+                    nodeUuid: item.nodeUuid,
+                    pixelWidth: (geometry.size.width * displayScale).rounded(.up),
+                    pixelHeight: (geometry.size.height * displayScale).rounded(.up)
+                )) {
+                    let size = CGSize(
+                        width: geometry.size.width * displayScale,
+                        height: geometry.size.height * displayScale
+                    )
+                    let loaded = await load(pixelSize: size)
+                    if !Task.isCancelled { image = loaded }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let image {
+            Image(uiImage: image)
+                .resizable()
+                .aspectRatio(contentMode: contentMode)
+        } else {
+            VStack(spacing: 4) {
+                Image(systemName: "cloud.fill")
+                    .font(.title)
+                    .foregroundColor(.accentColor)
+                Text(item.filename)
+                    .font(.caption2)
+                    .lineLimit(1)
+                    .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    private func load(pixelSize: CGSize) async -> UIImage? {
+        if let assetID = item.thumbnailAssetID {
+            return await images.local(assetID)
+        }
+        guard pixelSize.width > 0, pixelSize.height > 0,
+              let url = try? await images.server.fetchServerThumbnail(nodeUuid: item.nodeUuid) else {
+            return nil
+        }
+        return await ServerAssetImages.downsample(url, to: pixelSize, contentMode: contentMode)
     }
 }
 
