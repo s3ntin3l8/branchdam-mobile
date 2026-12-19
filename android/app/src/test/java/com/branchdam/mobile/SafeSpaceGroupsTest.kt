@@ -73,6 +73,7 @@ class SafeSpaceGroupsTest {
         assertEquals(NotYetSafeReason.CHANGED_ON_PHONE, c("VERIFIED_REQUIRED: hash-mismatch: server fullHash differs from local hash"))
         assertEquals(NotYetSafeReason.CHANGED_ON_PHONE, c("branchdam: VERIFIED_REQUIRED: reclaim ineligible: local-changed: size 1 differs from 2"))
         assertEquals(NotYetSafeReason.CHANGED_ON_PHONE, c("VERIFIED_REQUIRED: no-local-hash: none"))
+        assertEquals(NotYetSafeReason.CHANGED_ON_PHONE, c("local state lookup: sql: database is closed"))
         assertEquals(NotYetSafeReason.OTHER, c("VERIFIED_REQUIRED: something new"))
     }
 

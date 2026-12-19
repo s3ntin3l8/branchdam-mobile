@@ -1565,3 +1565,37 @@ func TestCheckSafeSpaceCandidatesWithState_AgreesWithReclaim(t *testing.T) {
 		})
 	}
 }
+
+// TestCheckSafeSpaceCandidatesWithState_LocalReadErrorIsDistinct: a local
+// SQLite read failure (not "no rows") keeps the item and says so, instead of
+// reporting it as not found. The queue is closed while the node-status
+// request is in flight so the first lookup succeeds and the second fails.
+func TestCheckSafeSpaceCandidatesWithState_LocalReadErrorIsDistinct(t *testing.T) {
+	const b3 = "a3ce4343025b0f98877e30d01847e2a882607401dd97d5f173fbec1d2f9fffa4" // pragma: allowlist secret
+	const nodeUUID = "node-489"
+	const localID = "content://media/external/images/media/490"
+	q, err := queue.Open(filepath.Join(t.TempDir(), "readerr.db"))
+	if err != nil {
+		t.Fatalf("open queue: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = q.Close()
+		_ = json.NewEncoder(w).Encode(client.NodeStatusResponse{Statuses: []client.NodeStatusItem{{
+			NodeUUID: nodeUUID, Found: true, Verified: true,
+			Tier: ReclaimTier, LifecycleState: "ACTIVE", FullHash: b3,
+		}}})
+	}))
+	defer srv.Close()
+	eng := New(q, client.New(client.Config{BaseURL: srv.URL, APIKey: "k", AgentID: "a"}))
+	if err := q.RecordLocalMediaWithBaseline(localID, nodeUUID, b3, "ACTIVE", 4096, 1700000000); err != nil {
+		t.Fatalf("RecordLocalMediaWithBaseline: %v", err)
+	}
+	cands, err := eng.CheckSafeSpaceCandidatesWithState(context.Background(), []string{localID},
+		map[string]LocalFileState{localID: {SizeBytes: 4096, ModifiedUnix: 1700000000}})
+	if err != nil || len(cands) != 1 {
+		t.Fatalf("CheckSafeSpaceCandidatesWithState: %v, %d candidates", err, len(cands))
+	}
+	if cands[0].IsEligible || !strings.HasPrefix(cands[0].Reason, "local state lookup: ") {
+		t.Fatalf("want ineligible with a local state lookup reason, got %+v", cands[0])
+	}
+}

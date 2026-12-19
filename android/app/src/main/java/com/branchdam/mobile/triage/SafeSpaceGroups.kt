@@ -87,6 +87,7 @@ fun classifyNotYetSafe(reason: String?): NotYetSafeReason {
         text.startsWith("local-changed") ||
             text.startsWith("no-local-baseline") ||
             text.startsWith("no-local-hash") ||
+            text.startsWith("local state lookup") ||
             text.startsWith("hash-mismatch") -> NotYetSafeReason.CHANGED_ON_PHONE
         else -> NotYetSafeReason.OTHER
     }
