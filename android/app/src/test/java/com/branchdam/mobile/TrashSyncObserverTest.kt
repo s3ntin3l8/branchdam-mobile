@@ -152,6 +152,26 @@ class TrashSyncObserverTest {
     }
 
     @Test
+    fun testItemRemovedForAServerRemovalSendsNoDeleteEvent() {
+        val store = ProcessedTrashStore(prefs)
+        val removed = trashed(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 6)
+        val other = trashed(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 7)
+        val enqueued = mutableListOf<String>()
+
+        val count = TrashSyncObserver.processNewlyTrashed(
+            items = listOf(removed, other),
+            processed = store,
+            isOffloaded = { false },
+            isRemovedByServer = { it == removed.contentUri },
+            enqueueDelete = { enqueued += it; true },
+        )
+
+        assertEquals(1, count)
+        assertEquals(listOf(other.contentUri), enqueued)
+        assertTrue("recorded so it is not asked again", removed.contentUri in store)
+    }
+
+    @Test
     fun testStoreDropsEntriesThatLeftTheBin() {
         val store = ProcessedTrashStore(prefs)
         store.add("content://a/1")

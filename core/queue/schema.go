@@ -104,4 +104,26 @@ CREATE TABLE IF NOT EXISTS device_state (
     key                 TEXT    PRIMARY KEY,
     value_unix          INTEGER NOT NULL DEFAULT 0
 );
+
+-- server_removal holds a removal the server queued for this device after an
+-- "everywhere" trash (branchDAM#1261). removal_id is the server's id. local_id
+-- is the phone item the node maps to ('' when none: result is then
+-- 'not_found' from the start). result is '' while the user has not decided,
+-- else removed / declined / not_found / kept_modified; acked is 1 once the
+-- server has been told. A 'removed' row is kept after its ack so the delete
+-- it caused is never reported back (no EVENT_NODE_DELETED echo).
+CREATE TABLE IF NOT EXISTS server_removal (
+    removal_id          INTEGER PRIMARY KEY,
+    node_uuid           TEXT    NOT NULL DEFAULT '',
+    local_id            TEXT    NOT NULL DEFAULT '',
+    file_name           TEXT    NOT NULL DEFAULT '',
+    trashed_at_unix     INTEGER NOT NULL DEFAULT 0,
+    result              TEXT    NOT NULL DEFAULT '',
+    acked               INTEGER NOT NULL DEFAULT 0,
+    created_at_unix     INTEGER NOT NULL,
+    updated_at_unix     INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_server_removal_local_id
+ON server_removal(local_id);
 `

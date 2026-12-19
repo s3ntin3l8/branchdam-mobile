@@ -1,0 +1,266 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"testing"
+
+	"github.com/s3ntin3l8/branchdam-mobile/core/client"
+	"github.com/s3ntin3l8/branchdam-mobile/core/queue"
+)
+
+// removalServer is a fake server: a mutable list of pending removals served
+// two to a page, a handshake carrying pendingRemovalsCount, and every ack
+// recorded.
+type removalServer struct {
+	mu      sync.Mutex
+	pending []client.Removal
+	acks    []client.RemovalResult
+	lists   int
+}
+
+func (s *removalServer) handler(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch r.URL.Path {
+	case "/api/v1/agent/handshake":
+		n := int64(len(s.pending))
+		_ = json.NewEncoder(w).Encode(client.HandshakeResponse{OK: true, PendingRemovalsCount: &n})
+	case "/api/v1/agent/removals":
+		s.lists++
+		start := 0
+		if c := r.URL.Query().Get("cursor"); c != "" {
+			start, _ = strconv.Atoi(c)
+		}
+		end := min(start+2, len(s.pending))
+		page := client.RemovalList{Items: append([]client.Removal{}, s.pending[start:end]...)}
+		if end < len(s.pending) {
+			page.NextCursor = strconv.Itoa(end)
+		}
+		_ = json.NewEncoder(w).Encode(page)
+	case "/api/v1/agent/removals/ack":
+		var body client.RemovalAck
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		s.acks = append(s.acks, body.Results...)
+		_, _ = w.Write([]byte(`{"recorded":1,"ignored":[]}`))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (s *removalServer) setPending(p []client.Removal) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pending = p
+}
+
+func (s *removalServer) ackMap() map[int64]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := map[int64]string{}
+	for _, a := range s.acks {
+		m[a.ID] = a.Result
+	}
+	return m
+}
+
+func newRemovalEngine(t *testing.T, s *removalServer) (*Engine, *queue.Queue, *client.Client) {
+	t.Helper()
+	q, err := queue.Open(filepath.Join(t.TempDir(), "q.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = q.Close() })
+	srv := httptest.NewServer(http.HandlerFunc(s.handler))
+	t.Cleanup(srv.Close)
+	c := client.New(client.Config{BaseURL: srv.URL, AgentID: "a"})
+	return New(q, c), q, c
+}
+
+func syncRemovals(t *testing.T, eng *Engine, c *client.Client) {
+	t.Helper()
+	if _, err := c.Handshake(context.Background(), ""); err != nil {
+		t.Fatalf("handshake: %v", err)
+	}
+	if err := eng.SyncRemovals(context.Background()); err != nil {
+		t.Fatalf("SyncRemovals: %v", err)
+	}
+}
+
+func TestSyncRemovals_MapsToLocalItemsAndAcksUnknownNotFound(t *testing.T) {
+	s := &removalServer{}
+	eng, q, c := newRemovalEngine(t, s)
+	_ = q.RecordLocalMedia("content://media/1", "n1", "h1", "ACTIVE")
+	_ = q.RecordLocalMedia("content://media/2", "n2", "h2", "ACTIVE")
+	_ = q.RecordLocalMedia("content://media/3", "n3", "h3", "ACTIVE")
+	_ = q.SetMediaOffloaded("content://media/3", true)
+	s.setPending([]client.Removal{
+		{ID: 1, NodeUUID: "n1", FileName: "a.jpg", TrashedAt: 100},
+		{ID: 2, NodeUUID: "unknown", FileName: "b.jpg", TrashedAt: 101},
+		{ID: 3, NodeUUID: "n2", FileName: "c.jpg", TrashedAt: 102},
+		{ID: 4, NodeUUID: "n3", FileName: "d.jpg", TrashedAt: 103}, // reclaimed: no local copy
+	})
+
+	syncRemovals(t, eng, c)
+
+	if s.lists != 2 {
+		t.Errorf("list requests = %d, want 2 pages", s.lists)
+	}
+	pending, err := eng.GetPendingRemovals()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 2 || pending[0].ID != 1 || pending[0].LocalID != "content://media/1" ||
+		pending[0].FileName != "a.jpg" || pending[1].ID != 3 || pending[1].LocalID != "content://media/2" {
+		t.Fatalf("pending = %+v, want removals 1 and 3 mapped to their local items", pending)
+	}
+	acks := s.ackMap()
+	if len(acks) != 2 || acks[2] != "not_found" || acks[4] != "not_found" {
+		t.Errorf("acks = %v, want removals 2 and 4 acked not_found, nothing else", acks)
+	}
+	if got, _ := q.GetServerStates(); got["content://media/1"] != "trashed" {
+		t.Errorf("server states = %v, want the removal's item shown as trashed", got)
+	}
+	// Syncing again does not ack or add anything.
+	syncRemovals(t, eng, c)
+	if again, _ := eng.GetPendingRemovals(); len(again) != 2 || len(s.ackMap()) != 2 {
+		t.Errorf("second sync changed state: pending %v acks %v", again, s.ackMap())
+	}
+}
+
+func TestSyncRemovals_CancelledRemovalIsDropped(t *testing.T) {
+	s := &removalServer{}
+	eng, q, c := newRemovalEngine(t, s)
+	_ = q.RecordLocalMedia("l1", "n1", "h1", "ACTIVE")
+	_ = q.RecordLocalMedia("l2", "n2", "h2", "ACTIVE")
+	s.setPending([]client.Removal{{ID: 1, NodeUUID: "n1"}, {ID: 2, NodeUUID: "n2"}})
+	syncRemovals(t, eng, c)
+
+	// The server restored removal 1 before any ack; 2 is still pending.
+	s.setPending([]client.Removal{{ID: 2, NodeUUID: "n2"}})
+	syncRemovals(t, eng, c)
+	pending, _ := eng.GetPendingRemovals()
+	if len(pending) != 1 || pending[0].ID != 2 {
+		t.Fatalf("pending = %+v, want only removal 2", pending)
+	}
+	if got, _ := q.GetServerStates(); got["l1"] == "trashed" || got["l2"] != "trashed" {
+		t.Errorf("server states = %v, want the restored item l1 no longer trashed and l2 still trashed", got)
+	}
+
+	// All restored: the count is 0, and the stored removal is still dropped.
+	s.setPending(nil)
+	syncRemovals(t, eng, c)
+	if pending, _ = eng.GetPendingRemovals(); len(pending) != 0 {
+		t.Fatalf("pending = %+v, want none", pending)
+	}
+	if acks := s.ackMap(); len(acks) != 0 {
+		t.Errorf("acks = %v, want none: a cancelled removal is not acked", acks)
+	}
+}
+
+func TestSyncRemovals_NoRequestWithoutPendingCount(t *testing.T) {
+	s := &removalServer{}
+	eng, _, c := newRemovalEngine(t, s)
+	// No handshake yet: the count is unknown.
+	if err := eng.SyncRemovals(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// Known zero, nothing stored.
+	syncRemovals(t, eng, c)
+	if s.lists != 0 {
+		t.Errorf("list requests = %d, want 0", s.lists)
+	}
+}
+
+func TestRecordRemovalResults_AcksRemovedAndDeclined(t *testing.T) {
+	s := &removalServer{}
+	eng, q, c := newRemovalEngine(t, s)
+	_ = q.RecordLocalMedia("l1", "n1", "h1", "ACTIVE")
+	_ = q.RecordLocalMedia("l2", "n2", "h2", "ACTIVE")
+	s.setPending([]client.Removal{{ID: 1, NodeUUID: "n1"}, {ID: 2, NodeUUID: "n2"}})
+	syncRemovals(t, eng, c)
+
+	err := eng.RecordRemovalResults(context.Background(), map[int64]string{1: "removed", 2: "declined"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	acks := s.ackMap()
+	if len(acks) != 2 || acks[1] != "removed" || acks[2] != "declined" {
+		t.Fatalf("acks = %v, want 1 removed and 2 declined", acks)
+	}
+	if pending, _ := eng.GetPendingRemovals(); len(pending) != 0 {
+		t.Errorf("pending = %+v, want none after the decisions", pending)
+	}
+	if err := eng.RecordRemovalResults(context.Background(), map[int64]string{1: "bogus"}); err == nil {
+		t.Error("an unknown result was accepted")
+	}
+}
+
+func TestSyncRemovals_AckRetriedAfterFailure(t *testing.T) {
+	s := &removalServer{}
+	eng, q, c := newRemovalEngine(t, s)
+	_ = q.RecordLocalMedia("l1", "n1", "h1", "ACTIVE")
+	s.setPending([]client.Removal{{ID: 1, NodeUUID: "n1"}})
+	syncRemovals(t, eng, c)
+
+	// The answer is stored while the server is unreachable for the ack.
+	if _, err := q.RecordRemovalResults(map[int64]string{1: "removed"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.ackMap(); len(got) != 0 {
+		t.Fatalf("acks = %v before the ack was sent", got)
+	}
+	if err := eng.SyncRemovals(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.ackMap(); got[1] != "removed" {
+		t.Fatalf("acks = %v, want removal 1 acked removed by the next sync", got)
+	}
+}
+
+// A delete made because the server asked is never reported back.
+func TestSyncEvents_NoDeleteEventForServerRemoval(t *testing.T) {
+	eng, q, srv := newEventTestEngine(t)
+	const uri = "content://media/external/images/media/77"
+	recordMedia(t, q, uri, parentNodeUUID)
+	if _, err := q.SyncServerRemovals([]queue.RemovalIn{{ID: 9, NodeUUID: parentNodeUUID, FileName: "x.jpg"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.RecordRemovalResults(map[int64]string{9: "removed"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.MarkRemovalsAcked([]int64{9}); err != nil {
+		t.Fatal(err)
+	}
+	id := enqueueDelete(t, q, uri)
+
+	syncEvents(t, eng, 10)
+
+	if reqs := srv.sent(); len(reqs) != 0 {
+		t.Fatalf("server saw %d event(s) %+v, want none", len(reqs), reqs)
+	}
+	if got := eventRow(t, q, id).Status; got == queue.EventSent {
+		t.Errorf("status = %s, want the delete skipped, not sent", got)
+	}
+}
+
+// A kept ("declined") item still reports a later user delete.
+func TestSyncEvents_DeclinedRemovalStillReportsLaterDelete(t *testing.T) {
+	eng, q, srv := newEventTestEngine(t)
+	const uri = "content://media/external/images/media/78"
+	recordMedia(t, q, uri, parentNodeUUID)
+	_, _ = q.SyncServerRemovals([]queue.RemovalIn{{ID: 9, NodeUUID: parentNodeUUID}})
+	_, _ = q.RecordRemovalResults(map[int64]string{9: "declined"})
+	_ = q.MarkRemovalsAcked([]int64{9})
+	enqueueDelete(t, q, uri)
+
+	syncEvents(t, eng, 10)
+	if reqs := srv.sent(); len(reqs) != 1 {
+		t.Fatalf("server saw %d event(s), want 1", len(reqs))
+	}
+}

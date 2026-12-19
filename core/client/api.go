@@ -34,6 +34,7 @@ func (c *Client) Handshake(ctx context.Context, lastProcessedEventUUID string) (
 	}
 	c.markHandshake()
 	c.recordTrashOnDeletion(resp.TrashOnDeviceDeletion)
+	c.recordPendingRemovals(resp.PendingRemovalsCount)
 	// A rotated key (branchDAM S13) is stored through the KeyStore,
 	// switched to and adopted right here; the confirming handshake's
 	// response replaces this one. See keyrotation.go.
@@ -659,4 +660,68 @@ func (c *Client) fetchThumbnailOnce(ctx context.Context, path, apiKey string, w 
 		}
 	}
 	return resp.StatusCode, true, nil
+}
+
+// MaxRemovalPageSize is the largest page the server's removal list accepts,
+// and the most results one ack takes.
+const MaxRemovalPageSize = 500
+
+// ListRemovalsPage calls GET /api/v1/agent/removals once: cursor is the
+// previous page's NextCursor ("" for the first), limit the page size (0 = the
+// server's default).
+func (c *Client) ListRemovalsPage(ctx context.Context, cursor string, limit int) (RemovalList, error) {
+	params := url.Values{}
+	if cursor != "" {
+		params.Set("cursor", cursor)
+	}
+	if limit > 0 {
+		params.Set("limit", strconv.Itoa(limit))
+	}
+	path := "/api/v1/agent/removals"
+	if q := params.Encode(); q != "" {
+		path += "?" + q
+	}
+	var out RemovalList
+	if err := c.doRequest(ctx, http.MethodGet, path, nil, nil, &out); err != nil {
+		return RemovalList{}, wrapCallError("list removals failed", err)
+	}
+	return out, nil
+}
+
+// maxRemovalPages bounds ListRemovals: 40 pages of MaxRemovalPageSize, so a
+// server that keeps handing out cursors cannot hold the call open.
+const maxRemovalPages = 40
+
+// ListRemovals returns every pending removal, following the cursor. A page
+// that fails fails the call: a partial list must never be taken for the
+// whole (the caller drops local rows the list no longer names).
+func (c *Client) ListRemovals(ctx context.Context) ([]Removal, error) {
+	var all []Removal
+	cursor := ""
+	for range maxRemovalPages {
+		page, err := c.ListRemovalsPage(ctx, cursor, MaxRemovalPageSize)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page.Items...)
+		if page.NextCursor == "" {
+			return all, nil
+		}
+		cursor = page.NextCursor
+	}
+	return nil, fmt.Errorf("list removals: more than %d pages", maxRemovalPages)
+}
+
+// AckRemovals calls POST /api/v1/agent/removals/ack with one result per
+// removal handled, in chunks of MaxRemovalPageSize. The server ignores ids
+// that are not this device's pending rows, so a repeated ack is harmless.
+func (c *Client) AckRemovals(ctx context.Context, results []RemovalResult) error {
+	for start := 0; start < len(results); start += MaxRemovalPageSize {
+		end := min(start+MaxRemovalPageSize, len(results))
+		body := RemovalAck{Results: results[start:end]}
+		if err := c.postJSON(ctx, "/api/v1/agent/removals/ack", body, nil); err != nil {
+			return wrapCallError("ack removals failed", err)
+		}
+	}
+	return nil
 }

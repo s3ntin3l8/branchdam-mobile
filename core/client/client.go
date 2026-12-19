@@ -51,6 +51,9 @@ type Client struct {
 	// trashOnDeletion is the latest handshake's trashOnDeviceDeletion:
 	// 0 unknown, 1 off, 2 on (TrashOnDeviceDeletion).
 	trashOnDeletion atomic.Int32
+	// pendingRemovals is the latest handshake's pendingRemovalsCount plus
+	// one: 0 unknown (no handshake yet, or a server without the field).
+	pendingRemovals atomic.Int64
 }
 
 func New(cfg Config) *Client {

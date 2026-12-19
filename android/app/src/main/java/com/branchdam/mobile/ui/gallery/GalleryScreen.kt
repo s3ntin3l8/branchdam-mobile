@@ -8,7 +8,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,6 +53,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
@@ -95,6 +101,15 @@ fun GalleryScreen(
     val selectedCollection by viewModel.selectedCollection.collectAsStateWithLifecycle()
     val collectionsState by viewModel.collectionsState.collectAsStateWithLifecycle()
     val collectionBanner by viewModel.collectionBanner.collectAsStateWithLifecycle()
+    val pendingRemovals by viewModel.pendingRemovals.collectAsStateWithLifecycle()
+    var showRemovalReviewRequested by rememberSaveable { mutableStateOf(false) }
+    val showRemovalReview = showRemovalReviewRequested && pendingRemovals.isNotEmpty()
+    LaunchedEffect(pendingRemovals.isEmpty()) {
+        if (pendingRemovals.isEmpty()) showRemovalReviewRequested = false
+    }
+    // A sync can store removals while this screen's ViewModel is alive on
+    // another tab; look again whenever the screen comes back.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshPendingRemovals() }
     var showUploadAllDialog by remember { mutableStateOf(false) }
     val activeFilterCount by viewModel.activeFilterCount.collectAsStateWithLifecycle()
     val noFoldersSelected by viewModel.noFoldersSelected.collectAsStateWithLifecycle()
@@ -219,6 +234,25 @@ fun GalleryScreen(
                     showTrashedUploadDialog = false
                     viewModel.uploadSelectedItems(context, includeTrashed = false, onComplete = enqueued)
                 }) { Text(stringResource(R.string.gallery_trashed_upload_skip)) }
+            },
+        )
+    }
+
+    if (showRemovalReview) {
+        PendingRemovalsReviewDialog(
+            items = pendingRemovals,
+            onDismiss = { showRemovalReviewRequested = false },
+            onConfirm = { removeIds ->
+                showRemovalReviewRequested = false
+                viewModel.removePendingFromPhone(context, removeIds) { removed ->
+                    if (removed > 0) {
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                context.resources.getQuantityString(R.plurals.gallery_removals_done, removed, removed),
+                            )
+                        }
+                    }
+                }
             },
         )
     }
@@ -463,6 +497,13 @@ fun GalleryScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            if (pendingRemovals.isNotEmpty()) {
+                PendingRemovalsBanner(
+                    count = pendingRemovals.size,
+                    onRemove = { viewModel.removePendingFromPhone(context, pendingRemovals.mapTo(HashSet()) { it.id }) },
+                    onReview = { showRemovalReviewRequested = true },
+                )
+            }
             val collection = selectedCollection
             if (collection != null) {
                 CollectionChip(collection = collection, onClear = { viewModel.setDateRange(null) })
@@ -638,6 +679,110 @@ private fun CollectionChip(collection: SelectedCollection, onClear: () -> Unit) 
             )
         },
         modifier = Modifier.padding(horizontal = 12.dp),
+    )
+}
+
+/** "Server trashed N photos. Remove from phone?" with Remove (all) and Review (pick per item). */
+@Composable
+private fun PendingRemovalsBanner(count: Int, onRemove: () -> Unit, onReview: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier.fillMaxWidth().testTag(PENDING_REMOVALS_BANNER_TAG),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = pluralStringResource(R.plurals.gallery_removals_banner, count, count),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onReview) { Text(stringResource(R.string.gallery_removals_review)) }
+            TextButton(onClick = onRemove) { Text(stringResource(R.string.gallery_removals_remove)) }
+        }
+    }
+}
+
+internal const val PENDING_REMOVALS_BANNER_TAG = "pending_removals_banner"
+
+/** The review list: a thumbnail and a keep/remove choice per item; everything starts as remove. */
+@Composable
+private fun PendingRemovalsReviewDialog(
+    items: List<PendingRemovalItem>,
+    onDismiss: () -> Unit,
+    onConfirm: (Set<Long>) -> Unit,
+) {
+    val context = LocalContext.current
+    val keep = remember { mutableStateListOf<Long>() }
+    val removeIds = items.map { it.id }.filter { it !in keep }.toSet()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.gallery_removals_review_title)) },
+        text = {
+            Column {
+                Text(
+                    stringResource(R.string.gallery_removals_review_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                    items(items, key = { it.id }) { item ->
+                        val removing = item.id !in keep
+                        val request = remember(item.contentUri) {
+                            ImageRequest.Builder(context)
+                                .data(Uri.parse(item.contentUri))
+                                .size(160, 160)
+                                .decoderFactory(VideoFrameDecoder.Factory())
+                                .build()
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AsyncImage(
+                                model = request,
+                                contentDescription = item.fileName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(56.dp),
+                            )
+                            Text(
+                                text = item.fileName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                            )
+                            FilterChip(
+                                selected = removing,
+                                onClick = { if (removing) keep.add(item.id) else keep.remove(item.id) },
+                                label = {
+                                    Text(
+                                        stringResource(
+                                            if (removing) R.string.gallery_removals_item_remove else R.string.gallery_removals_item_keep,
+                                        ),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(removeIds) }) {
+                Text(
+                    if (removeIds.isEmpty()) {
+                        stringResource(R.string.gallery_removals_keep_all)
+                    } else {
+                        pluralStringResource(R.plurals.gallery_removals_confirm, removeIds.size, removeIds.size)
+                    },
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.gallery_removals_cancel)) }
+        },
     )
 }
 

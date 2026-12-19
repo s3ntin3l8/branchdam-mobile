@@ -63,6 +63,7 @@ object TrashSyncObserver {
             processed = processed,
             isOffloaded = EngineHolder::isMediaOffloaded,
             isDownloadedCopy = EngineHolder::isDownloadedCopy,
+            isRemovedByServer = EngineHolder::isRemovedByServer,
             enqueueDelete = { uri -> EngineHolder.enqueueDeleteEvent(uri).isNotEmpty() },
         )
         // Prune entries that left the bin, but only from a complete view of
@@ -92,6 +93,7 @@ object TrashSyncObserver {
         processed: ProcessedTrashStore,
         isOffloaded: (String) -> Boolean,
         isDownloadedCopy: (String) -> Boolean = { false },
+        isRemovedByServer: (String) -> Boolean = { false },
         enqueueDelete: (String) -> Boolean,
     ): Int {
         var eventsEnqueued = 0
@@ -124,6 +126,14 @@ object TrashSyncObserver {
                     continue
                 }
                 if (downloaded) {
+                    handled.add(item.contentUri)
+                    continue
+                }
+
+                // Removed because the server trashed it everywhere and the
+                // user agreed: reporting the delete back would echo the
+                // server's own trash.
+                if (isRemovedByServer(item.contentUri)) {
                     handled.add(item.contentUri)
                     continue
                 }
