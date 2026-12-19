@@ -430,9 +430,13 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 		if forced && existing.Status != queue.UploadInProgress {
 			// The local row already says COMPLETED, so without this the
 			// gate would return it and nothing would be sent.
+			staleTusURL := existing.TusUploadURL
 			if err := e.q.ForceRequeueUpload(existing.ID, localPath, sizeBytes, mtime); err != nil {
 				return nil, fmt.Errorf("requeue upload: %w", err)
 			}
+			// The requeue forgot the saved URL; drop the partial upload on
+			// the server so it does not hold one of the device's slots.
+			e.deleteTusUpload(context.Background(), staleTusURL)
 			if refreshed, err := e.q.GetUploadItem(existing.ID); err == nil && refreshed != nil {
 				existing = refreshed
 			}
