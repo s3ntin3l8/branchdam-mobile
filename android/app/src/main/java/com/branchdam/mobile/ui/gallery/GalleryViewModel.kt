@@ -371,8 +371,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 range.contains(item.primaryMediaItem.sortDateMillis) &&
                     passesSettingsFolders(item, folderSelection) &&
                     (chipFolders.isEmpty() ||
-                        chipFolders.contains(item.primaryMediaItem.folderName) ||
-                        (item.companionMediaItem != null && chipFolders.contains(item.companionMediaItem.folderName))) &&
+                        chipFolders.any { item.primaryMediaItem.folderName.equals(it, ignoreCase = true) } ||
+                        (item.companionMediaItem != null &&
+                            chipFolders.any { item.companionMediaItem.folderName.equals(it, ignoreCase = true) })) &&
                     item.isMissingFromServer()
             },
         )

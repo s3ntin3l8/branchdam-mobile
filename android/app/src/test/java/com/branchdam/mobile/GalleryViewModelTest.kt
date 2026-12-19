@@ -1522,15 +1522,31 @@ class GalleryViewModelTest {
 
     @Test
     fun testBannerWithoutFolderChipKeepsSettingsFolders() = runTest(testDispatcher) {
-        val viewModel = freshViewModel()
+        galleryPrefs().edit().clear().commit()
+        GalleryFolderPrefs.write(
+            galleryPrefs(),
+            com.branchdam.mobile.ui.settings.GalleryFolderSelection(folders = setOf("Camera"), noneSelected = false),
+        )
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
         viewModel.setItemsForTesting(
             listOf(collectionFolderItem(1L, "Camera"), collectionFolderItem(2L, "WhatsApp Images"), collectionFolderItem(3L, "Screenshots"))
         )
         viewModel.selectCollection(collection())
         advanceUntilIdle()
         val banner = viewModel.collectionBanner.value!!
-        assertEquals(setOf(1L, 2L, 3L), banner.missing.map { it.mediaItem.id }.toSet())
+        assertEquals(setOf(1L), banner.missing.map { it.mediaItem.id }.toSet())
         assertTrue(banner.folders.isEmpty())
+    }
+
+    @Test
+    fun testBannerFolderChipMatchesCaseInsensitively() = runTest(testDispatcher) {
+        val viewModel = freshViewModel()
+        viewModel.setItemsForTesting(listOf(collectionFolderItem(1L, "Camera"), collectionFolderItem(2L, "WhatsApp Images")))
+        viewModel.selectCollection(collection())
+        viewModel.toggleFolder("camera")
+        advanceUntilIdle()
+        assertEquals(setOf(1L), viewModel.collectionBanner.value!!.missing.map { it.mediaItem.id }.toSet())
     }
 
     @Test
