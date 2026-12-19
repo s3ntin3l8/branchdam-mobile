@@ -1585,7 +1585,13 @@ func (e *Engine) CheckSafeSpaceCandidatesWithState(ctx context.Context, localIDs
 			continue
 		}
 		state, err := e.q.GetMediaByLocalID(c.LocalID)
-		if err != nil || state == nil {
+		switch {
+		case err != nil && !isNotFoundErr(err):
+			// A read failure is not "not found": keep the item, say why.
+			c.IsEligible = false
+			c.Reason = "local state lookup: " + err.Error()
+			continue
+		case err != nil || state == nil:
 			c.IsEligible = false
 			c.Reason = "localID not found in local state"
 			continue

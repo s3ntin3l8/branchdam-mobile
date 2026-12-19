@@ -15,7 +15,7 @@ import com.branchdam.mobile.triage.NotYetSafeReason
 import com.branchdam.mobile.triage.SafeSpaceGroup
 import com.branchdam.mobile.triage.bucketNotYetSafe
 import com.branchdam.mobile.triage.groupSafeSpaceByMonth
-import com.branchdam.mobile.triage.queryLocalFileState
+import com.branchdam.mobile.triage.LocalFileState
 import com.branchdam.mobile.triage.reclaimCandidateItems
 import com.branchdam.mobile.triage.selectedBytes
 import com.branchdam.mobile.triage.selectedItems
@@ -74,8 +74,10 @@ class SafeSpaceViewModel(application: Application) : AndroidViewModel(applicatio
 
             // The batch check also runs the engine's local gate, so an item whose bytes
             // changed since upload (or that has no baseline) is not offered as freeable.
+            // The state comes from the scan's own SIZE/DATE_MODIFIED columns: no per-item
+            // ContentResolver query over a full library. The pre-reclaim path still re-reads.
             val verdicts = EngineHolder.checkSafeSpaceCandidates(
-                candidates.map { it.contentUri to queryLocalFileState(context, it.contentUri) },
+                candidates.map { it.contentUri to LocalFileState(it.sizeBytes, it.dateModifiedUnix) },
             )
             if (verdicts == null) {
                 _uiState.update {
