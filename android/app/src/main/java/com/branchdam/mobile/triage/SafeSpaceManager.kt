@@ -94,7 +94,10 @@ object SafeSpaceManager {
      */
     internal fun isLocalGateReason(reason: String): Boolean {
         val gate = reason.substringAfter("reclaim ineligible: ")
-        return gate.startsWith("local-changed") || gate.startsWith("no-local-baseline")
+        return gate.startsWith("local-changed") ||
+            gate.startsWith("no-local-baseline") ||
+            // A local DB read failure surfaces as "reclaim transient: local read failed: local state lookup: ...".
+            reason.contains("local state lookup")
     }
 
     /**
