@@ -179,15 +179,20 @@ fun GalleryScreen(
             text = {
                 val total = selectedItemIds.size
                 val saved = savedCopyCount
+                val backedUp = viewModel.selectedItems().count { it.isBackedUp }
                 Text(
                     when {
                         saved == null -> ""
-                        saved == 0 ->
-                            quantityStringResource(R.plurals.gallery_delete_body, total, total)
                         saved >= total ->
                             quantityStringResource(R.plurals.gallery_delete_body_saved_copies, total, total)
+                        // No backed-up original: the dialog offers no server action.
+                        backedUp == 0 ->
+                            quantityStringResource(R.plurals.gallery_delete_body_phone_only, total, total)
+                        saved == 0 && backedUp >= total ->
+                            quantityStringResource(R.plurals.gallery_delete_body, total, total)
                         else -> stringResource(
-                            R.string.gallery_delete_body_mixed, total - saved, total, saved,
+                            R.string.gallery_delete_body_mixed,
+                            backedUp.coerceAtMost(total - saved), total, total - backedUp.coerceAtMost(total - saved),
                         )
                     }
                 )
@@ -203,35 +208,18 @@ fun GalleryScreen(
                 val offerServerTrash = saved != null &&
                     saved < selectedItemIds.size &&
                     viewModel.selectedItems().any { it.isBackedUp }
-                Column(horizontalAlignment = Alignment.End) {
-                    Button(
-                        enabled = savedCopyCount != null,
-                        onClick = {
-                            showDeleteConfirmDialog = false
-                            viewModel.deleteSelectedItems(context, alsoOnServer = false, onComplete = onDeleted)
-                        },
-                        modifier = Modifier.testTag(DELETE_PHONE_ONLY_TAG),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error
-                        )
-                    ) {
-                        Text(stringResource(R.string.gallery_delete_phone_only))
-                    }
-                    if (offerServerTrash) {
-                        Button(
-                            onClick = {
-                                showDeleteConfirmDialog = false
-                                viewModel.deleteSelectedItems(context, alsoOnServer = true, onComplete = onDeleted)
-                            },
-                            modifier = Modifier.testTag(DELETE_ALSO_SERVER_TAG),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error
-                            )
-                        ) {
-                            Text(stringResource(R.string.gallery_delete_also_server))
-                        }
-                    }
-                }
+                DeleteChoiceButtons(
+                    enabled = savedCopyCount != null,
+                    offerServerTrash = offerServerTrash,
+                    onPhoneOnly = {
+                        showDeleteConfirmDialog = false
+                        viewModel.deleteSelectedItems(context, alsoOnServer = false, onComplete = onDeleted)
+                    },
+                    onAlsoServer = {
+                        showDeleteConfirmDialog = false
+                        viewModel.deleteSelectedItems(context, alsoOnServer = true, onComplete = onDeleted)
+                    },
+                )
             },
             dismissButton = {
                 OutlinedButton(onClick = { showDeleteConfirmDialog = false }) {
@@ -754,6 +742,39 @@ private fun PendingServerTrashBanner(count: Int, onTrash: () -> Unit, onKeep: ()
 }
 
 internal const val PENDING_SERVER_TRASH_BANNER_TAG = "pending_server_trash_banner"
+/**
+ * The delete dialog's two actions: "Delete from phone only" always, and
+ * "Also move to server trash" only when [offerServerTrash] (a backed-up
+ * original exists). Shared by the grid and detail dialogs.
+ */
+@Composable
+internal fun DeleteChoiceButtons(
+    enabled: Boolean,
+    offerServerTrash: Boolean,
+    onPhoneOnly: () -> Unit,
+    onAlsoServer: () -> Unit,
+) {
+    Column(horizontalAlignment = Alignment.End) {
+        Button(
+            enabled = enabled,
+            onClick = onPhoneOnly,
+            modifier = Modifier.testTag(DELETE_PHONE_ONLY_TAG),
+            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+        ) {
+            Text(stringResource(R.string.gallery_delete_phone_only))
+        }
+        if (offerServerTrash) {
+            Button(
+                onClick = onAlsoServer,
+                modifier = Modifier.testTag(DELETE_ALSO_SERVER_TAG),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+            ) {
+                Text(stringResource(R.string.gallery_delete_also_server))
+            }
+        }
+    }
+}
+
 internal const val DELETE_PHONE_ONLY_TAG = "delete_phone_only"
 internal const val DELETE_ALSO_SERVER_TAG = "delete_also_server"
 

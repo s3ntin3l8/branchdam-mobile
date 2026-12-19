@@ -81,7 +81,12 @@ fun GalleryDetailScreen(
                 val body = when (isSavedCopy) {
                     null -> null
                     true -> R.string.gallery_detail_delete_body_saved_copy
-                    false -> R.string.gallery_detail_delete_body
+                    // A never-uploaded item has no server copy to choose about.
+                    false -> if (galleryItem.isBackedUp) {
+                        R.string.gallery_detail_delete_body
+                    } else {
+                        R.string.gallery_detail_delete_body_phone_only
+                    }
                 }
                 Text(if (body == null) "" else stringResource(body, galleryItem.mediaItem.displayName))
             },
@@ -90,39 +95,18 @@ fun GalleryDetailScreen(
                 // saved copy or an item that never uploaded offers just the
                 // phone action.
                 val offerServerTrash = isSavedCopy == false && galleryItem.isBackedUp
-                Column(horizontalAlignment = Alignment.End) {
-                    Button(
-                        enabled = isSavedCopy != null,
-                        onClick = {
-                            showDeleteConfirmDialog = false
-                            viewModel.deleteItem(context, galleryItem, alsoOnServer = false) {
-                                onNavigateBack()
-                            }
-                        },
-                        modifier = Modifier.testTag(DELETE_PHONE_ONLY_TAG),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error
-                        )
-                    ) {
-                        Text(stringResource(R.string.gallery_delete_phone_only))
-                    }
-                    if (offerServerTrash) {
-                        Button(
-                            onClick = {
-                                showDeleteConfirmDialog = false
-                                viewModel.deleteItem(context, galleryItem, alsoOnServer = true) {
-                                    onNavigateBack()
-                                }
-                            },
-                            modifier = Modifier.testTag(DELETE_ALSO_SERVER_TAG),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error
-                            )
-                        ) {
-                            Text(stringResource(R.string.gallery_delete_also_server))
-                        }
-                    }
-                }
+                DeleteChoiceButtons(
+                    enabled = isSavedCopy != null,
+                    offerServerTrash = offerServerTrash,
+                    onPhoneOnly = {
+                        showDeleteConfirmDialog = false
+                        viewModel.deleteItem(context, galleryItem, alsoOnServer = false) { onNavigateBack() }
+                    },
+                    onAlsoServer = {
+                        showDeleteConfirmDialog = false
+                        viewModel.deleteItem(context, galleryItem, alsoOnServer = true) { onNavigateBack() }
+                    },
+                )
             },
             dismissButton = {
                 OutlinedButton(onClick = { showDeleteConfirmDialog = false }) {

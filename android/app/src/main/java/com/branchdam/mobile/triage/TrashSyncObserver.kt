@@ -2,10 +2,12 @@ package com.branchdam.mobile.triage
 
 import android.content.ContentUris
 import android.content.Context
+import android.content.SharedPreferences
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import com.branchdam.mobile.BranchDamKeys
 import com.branchdam.mobile.EngineHolder
 
 data class TrashedMediaItem(
@@ -71,7 +73,11 @@ object TrashSyncObserver {
             isOffloaded = EngineHolder::isMediaOffloaded,
             isDownloadedCopy = EngineHolder::isDownloadedCopy,
             isRemovedByServer = EngineHolder::isRemovedByServer,
-            deleteDefault = EngineHolder.deleteDefault(),
+            deleteDefault = rememberDeleteDefault(
+                context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE),
+                EngineHolder.deleteDefault(),
+            ),
+            hasServerCopy = { EngineHolder.getMediaStatus(it) != "NOT_ENQUEUED" },
             pending = pending,
             enqueueDelete = { uri, scope -> EngineHolder.enqueueDeleteEvent(uri, scope).isNotEmpty() },
         )
@@ -79,12 +85,36 @@ object TrashSyncObserver {
         // it: a collection that failed to read would otherwise look empty.
         // A photo restored from the bin needs no "Also trash on server?"
         // answer any more, so it leaves the pending list too.
-        if (bin.complete) {
-            val inBin = bin.items.mapTo(HashSet()) { it.contentUri }
-            processed.retainOnly(inBin)
-            pending.retainOnly(inBin)
-        }
+        pruneLeftBin(bin, processed, pending)
         return eventsEnqueued
+    }
+
+    /**
+     * Drops entries that left the bin from [processed] and [pending], only
+     * from a complete view of it.
+     */
+    internal fun pruneLeftBin(bin: TrashedBin, processed: ProcessedTrashStore, pending: PendingServerTrashStore) {
+        if (!bin.complete) return
+        val inBin = bin.items.mapTo(HashSet()) { it.contentUri }
+        processed.retainOnly(inBin)
+        pending.retainOnly(inBin)
+    }
+
+    /**
+     * The engine only learns `deleteDefault` from a handshake, in memory, so
+     * right after a process start (or offline) it reports "". Keep the last
+     * known non-empty value so a delete made in that window still follows
+     * `ask`/`trash`/`ignore` rather than falling back to a scope-less event.
+     * Returns the live value when there is one, else the remembered one.
+     */
+    internal fun rememberDeleteDefault(prefs: SharedPreferences, live: String): String {
+        if (live == DELETE_DEFAULT_ASK || live == DELETE_DEFAULT_TRASH || live == DELETE_DEFAULT_IGNORE) {
+            if (prefs.getString(BranchDamKeys.DELETE_DEFAULT_LAST, null) != live) {
+                prefs.edit().putString(BranchDamKeys.DELETE_DEFAULT_LAST, live).apply()
+            }
+            return live
+        }
+        return prefs.getString(BranchDamKeys.DELETE_DEFAULT_LAST, null).orEmpty()
     }
 
     /**
@@ -107,6 +137,7 @@ object TrashSyncObserver {
         isOffloaded: (String) -> Boolean,
         isDownloadedCopy: (String) -> Boolean = { false },
         isRemovedByServer: (String) -> Boolean = { false },
+        hasServerCopy: (String) -> Boolean = { true },
         deleteDefault: String = "",
         pending: PendingServerTrashStore? = null,
         enqueueDelete: (uri: String, scope: String) -> Boolean,
@@ -156,6 +187,12 @@ object TrashSyncObserver {
                 }
 
                 if (asking) {
+                    // Never uploaded (or backed-up-excluded): there is no
+                    // server node to trash, so there is nothing to ask.
+                    if (!hasServerCopy(item.contentUri)) {
+                        handled.add(item.contentUri)
+                        continue
+                    }
                     // Recorded as handled in the same pass (below), after the
                     // pending list is saved, so the question is never lost.
                     toAsk.add(PendingServerTrash(item.contentUri, item.displayName))

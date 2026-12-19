@@ -490,9 +490,53 @@ class TrashSyncObserverTest {
         assertEquals(2, pending.items().size)
 
         // b was restored: only a is still in the bin.
-        pending.retainOnly(setOf(a.contentUri))
+        TrashSyncObserver.pruneLeftBin(
+            TrashSyncObserver.TrashedBin(listOf(a), complete = true), ProcessedTrashStore(prefs), pending,
+        )
 
         assertEquals(listOf(a.contentUri), PendingServerTrashStore(prefs).items().map { it.contentUri })
+    }
+
+    @Test
+    fun testIncompleteBinKeepsPendingItems() {
+        val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val a = trashed(images, 1)
+        val pending = PendingServerTrashStore(prefs)
+        runPass("ask", listOf(a), pending, mutableListOf())
+
+        TrashSyncObserver.pruneLeftBin(
+            TrashSyncObserver.TrashedBin(emptyList(), complete = false), ProcessedTrashStore(prefs), pending,
+        )
+
+        assertEquals(1, pending.items().size)
+    }
+
+    @Test
+    fun testAskSkipsItemsWithNoServerCopy() {
+        val a = trashed(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 1)
+        val pending = PendingServerTrashStore(prefs)
+        val processed = ProcessedTrashStore(prefs)
+        TrashSyncObserver.processNewlyTrashed(
+            items = listOf(a),
+            processed = processed,
+            isOffloaded = { false },
+            hasServerCopy = { false },
+            deleteDefault = "ask",
+            pending = pending,
+            enqueueDelete = { _, _ -> error("must not enqueue") },
+        )
+        assertTrue(pending.items().isEmpty())
+        assertTrue(a.contentUri in processed)
+    }
+
+    @Test
+    fun testDeleteDefaultSurvivesAColdStart() {
+        assertEquals("", TrashSyncObserver.rememberDeleteDefault(prefs, ""))
+        assertEquals("ask", TrashSyncObserver.rememberDeleteDefault(prefs, "ask"))
+        // After a restart the engine reports "": the last known value applies.
+        assertEquals("ask", TrashSyncObserver.rememberDeleteDefault(prefs, ""))
+        assertEquals("trash", TrashSyncObserver.rememberDeleteDefault(prefs, "trash"))
+        assertEquals("trash", TrashSyncObserver.rememberDeleteDefault(prefs, "bogus"))
     }
 
     @Test

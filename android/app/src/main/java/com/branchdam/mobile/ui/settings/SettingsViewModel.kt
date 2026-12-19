@@ -196,9 +196,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val repairDeadlineUnix: StateFlow<Long> = _repairDeadlineUnix.asStateFlow()
 
     /**
-     * What the server does with a photo binned on this phone: "on" moves it
-     * to the server trash, "off" ignores it, "" when the server did not say
-     * (the Settings line is hidden). Refreshed with [repairDeadlineUnix].
+     * What happens to a photo deleted in another app: "ignore" keeps the
+     * server copy, "trash" moves it to the server trash, "ask" asks each
+     * time; "" when the server did not say (the Settings line is hidden).
+     * Refreshed with [repairDeadlineUnix].
      */
     private val _deleteDefault = MutableStateFlow("")
     val deleteDefault: StateFlow<String> = _deleteDefault.asStateFlow()

@@ -142,11 +142,15 @@
         <item quantity="one">This deletes the selected item from your phone. Choose whether its copy on the server also moves to the server trash.</item>
         <item quantity="other">This deletes the %1$d selected items from your phone. Choose whether their copies on the server also move to the server trash.</item>
     </plurals>
+    <plurals name="gallery_delete_body_phone_only">
+        <item quantity="one">This deletes the selected item from your phone. It is not backed up, so there is no server copy.</item>
+        <item quantity="other">This deletes the %1$d selected items from your phone. They are not backed up, so there are no server copies.</item>
+    </plurals>
     <plurals name="gallery_delete_body_saved_copies">
         <item quantity="one">This removes the saved copy from your phone. The original stays in branchDAM.</item>
         <item quantity="other">This removes the %1$d saved copies from your phone. The originals stay in branchDAM.</item>
     </plurals>
-    <string name="gallery_delete_body_mixed">This deletes the %2$d selected items from your phone. Choosing the server trash applies to %1$d of them; the other %3$d are saved copies, and their originals stay in branchDAM.</string>
+    <string name="gallery_delete_body_mixed">This deletes the %2$d selected items from your phone. Choosing the server trash applies to the %1$d backed-up originals; the other %3$d are saved copies or not backed up, so they have no server copy to trash.</string>
     <plurals name="gallery_deleted_snackbar">
         <item quantity="one">Deleted %1$d item permanently</item>
         <item quantity="other">Deleted %1$d items permanently</item>
@@ -161,6 +165,7 @@
     <string name="gallery_detail_delete_title">Delete Photo Permanently?</string>
     <string name="gallery_detail_delete_body">This deletes %1$s from your phone. Choose whether its copy on the server also moves to the server trash.</string>
     <string name="gallery_detail_delete_body_saved_copy">This removes the saved copy %1$s from your phone. The original stays in branchDAM.</string>
+    <string name="gallery_detail_delete_body_phone_only">This deletes %1$s from your phone. It is not backed up, so there is no server copy.</string>
     <string name="gallery_detail_delete_item">Delete item</string>
     <string name="gallery_detail_already_backed_up">Item is backed up to branchDAM</string>
     <string name="gallery_detail_enqueued">Enqueued for upload</string>

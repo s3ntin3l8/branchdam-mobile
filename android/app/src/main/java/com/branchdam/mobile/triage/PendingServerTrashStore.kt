@@ -22,8 +22,6 @@ class PendingServerTrashStore(
 ) {
     fun items(): List<PendingServerTrash> = synchronized(LOCK) { load().values.toList() }
 
-    operator fun contains(uri: String): Boolean = synchronized(LOCK) { uri in load() }
-
     /** Adds [items] (already pending ones keep their place) and persists once. */
     fun addAll(items: Collection<PendingServerTrash>) {
         if (items.isEmpty()) return
