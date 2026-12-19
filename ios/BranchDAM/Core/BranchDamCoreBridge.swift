@@ -187,7 +187,8 @@ public struct ServerAssetList: Codable, Equatable, Sendable {
     }
 }
 
-/// `listServerAssets` was called while the engine is not open.
+/// A server call (the asset list or a thumbnail) was made while the engine
+/// is not open.
 public struct ServerAssetsEngineNotReady: Error, Equatable {
     public init() {}
 }
@@ -271,6 +272,137 @@ final class CancellableCallRunner: @unchecked Sendable {
     }
 }
 
+/// Where the Server Gallery gets a server asset's thumbnail.
+protocol ServerThumbnailFetching: Sendable {
+    /// The cached JPEG, or nil when the server has none.
+    func fetchServerThumbnail(nodeUuid: String) async throws -> URL?
+}
+
+/// The disk cache in front of `BindingFetchServerThumbnail`
+/// (`Caches/server_thumbs/<nodeUuid>.jpg`). Core calls run on its own queue,
+/// at most `maxConcurrent` at once, and one at a time per node: the core
+/// writes a fixed `.part` path, which concurrent calls would interleave.
+final class ServerThumbnailStore: ServerThumbnailFetching, @unchecked Sendable {
+    static let maxConcurrent = 4
+    /// How long a node with no thumbnail, or a failed fetch, is not asked
+    /// for again (Android's `THUMBNAIL_MISS_TTL_MS`).
+    static let defaultMissTTL: TimeInterval = 5 * 60
+
+    private final class Cancellation: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+        var isCancelled: Bool { lock.withLock { cancelled } }
+        func cancel() { lock.withLock { cancelled = true } }
+    }
+
+    private let directory: URL
+    /// Writes the thumbnail to the path, or returns false when there is none.
+    private let download: @Sendable (_ nodeUuid: String, _ destPath: String) throws -> Bool
+    private let missTTL: TimeInterval
+    private let queue = OperationQueue()
+    private let lock = NSLock()
+    private var misses = [String: Date]()
+    /// Bumped by `forgetMisses`, so an older fetch cannot record one after it.
+    private var missGeneration = 0
+    /// The last operation queued for each node, which the next one waits for.
+    private var latest = [String: Operation]()
+
+    init(
+        directory: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("server_thumbs", isDirectory: true),
+        missTTL: TimeInterval = ServerThumbnailStore.defaultMissTTL,
+        download: @escaping @Sendable (String, String) throws -> Bool
+    ) {
+        self.directory = directory
+        self.missTTL = missTTL
+        self.download = download
+        queue.name = "com.branchdam.mobile.bridge.thumbnails"
+        queue.qualityOfService = .userInitiated
+        queue.maxConcurrentOperationCount = Self.maxConcurrent
+    }
+
+    /// Cancelling the calling task drops a fetch that has not started; a
+    /// running one finishes (the core bounds it) and is cached.
+    func fetchServerThumbnail(nodeUuid: String) async throws -> URL? {
+        // The UUID names a file: nothing else may reach the path.
+        guard UUID(uuidString: nodeUuid) != nil else { return nil }
+        let destination = directory.appendingPathComponent("\(nodeUuid).jpg")
+        if Self.isCached(destination) { return destination }
+        if isRecentMiss(nodeUuid) { return nil }
+        let cancellation = Cancellation()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                // Never `Operation.cancel()`: the block must run to resume.
+                let operation = BlockOperation {
+                    continuation.resume(with: Result {
+                        try self.load(nodeUuid, to: destination, cancellation: cancellation)
+                    })
+                }
+                operation.completionBlock = { [weak self, weak operation] in
+                    guard let self else { return }
+                    self.lock.withLock {
+                        if self.latest[nodeUuid] === operation { self.latest[nodeUuid] = nil }
+                    }
+                }
+                self.lock.withLock {
+                    if let previous = self.latest[nodeUuid] { operation.addDependency(previous) }
+                    self.latest[nodeUuid] = operation
+                    self.queue.addOperation(operation)
+                }
+            }
+        } onCancel: {
+            cancellation.cancel()
+        }
+    }
+
+    private func load(_ nodeUuid: String, to destination: URL, cancellation: Cancellation) throws -> URL? {
+        if cancellation.isCancelled { throw CancellationError() }
+        if Self.isCached(destination) { return destination }
+        // The fetch this one waited for may have missed.
+        if isRecentMiss(nodeUuid) { return nil }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let generation = lock.withLock { missGeneration }
+        do {
+            let found = try download(nodeUuid, destination.path)
+            recordMiss(nodeUuid, missed: !found, generation: generation)
+            return found ? destination : nil
+        } catch let error as ServerAssetsEngineNotReady {
+            // Nothing was asked of the server.
+            throw error
+        } catch {
+            recordMiss(nodeUuid, missed: true, generation: generation)
+            throw error
+        }
+    }
+
+    /// Lets every node be asked for again: the engine was (re)opened.
+    func forgetMisses() {
+        lock.withLock {
+            misses = [:]
+            missGeneration += 1
+        }
+    }
+
+    private func isRecentMiss(_ nodeUuid: String) -> Bool {
+        lock.withLock {
+            guard let missedAt = misses[nodeUuid] else { return false }
+            return Date().timeIntervalSince(missedAt) < missTTL
+        }
+    }
+
+    private func recordMiss(_ nodeUuid: String, missed: Bool, generation: Int) {
+        lock.withLock {
+            guard generation == missGeneration else { return }
+            misses[nodeUuid] = missed ? Date() : nil
+        }
+    }
+
+    private static func isCached(_ url: URL) -> Bool {
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int
+        return (size ?? 0) > 0
+    }
+}
+
 /// Bridge between the Swift shells (camera-roll observer, BGTask manager,
 /// audit UI) and the gomobile-bound `branchdam` Go engine.
 ///
@@ -311,6 +443,10 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         #endif
     }
 
+    private let thumbnailStore = ServerThumbnailStore { nodeUuid, destPath in
+        try BranchDamCoreBridge.shared.fetchServerThumbnailBlocking(nodeUuid: nodeUuid, destPath: destPath)
+    }
+
     private let stateLock = NSLock()
     private var initializedFlag = false
     private var configuredBaseURLValue: String?
@@ -327,6 +463,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         initializedFlag = value
         configuredBaseURLValue = value ? baseURL : nil
         stateLock.unlock()
+        if value { thumbnailStore.forgetMisses() }
     }
 
     /// The server URL the open engine was configured with (the one a
@@ -1129,4 +1266,21 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         #endif
     }
 
+    /// The server's thumbnail of `nodeUuid` as a cached JPEG, or nil when the
+    /// server has none. A cached file is returned without calling the core.
+    /// Throws like `listServerAssets`.
+    public func fetchServerThumbnail(nodeUuid: String) async throws -> URL? {
+        try await thumbnailStore.fetchServerThumbnail(nodeUuid: nodeUuid)
+    }
+
+    private func fetchServerThumbnailBlocking(nodeUuid: String, destPath: String) throws -> Bool {
+        guard isInitialized else { throw ServerAssetsEngineNotReady() }
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        return try Self.callBindingBool { BranchdamBindingFetchServerThumbnail(nodeUuid, destPath, $0, $1) }
+        #else
+        return false
+        #endif
+    }
 }
+
+extension BranchDamCoreBridge: ServerThumbnailFetching {}

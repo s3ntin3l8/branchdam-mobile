@@ -278,4 +278,221 @@ final class ServerGalleryTests: XCTestCase {
         XCTAssertEqual(ServerAssetItem(localId: "A/L0/001").thumbnailAssetID, "A/L0/001")
         XCTAssertEqual(ServerAssetItem(localId: "ph://A/L0/001/pairedVideo").thumbnailAssetID, "A/L0/001")
     }
+
+    // MARK: - Server thumbnails
+
+    /// The core's download, faked: counts calls and writes a real JPEG.
+    private final class FakeThumbnailCore: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        private var running = 0
+        private var peak = 0
+        var found = true
+        /// Thrown by every download when set.
+        var error: Error?
+        /// Holds every download until signalled.
+        var gate: DispatchSemaphore?
+
+        var calls: Int { lock.withLock { count } }
+        var maxRunning: Int { lock.withLock { peak } }
+
+        func download(_ path: String) throws -> Bool {
+            lock.withLock {
+                count += 1
+                running += 1
+                peak = max(peak, running)
+            }
+            defer { lock.withLock { running -= 1 } }
+            gate?.wait()
+            if let error { throw error }
+            guard found else { return false }
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 300)).image {
+                UIColor.red.setFill()
+                $0.fill(CGRect(x: 0, y: 0, width: 400, height: 300))
+            }
+            try XCTUnwrap(image.jpegData(compressionQuality: 0.8)).write(to: URL(fileURLWithPath: path))
+            return true
+        }
+    }
+
+    private final class Recorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values = [String]()
+        var all: [String] { lock.withLock { values } }
+        func add(_ value: String) { lock.withLock { values.append(value) } }
+    }
+
+    private func thumbnailStore(
+        _ core: FakeThumbnailCore,
+        missTTL: TimeInterval = ServerThumbnailStore.defaultMissTTL
+    ) -> ServerThumbnailStore {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("thumbs-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        return ServerThumbnailStore(directory: directory, missTTL: missTTL) { _, path in try core.download(path) }
+    }
+
+    private func preview(_ item: ServerAssetItem, _ images: ServerAssetImages) throws -> UIViewController {
+        window?.isHidden = true
+        return try host(
+            ServerAssetPreview(item: item)
+                .frame(width: 120, height: 120)
+                .environment(\.serverAssetImages, images)
+        )
+    }
+
+    private func serverOnlyItem() -> ServerAssetItem {
+        ServerAssetItem(nodeUuid: UUID().uuidString, filename: "a.jpg", serverOnly: true)
+    }
+
+    func testServerOnlyItemFetchesOnceAndThenUsesTheCache() async throws {
+        try enableAccessibilityAutomation()
+        let core = FakeThumbnailCore()
+        let images = ServerAssetImages(server: thumbnailStore(core))
+        let item = serverOnlyItem()
+
+        for _ in 0..<2 {
+            let controller = try preview(item, images)
+            // The placeholder's filename goes once the image is up.
+            try await settle()
+            try await wait { !self.labels(controller).contains("a.jpg") }
+            XCTAssertEqual(core.calls, 1)
+        }
+    }
+
+    func testNoServerThumbnailShowsThePlaceholder() async throws {
+        try enableAccessibilityAutomation()
+        let core = FakeThumbnailCore()
+        core.found = false
+        let controller = try preview(serverOnlyItem(), ServerAssetImages(server: thumbnailStore(core)))
+        try await wait { core.calls == 1 }
+        try await settle()
+        XCTAssertTrue(labels(controller).contains("a.jpg"), "\(labels(controller))")
+    }
+
+    func testAFailedThumbnailFetchThrowsAndShowsThePlaceholder() async throws {
+        try enableAccessibilityAutomation()
+        let core = FakeThumbnailCore()
+        let failure = NSError(domain: "Branchdam", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "branchdam: AUTH_FAILED: rejected",
+        ])
+        core.error = failure
+        do {
+            _ = try await thumbnailStore(core).fetchServerThumbnail(nodeUuid: UUID().uuidString)
+            XCTFail("expected the core's error")
+        } catch {
+            XCTAssertEqual(error as NSError, failure)
+        }
+
+        let controller = try preview(serverOnlyItem(), ServerAssetImages(server: thumbnailStore(core)))
+        try await wait { core.calls == 2 }
+        try await settle()
+        XCTAssertTrue(labels(controller).contains("a.jpg"), "\(labels(controller))")
+    }
+
+    func testAMissOrFailureIsNotAskedAgainUntilForgottenOrExpired() async throws {
+        let core = FakeThumbnailCore()
+        core.found = false
+        let store = thumbnailStore(core)
+        let node = UUID().uuidString
+        for _ in 0..<2 {
+            let url = try await store.fetchServerThumbnail(nodeUuid: node)
+            XCTAssertNil(url)
+        }
+        XCTAssertEqual(core.calls, 1)
+
+        store.forgetMisses()
+        core.error = URLError(.cannotConnectToHost)
+        do {
+            _ = try await store.fetchServerThumbnail(nodeUuid: node)
+            XCTFail("expected the core's error")
+        } catch is URLError {}
+        let backedOff = try await store.fetchServerThumbnail(nodeUuid: node)
+        XCTAssertNil(backedOff)
+        XCTAssertEqual(core.calls, 2)
+
+        let expiring = thumbnailStore(core, missTTL: 0)
+        core.error = nil
+        for _ in 0..<2 {
+            _ = try await expiring.fetchServerThumbnail(nodeUuid: node)
+        }
+        XCTAssertEqual(core.calls, 4)
+    }
+
+    func testOnDeviceItemUsesPhotoKitAndNotTheServer() async throws {
+        let core = FakeThumbnailCore()
+        let requested = Recorder()
+        let images = ServerAssetImages(server: thumbnailStore(core), local: {
+            requested.add($0)
+            return nil
+        })
+        _ = try preview(ServerAssetItem(localId: "A/L0/001", nodeUuid: UUID().uuidString), images)
+        try await wait { !requested.all.isEmpty }
+        try await settle()
+        XCTAssertEqual(requested.all, ["A/L0/001"])
+        XCTAssertEqual(core.calls, 0)
+    }
+
+    func testConcurrentThumbnailFetchesAreLimitedAndSharedPerNode() async throws {
+        let core = FakeThumbnailCore()
+        let gate = DispatchSemaphore(value: 0)
+        core.gate = gate
+        let store = thumbnailStore(core)
+        let repeated = UUID().uuidString
+        let nodes = [repeated, repeated] + (0..<6).map { _ in UUID().uuidString }
+        let fetches = nodes.map { node in Task { try await store.fetchServerThumbnail(nodeUuid: node) } }
+
+        try await wait { core.calls == ServerThumbnailStore.maxConcurrent }
+        try await settle()
+        XCTAssertEqual(core.calls, ServerThumbnailStore.maxConcurrent)
+        nodes.forEach { _ in gate.signal() }
+        for fetch in fetches {
+            let url = try await fetch.value
+            XCTAssertNotNil(url)
+        }
+        XCTAssertEqual(core.calls, 7)
+        XCTAssertLessThanOrEqual(core.maxRunning, ServerThumbnailStore.maxConcurrent)
+    }
+
+    func testCancelledQueuedThumbnailFetchNeverCallsTheCore() async throws {
+        let core = FakeThumbnailCore()
+        let gate = DispatchSemaphore(value: 0)
+        core.gate = gate
+        let store = thumbnailStore(core)
+        let node = UUID().uuidString
+        let first = Task { try await store.fetchServerThumbnail(nodeUuid: node) }
+        try await wait { core.calls == 1 }
+        // Queued behind the running fetch of the same node.
+        let second = Task { try await store.fetchServerThumbnail(nodeUuid: node) }
+        try await settle()
+        second.cancel()
+        gate.signal()
+        _ = try await first.value
+        do {
+            _ = try await second.value
+            XCTFail("expected cancellation")
+        } catch is CancellationError {}
+        XCTAssertEqual(core.calls, 1)
+    }
+
+    func testAMalformedNodeUuidNeverReachesTheCore() async throws {
+        let core = FakeThumbnailCore()
+        let url = try await thumbnailStore(core).fetchServerThumbnail(nodeUuid: "../../x")
+        XCTAssertNil(url)
+        XCTAssertEqual(core.calls, 0)
+    }
+
+    func testThumbnailIsDownsampledToTheCell() async throws {
+        let core = FakeThumbnailCore()
+        let fetched = try await thumbnailStore(core).fetchServerThumbnail(nodeUuid: UUID().uuidString)
+        let url = try XCTUnwrap(fetched)
+        let cell = CGSize(width: 60, height: 60)
+        let filled = await ServerAssetImages.downsample(url, to: cell, contentMode: .fill)
+        let fitted = await ServerAssetImages.downsample(url, to: cell, contentMode: .fit)
+        // UIGraphicsImageRenderer writes at screen scale, still 4:3.
+        XCTAssertEqual(filled?.cgImage?.height, 60)
+        XCTAssertEqual(filled?.cgImage?.width, 80)
+        XCTAssertEqual(fitted?.cgImage?.width, 60)
+        XCTAssertEqual(fitted?.cgImage?.height, 45)
+    }
 }
