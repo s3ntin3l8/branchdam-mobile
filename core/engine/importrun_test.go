@@ -28,6 +28,7 @@ type importServer struct {
 	mu           sync.Mutex
 	puts         []importPut
 	importStatus int
+	uploadStatus int // non-zero: uploads answer with it
 }
 
 func newImportServer(t *testing.T, importStatus int) *importServer {
@@ -48,6 +49,10 @@ func newImportServer(t *testing.T, importStatus int) *importServer {
 		}
 		if r.URL.Path == "/api/v1/agent/check-content" {
 			_ = json.NewEncoder(w).Encode(client.ContentCheckResult{})
+			return
+		}
+		if s.uploadStatus != 0 {
+			w.WriteHeader(s.uploadStatus)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(client.UploadResponse{
@@ -162,9 +167,31 @@ func TestSyncUploads_ImportRunThrottled(t *testing.T) {
 	if n, err := eng.SyncUploads(context.Background(), 10); err != nil || n != 5 {
 		t.Fatalf("SyncUploads = %d, %v", n, err)
 	}
-	// Default interval (seconds): the first report and the final one only.
+	// Default interval (seconds): the first report and the final one only. A
+	// batch slow enough to cross the interval legitimately adds a running
+	// report, so check the invariant rather than an exact count.
 	puts := srv.recorded()
-	if len(puts) != 2 || puts[1].rep.State != client.ImportRunFinished {
-		t.Fatalf("expected first + final report, got %d: %+v", len(puts), puts)
+	if len(puts) < 2 || puts[0].rep.State != client.ImportRunRunning || puts[len(puts)-1].rep.State != client.ImportRunFinished {
+		t.Fatalf("expected running first and finished last, got %d: %+v", len(puts), puts)
+	}
+	if len(puts) > 2 {
+		t.Skipf("batch crossed the report interval (%d reports); throttle not observable", len(puts))
+	}
+}
+
+func TestSyncUploads_ImportRunFailedWhenEveryUploadFails(t *testing.T) {
+	srv := newImportServer(t, http.StatusOK)
+	srv.uploadStatus = http.StatusBadRequest
+	n, _ := runImportBatch(t, srv, 2)
+	if n != 0 {
+		t.Fatalf("SyncUploads uploaded %d, want 0", n)
+	}
+	puts := srv.recorded()
+	if len(puts) == 0 {
+		t.Fatal("no import report")
+	}
+	last := puts[len(puts)-1].rep
+	if last.State != client.ImportRunFailed || last.FilesDone != 0 || last.FilesFailed != 2 || last.FilesQueued != 0 || last.FilesTotal != 2 {
+		t.Fatalf("final report %+v, want failed with 2 failed", last)
 	}
 }

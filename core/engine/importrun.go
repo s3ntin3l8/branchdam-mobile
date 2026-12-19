@@ -17,9 +17,10 @@ const (
 	importSourceLabel = "Phone gallery"
 	// importReportInterval is the least time between two running reports.
 	importReportInterval = 3 * time.Second
-	// importReportTimeout bounds one report request, so a dead server can
-	// delay neither the upload (reports are sent in the background) nor the
-	// end of the batch by more than this.
+	// importReportTimeout bounds one report request. Running reports are sent
+	// in the background, so a dead server never delays an upload; the final
+	// report is the only one the batch waits for, so it adds at most this much
+	// to the batch's return.
 	importReportTimeout = 3 * time.Second
 )
 
@@ -32,7 +33,10 @@ type importRun struct {
 	c        *client.Client
 	runID    string
 	interval time.Duration
-	started  time.Time
+	// ctx covers the running reports; finish cancels it so a hung one cannot
+	// hold up the final report.
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	mu       sync.Mutex
 	rep      client.ImportRunReport
@@ -56,11 +60,13 @@ func (e *Engine) startImportRun(items []*queue.UploadItem) *importRun {
 		bytes += it.SizeBytes
 	}
 	now := time.Now()
+	ctx, cancel := context.WithCancel(context.Background())
 	r := &importRun{
+		ctx:      ctx,
+		cancel:   cancel,
 		c:        e.c,
 		runID:    uuid.NewString(),
 		interval: interval,
-		started:  now,
 		rep: client.ImportRunReport{
 			Source:       importSourceLabel,
 			State:        client.ImportRunRunning,
@@ -89,17 +95,17 @@ func (r *importRun) sendLocked(now time.Time) {
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
-		r.put(snap)
+		r.put(r.ctx, snap)
 		r.mu.Lock()
 		r.inflight = false
 		r.mu.Unlock()
 	}()
 }
 
-func (r *importRun) put(rep client.ImportRunReport) {
-	ctx, cancel := context.WithTimeout(context.Background(), importReportTimeout)
+func (r *importRun) put(parent context.Context, rep client.ImportRunReport) {
+	ctx, cancel := context.WithTimeout(parent, importReportTimeout)
 	defer cancel()
-	if err := r.c.PutImportRun(ctx, r.runID, rep); err != nil {
+	if err := r.c.PutImportRun(ctx, r.runID, rep); err != nil && parent.Err() == nil {
 		slog.Warn("engine: reporting import run failed", "runId", r.runID, "state", rep.State, "err", err)
 	}
 }
@@ -164,13 +170,15 @@ func (r *importRun) end(item *queue.UploadItem, outcome uploadOutcome) {
 	r.maybeSendLocked()
 }
 
-// finish sends the final report, after any request still in flight, so the
-// server never sees "running" after "finished". failed marks the run as
+// finish sends the final report. A running report still in flight is
+// cancelled first (the final one supersedes it), so the whole call is bounded
+// by one importReportTimeout. failed marks the run as
 // failed; otherwise it is finished (per-file failures are in filesFailed).
 func (r *importRun) finish(failed bool) {
 	if r == nil {
 		return
 	}
+	r.cancel()
 	r.wg.Wait()
 	r.mu.Lock()
 	r.rep.State = client.ImportRunFinished
@@ -184,7 +192,7 @@ func (r *importRun) finish(failed bool) {
 	r.rep.FilesQueued = r.rep.FilesTotal - r.rep.FilesDone - r.rep.FilesFailed
 	snap := r.rep
 	r.mu.Unlock()
-	r.put(snap)
+	r.put(context.Background(), snap)
 }
 
 // allFailed reports whether files were attempted and none got through.
