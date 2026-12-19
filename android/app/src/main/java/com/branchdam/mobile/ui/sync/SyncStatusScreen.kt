@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Refresh
@@ -21,6 +22,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,6 +31,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.branchdam.mobile.R
+import com.branchdam.mobile.ServerStorage
+import com.branchdam.mobile.ui.gallery.formatFileSize
 import com.branchdam.mobile.OnPaired
 import com.branchdam.mobile.rememberIsPaired
 import com.branchdam.mobile.ui.components.quantityStringResource
@@ -143,6 +147,8 @@ fun SyncStatusScreen(
                         ) { Text(stringResource(R.string.repair_notification_title)) }
                     }
                 }
+
+                ServerStorageBanner(uiState.serverStorage)
 
                 // Active Upload Card (Option 1 - Real-time progress & speed)
                 val active = uiState.activeUploadProgress
@@ -263,6 +269,14 @@ fun SyncStatusScreen(
                             thickness = 0.5.dp,
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                         )
+                        if (uiState.serverStorage.known) {
+                            ServerFreeSpaceRow(uiState.serverStorage)
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                        }
                         ListItem(
                             overlineContent = { Text(stringResource(R.string.sync_last_sync)) },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent)
@@ -337,6 +351,62 @@ fun SyncStatusScreen(
                 }
             }
         }
+    }
+}
+
+const val SERVER_FREE_SPACE_TAG = "sync_server_free_space"
+const val SERVER_STORAGE_FULL_BANNER_TAG = "sync_server_storage_full_banner"
+
+/** "Server: 1.2 TB free", shown while the server's free space is known. */
+@Composable
+internal fun ServerFreeSpaceRow(storage: ServerStorage) {
+    ListItem(
+        modifier = Modifier.testTag(SERVER_FREE_SPACE_TAG),
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        headlineContent = {
+            Text(
+                stringResource(R.string.sync_server_free_space, formatFileSize(storage.freeBytes)),
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
+    )
+}
+
+/** The "uploads paused" banner; nothing unless the core paused uploads. */
+@Composable
+internal fun ServerStorageBanner(storage: ServerStorage) {
+    if (!storage.paused) return
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag(SERVER_STORAGE_FULL_BANNER_TAG),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)
+        )
+    ) {
+        ListItem(
+            leadingContent = {
+                Icon(
+                    Icons.Filled.Storage,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            },
+            headlineContent = {
+                Text(
+                    stringResource(R.string.sync_server_storage_full),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            },
+            supportingContent = {
+                Text(
+                    stringResource(R.string.sync_server_storage_full_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+        )
     }
 }
 

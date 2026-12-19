@@ -11,6 +11,7 @@ import com.branchdam.mobile.BranchDamKeys
 import com.branchdam.mobile.CoreErrorCodes
 import com.branchdam.mobile.EngineHolder
 import com.branchdam.mobile.R
+import com.branchdam.mobile.ServerStorage
 import com.branchdam.mobile.coreErrorCode
 import com.branchdam.mobile.service.SyncScheduler
 import com.branchdam.mobile.service.SyncWorker
@@ -35,6 +36,7 @@ data class SyncStatusUiState(
     val activeUploadProgress: ActiveUploadProgress? = null,
     val workerNeedsRepair: Boolean = false,
     val connectionAuthFailed: Boolean = false,
+    val serverStorage: ServerStorage = ServerStorage.UNKNOWN,
 ) {
     /**
      * The last sync was refused because the server rejected this
@@ -69,6 +71,7 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
         if (pollJob?.isActive == true) return
         pollJob = viewModelScope.launch {
             while (isActive) {
+                val storage = withContext(ioDispatcher) { serverStorageFn() }
                 val activeProgress = withContext(ioDispatcher) {
                     EngineHolder.getActiveUploadProgress()
                 }
@@ -81,7 +84,8 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                 _uiState.update { current ->
                     current.copy(
                         activeUploadProgress = activeProgress,
-                        pendingUploadsCount = pendingCount
+                        pendingUploadsCount = pendingCount,
+                        serverStorage = storage,
                     )
                 }
 
@@ -127,8 +131,10 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                 )
                 val isSyncing = snapshot.isSyncing
                 val pendingUploads = withContext(ioDispatcher) { EngineHolder.countPendingUploads() }
+                val storage = withContext(ioDispatcher) { serverStorageFn() }
                 _uiState.update { current ->
                     current.copy(
+                        serverStorage = storage,
                         isConnected = engineReady,
                         isSyncing = isSyncing,
                         lastSyncTime = snapshot.lastSyncTime,
@@ -191,8 +197,10 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
         pollActiveUploadProgress()
         viewModelScope.launch {
             val pendingUploads = withContext(ioDispatcher) { EngineHolder.countPendingUploads() }
+            val storage = withContext(ioDispatcher) { serverStorageFn() }
             _uiState.update { current ->
                 current.copy(
+                    serverStorage = storage,
                     isConnected = EngineHolder.isInitialized(),
                     lastSyncTime = prefs.getLong(BranchDamKeys.LAST_SYNC_TIME, 0L),
                     pendingUploadsCount = pendingUploads,
@@ -212,6 +220,9 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
         val app = getApplication<Application>()
         viewModelScope.launch {
             withContext(ioDispatcher) { EngineHolder.resetFailedUploads() }
+            // "Sync Now" is the manual retry: it lifts the server-full pause.
+            val storage = withContext(ioDispatcher) { serverStorageFn() }
+            _uiState.update { it.copy(serverStorage = storage) }
             SyncScheduler.restartImmediateSync(app)
             pollActiveUploadProgress()
         }
@@ -311,6 +322,10 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
 
         @androidx.annotation.VisibleForTesting
         var testConnectionDetailedFn: TestConnectionDetailedFn = { EngineHolder.testConnectionDetailed() }
+
+        /** Test seam: the server's free space and upload pause. */
+        @androidx.annotation.VisibleForTesting
+        var serverStorageFn: () -> ServerStorage = { EngineHolder.serverStorage() }
 
         /**
          * Test seam: the dispatcher used for the blocking handshake.

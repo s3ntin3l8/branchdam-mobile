@@ -80,6 +80,21 @@ class SyncStatusViewModelTest {
         SyncStatusViewModel.testConnectionFn = { com.branchdam.mobile.EngineHolder.testConnection() }
         SyncStatusViewModel.ioDispatcher = kotlinx.coroutines.Dispatchers.IO
         SyncStatusViewModel.reachabilityTimeoutMs = 5_000L
+        SyncStatusViewModel.serverStorageFn = { com.branchdam.mobile.EngineHolder.serverStorage() }
+    }
+
+    @Test
+    fun testServerStorage_reachesUiState() = runTest(testDispatcher) {
+        SyncStatusViewModel.testConnectionFn = { true }
+        val storage = ServerStorage(known = true, freeBytes = 1L shl 40, totalBytes = 2L shl 40, lowSpace = false, paused = true)
+        SyncStatusViewModel.serverStorageFn = { storage }
+
+        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        assertEquals(storage, viewModel.uiState.value.serverStorage)
     }
 
     @Test
