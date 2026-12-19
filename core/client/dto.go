@@ -248,3 +248,30 @@ type Collection struct {
 type CollectionListResponse struct {
 	Items []Collection `json:"items"`
 }
+
+// ImportRunState values for ImportRunReport.State.
+const (
+	ImportRunRunning  = "running"
+	ImportRunFinished = "finished"
+	ImportRunFailed   = "failed"
+)
+
+// ImportRunReport is the body of PUT /api/v1/agent/imports/{runId}, which
+// puts one upload batch on branchDAM's Ingest jobs page. Source is a label
+// here ("Phone gallery"), not a path. The whole report is sent every time,
+// so a lost one is repaired by the next.
+type ImportRunReport struct {
+	Source            string `json:"source"`
+	State             string `json:"state"`
+	StartedAt         string `json:"startedAt"`
+	FilesDone         int64  `json:"filesDone"`
+	FilesTotal        int64  `json:"filesTotal"`
+	FilesFailed       int64  `json:"filesFailed"`
+	FilesQueued       int64  `json:"filesQueued"`
+	BytesDone         int64  `json:"bytesDone"`
+	BytesTotal        int64  `json:"bytesTotal"`
+	CurrentFile       string `json:"currentFile"`
+	CurrentPhase      string `json:"currentPhase"`
+	CurrentBytesDone  int64  `json:"currentBytesDone"`
+	CurrentBytesTotal int64  `json:"currentBytesTotal"`
+}

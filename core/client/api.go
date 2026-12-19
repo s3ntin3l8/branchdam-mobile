@@ -346,6 +346,18 @@ func (c *Client) postJSONWithKey(ctx context.Context, path string, reqData any, 
 	return c.doRequestWithKey(ctx, http.MethodPost, path, true, jsonData, respData)
 }
 
+// PutImportRun reports (or updates) one import run through
+// PUT /api/v1/agent/imports/{runId}.
+func (c *Client) PutImportRun(ctx context.Context, runID string, report ImportRunReport) error {
+	body, err := json.Marshal(report)
+	if err != nil {
+		return fmt.Errorf("marshal request failed: %w", err)
+	}
+	path := "/api/v1/agent/imports/" + url.PathEscape(runID)
+	_, err = c.doRequestWithKey(ctx, http.MethodPut, path, true, body, nil)
+	return err
+}
+
 // CheckContent calls GET /api/v1/agent/check-content.
 // fastHash is optional (empty string = skip fast pre-screen).
 // Returns (result, nil) on success; (zero, err) on network failure.
