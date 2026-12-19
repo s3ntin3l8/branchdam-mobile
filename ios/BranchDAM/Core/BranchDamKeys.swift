@@ -36,7 +36,9 @@ public enum BranchDamKeys: String {
     case autoImportCameraRoll = "branchdam_auto_import_camera_roll"
 
     /// Gallery filter: selected media types (`GalleryMediaTypeFilter` raw
-    /// values). Empty or absent = all.
+    /// values). Empty or absent = all. The stored values of this key and
+    /// `galleryFilterStatuses` are platform-specific: Android writes its
+    /// Kotlin enum names, so only the key strings are shared.
     case galleryFilterMediaTypes = "branchdam_gallery_filter_media_types"
 
     /// Gallery filter: selected backup statuses (`GalleryBackupStatusFilter`

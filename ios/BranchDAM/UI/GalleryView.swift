@@ -19,7 +19,7 @@ public struct GalleryItem: Identifiable, Hashable, Equatable, Sendable {
     fileprivate var hasResourceMetadata: Bool { !lineageStatus.isEmpty }
     public var isPendingUpload: Bool { backupStatus == "PENDING" || backupStatus == "IN_PROGRESS" }
 
-    public init(id: String, asset: PHAsset, lineageStatus: String, isRaw: Bool, isOffloaded: Bool, backupStatus: String, derivativeLocalId: String? = nil, isVideo: Bool = false, isFavorite: Bool = false, isLivePhoto: Bool = false) {
+    public init(id: String, asset: PHAsset, lineageStatus: String, isRaw: Bool, isOffloaded: Bool, backupStatus: String, derivativeLocalId: String? = nil, isVideo: Bool, isFavorite: Bool, isLivePhoto: Bool) {
         self.id = id
         self.asset = asset
         self.lineageStatus = lineageStatus
@@ -57,7 +57,8 @@ public enum GalleryMediaTypeFilter: String, CaseIterable, Sendable {
         switch self {
         case .photos: return !item.isVideo
         case .videos: return item.isVideo
-        case .raw: return item.isRaw
+        // The JPEG half of a RAW+JPEG pair counts as RAW, as on Android.
+        case .raw: return item.isRaw || item.lineageStatus == "RAW+JPEG"
         case .livePhotos: return item.isLivePhoto
         }
     }
@@ -666,7 +667,8 @@ public struct GalleryView: View {
                             viewModel.isSelectionMode = false
                             viewModel.clearSelection()
                         }
-                    } else if !viewModel.isLoading && !viewModel.items.isEmpty {
+                    } else if !viewModel.isLoading && !viewModel.items.isEmpty
+                                && !(viewModel.isResolving && viewModel.visibleItems.isEmpty) {
                         Text("\(viewModel.visibleItems.count) items")
                             .font(.caption)
                             .foregroundColor(.secondary)

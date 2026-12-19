@@ -106,7 +106,7 @@ final class GalleryViewModelTests: XCTestCase {
     }
 
     func testRawFilter() {
-        XCTAssertEqual(filtered(GalleryFilters(mediaTypes: [.raw])), ["raw", "paired"])
+        XCTAssertEqual(filtered(GalleryFilters(mediaTypes: [.raw])), ["raw", "paired", "jpeg"])
     }
 
     func testLivePhotosFilter() {
