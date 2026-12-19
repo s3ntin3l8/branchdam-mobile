@@ -12,6 +12,7 @@ enum ServerGalleryFilter: Equatable, CaseIterable {
     case all
     case cloudOnly
     case onDevice
+    case serverOnly
 }
 
 /// Display state of the Server Gallery. The list is display-only: it never
@@ -45,6 +46,7 @@ final class ServerGalleryViewModel: ObservableObject {
             case .all: break
             case .cloudOnly: if item.storageStatus != .cloudOnly { return false }
             case .onDevice: if item.storageStatus != .onDevice { return false }
+            case .serverOnly: if item.storageStatus != .serverOnly { return false }
             }
             return query.isEmpty
                 || item.filename.lowercased().contains(query)
