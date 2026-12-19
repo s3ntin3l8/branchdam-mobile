@@ -89,6 +89,11 @@ type Engine struct {
 	// tusThreshold overrides tusThresholdBytes; tests only.
 	tusThreshold int64
 
+	// telemetry holds the shell's device figures; telemetryInterval
+	// overrides telemetryInterval (tests only).
+	telemetry         telemetryState
+	telemetryInterval time.Duration
+
 	// markUploadComplete overrides e.q.MarkUploadComplete; tests only.
 	markUploadComplete func(id int64, nodeUUID string) error
 

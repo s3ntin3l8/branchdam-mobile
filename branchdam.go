@@ -725,6 +725,10 @@ func (e *Engine) SyncBatch(opts SyncOptions) (SyncResult, error) {
 	defer cancel()
 	e.checkKeyRotation(stdCtx)
 
+	// Every cycle ends with a telemetry report, whatever its outcome. It is
+	// best effort: it logs on error and never changes the cycle's result.
+	defer e.engine.ReportTelemetryBestEffort(true)
+
 	var result SyncResult
 	if opts.IncludeUploads {
 		n, err := e.engine.SyncUploadsWithPolicy(stdCtx, batchSize, policy)
@@ -747,6 +751,36 @@ func (e *Engine) SyncBatch(opts SyncOptions) (SyncResult, error) {
 		}
 	}
 	return result, nil
+}
+
+// SetDeviceState gives the engine the phone's latest storage, battery and
+// connection figures for the telemetry it sends at the end of each SyncBatch
+// (and from ReportTelemetry). networkType is "wifi", "cellular" or "none".
+// Telemetry is not sent until this has been called once.
+func (e *Engine) SetDeviceState(platform, deviceName string, totalBytes, freeBytes, batteryLevel int64, isCharging bool, networkType string) error {
+	if err := e.requireOpen(); err != nil {
+		return err
+	}
+	e.engine.SetDeviceState(engine.DeviceState{
+		Platform:     platform,
+		DeviceName:   deviceName,
+		TotalBytes:   totalBytes,
+		FreeBytes:    freeBytes,
+		BatteryLevel: int(batteryLevel),
+		IsCharging:   isCharging,
+		NetworkType:  networkType,
+	})
+	return nil
+}
+
+// ReportTelemetry sends telemetry outside a sync cycle, at most once per
+// 15 minutes. A failed send is logged and returns nil: it is never fatal.
+func (e *Engine) ReportTelemetry() error {
+	if err := e.requireOpen(); err != nil {
+		return err
+	}
+	e.engine.ReportTelemetryBestEffort(false)
+	return nil
 }
 
 // SetCancelFlag requests an in-flight SyncBatch to stop at the next

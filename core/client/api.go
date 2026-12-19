@@ -144,6 +144,17 @@ func (c *Client) SendTelemetry(ctx context.Context, telemetry MobileTelemetry) e
 			UsedBytes:     telemetry.UsedBytes,
 			PrunableBytes: telemetry.SafeToFreeBytes,
 		},
+		Mobile: &MobileBlockDTO{
+			PendingQueueCount: telemetry.PendingQueueCount,
+			FailedQueueCount:  telemetry.FailedQueueCount,
+			BackedUpBytes:     telemetry.BackedUpBytes,
+			BackedUpCount:     telemetry.BackedUpCount,
+			SafeToFreeBytes:   telemetry.SafeToFreeBytes,
+			SafeToFreeCount:   telemetry.SafeToFreeCount,
+			BatteryLevel:      min(max(telemetry.BatteryLevel, 0), 100),
+			IsCharging:        telemetry.IsCharging,
+			NetworkType:       NormalizeNetworkType(telemetry.NetworkType),
+		},
 	}
 
 	var resp map[string]any

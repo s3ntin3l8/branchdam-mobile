@@ -76,6 +76,12 @@ final class BackgroundSyncManagerTests: XCTestCase {
         XCTAssertTrue(BackgroundSyncManager.isMobileData(isExpensive: true, usesCellular: true))
     }
 
+    func testTelemetryNetworkType() {
+        XCTAssertEqual(BackgroundSyncManager.telemetryNetworkType(offline: true, mobileData: true), "none")
+        XCTAssertEqual(BackgroundSyncManager.telemetryNetworkType(offline: false, mobileData: true), "cellular")
+        XCTAssertEqual(BackgroundSyncManager.telemetryNetworkType(offline: false, mobileData: false), "wifi")
+    }
+
     func testCellularGateCombinesMeasuredPathAndSetting() {
         let manager = BackgroundSyncManager.shared
         let onCellular = BackgroundSyncManager.isMobileData(isExpensive: true, usesCellular: true)
