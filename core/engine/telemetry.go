@@ -17,13 +17,15 @@ const (
 	telemetryInterval = 15 * time.Minute
 	// telemetryTimeout bounds one report, so it adds at most this much to
 	// the end of a sync cycle.
-	telemetryTimeout = 5 * time.Second
+	telemetryTimeout = 2 * time.Second
 )
 
 // DeviceState is what only the shell can read: the phone's storage,
 // battery and connection. The core adds the queue figures itself.
 type DeviceState struct {
-	Platform     string
+	Platform string
+	// DeviceName is local-only: branchDAM keys a phone by its pairing label,
+	// so SendTelemetry does not put it on the wire.
 	DeviceName   string
 	TotalBytes   int64
 	FreeBytes    int64
@@ -32,11 +34,11 @@ type DeviceState struct {
 	NetworkType  string
 }
 
-// telemetryState is the last DeviceState and when a report was last tried.
+// telemetryState is the last DeviceState. When a report was last tried is
+// in queue.db, so the 15-minute window spans process restarts.
 type telemetryState struct {
-	mu          sync.Mutex
-	device      *DeviceState
-	lastAttempt time.Time
+	mu     sync.Mutex
+	device *DeviceState
 }
 
 // SetDeviceState stores the shell's latest device figures for the next
@@ -63,11 +65,22 @@ func (e *Engine) ReportTelemetry(ctx context.Context, force bool) error {
 	if e.telemetryInterval != 0 {
 		interval = e.telemetryInterval
 	}
-	if dev == nil || (!force && !e.telemetry.lastAttempt.IsZero() && now.Sub(e.telemetry.lastAttempt) < interval) {
+	if dev == nil {
 		e.telemetry.mu.Unlock()
 		return nil
 	}
-	e.telemetry.lastAttempt = now
+	if !force {
+		last, err := e.q.LastTelemetryAttempt()
+		if err != nil {
+			slog.Warn("engine: read last telemetry attempt", "err", err)
+		} else if !last.IsZero() && now.Sub(last) < interval {
+			e.telemetry.mu.Unlock()
+			return nil
+		}
+	}
+	if err := e.q.SetLastTelemetryAttempt(now); err != nil {
+		slog.Warn("engine: record telemetry attempt", "err", err)
+	}
 	e.telemetry.mu.Unlock()
 
 	stats, err := e.q.TelemetryStats()

@@ -177,3 +177,59 @@ func TestReportTelemetry_AtMostOncePer15Minutes(t *testing.T) {
 		t.Fatalf("telemetry requests after sync = %d, want 2", n)
 	}
 }
+
+// TestSyncBatch_TelemetrySafeToFreeIOSBaseline: iOS records no size, only an
+// mtime, in the reclaim baseline; such an uploaded item is still safe to
+// free, sized from its completed upload.
+func TestSyncBatch_TelemetrySafeToFreeIOSBaseline(t *testing.T) {
+	e, ts := newTelemetryEngine(t)
+	p := filepath.Join(t.TempDir(), "a.heic")
+	if err := writeTestFile(p, "ios media"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.EnqueueMedia(EnqueueMediaOptions{LocalPath: p, Filename: "a.heic", LocalID: "ph://ios1", CapturedAtUnix: 1724000000, SizeBytes: 0, ModifiedUnix: 1724000000}); err != nil {
+		t.Fatalf("EnqueueMedia: %v", err)
+	}
+	_ = e.SetDeviceState("ios", "iPhone", 10, 5, 50, false, "wifi")
+	if _, err := e.SyncBatch(SyncOptions{TimeoutSecs: 10, IncludeUploads: true, IncludeEvents: true}); err != nil {
+		t.Fatalf("SyncBatch: %v", err)
+	}
+	if n := ts.count(); n != 1 {
+		t.Fatalf("telemetry requests = %d, want 1", n)
+	}
+	mobile := ts.bodies[0]["mobile"].(map[string]any)
+	size := float64(len("ios media"))
+	if mobile["safeToFreeBytes"] != size || mobile["safeToFreeCount"] != float64(1) {
+		t.Errorf("safe to free = %v bytes / %v items, want %v / 1", mobile["safeToFreeBytes"], mobile["safeToFreeCount"], size)
+	}
+}
+
+// TestReportTelemetry_ThrottleSurvivesRestart: the 15-minute window is kept
+// in queue.db, so a reopened engine does not report again right away.
+func TestReportTelemetry_ThrottleSurvivesRestart(t *testing.T) {
+	ts := &telemetryServer{}
+	srv := httptest.NewServer(http.HandlerFunc(ts.handler))
+	t.Cleanup(srv.Close)
+	dbPath := filepath.Join(t.TempDir(), "engine.db")
+	open := func() *Engine {
+		e, err := NewEngine(EngineOptions{DBPath: dbPath, BaseURL: srv.URL, APIKey: "test", AgentID: "a", ClientVersion: "t", DevCleartextHosts: []string{"127.0.0.1"}})
+		if err != nil {
+			t.Fatalf("NewEngine: %v", err)
+		}
+		_ = e.SetDeviceState("android", "Pixel", 10, 5, 80, false, "none")
+		return e
+	}
+	e1 := open()
+	if err := e1.ReportTelemetry(); err != nil {
+		t.Fatal(err)
+	}
+	_ = e1.Close()
+	e2 := open()
+	defer func() { _ = e2.Close() }()
+	if err := e2.ReportTelemetry(); err != nil {
+		t.Fatal(err)
+	}
+	if n := ts.count(); n != 1 {
+		t.Fatalf("telemetry requests across restart = %d, want 1", n)
+	}
+}
