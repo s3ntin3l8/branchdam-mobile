@@ -76,6 +76,21 @@ object BranchDamKeys {
     const val TRASH_PROCESSED_URIS = "branchdam_trash_processed_uris"
 
     /**
+     * Trash sync with deleteDefault `ask`: newline-separated `uri<TAB>name`
+     * lines of photos deleted in another app that still wait for "Also trash
+     * on server?". Read and written by
+     * [com.branchdam.mobile.triage.PendingServerTrashStore].
+     */
+    const val TRASH_PENDING_SERVER = "branchdam_trash_pending_server"
+
+    /**
+     * The last non-empty `deleteDefault` (`ignore`, `trash` or `ask`) a
+     * handshake reported. The engine keeps it in memory only, so this lets a
+     * system-gallery delete right after a process start still follow it.
+     */
+    const val DELETE_DEFAULT_LAST = "branchdam_delete_default_last"
+
+    /**
      * The pending-import local IDs the confirmation notification currently
      * announces (it is replaced, never stacked). Its actions apply to
      * exactly these rows, so a row staged in the same second the

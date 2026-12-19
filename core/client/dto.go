@@ -25,11 +25,10 @@ type HandshakeResponse struct {
 	// StorageLocations are the server's active Tier-3 archive and Tier-0
 	// staging locations, ordered by id. Nothing reads them yet.
 	StorageLocations []StorageLocation `json:"storageLocations"`
-	// TrashOnDeviceDeletion is the server's agent.trashOnDeviceDeletion
-	// setting: whether a delete event for a photo binned on the phone moves
-	// its node to the server trash. nil when the server does not say (an
-	// older server).
-	TrashOnDeviceDeletion *bool `json:"trashOnDeviceDeletion,omitempty"`
+	// DeleteDefault is this pairing's default for a delete event without a
+	// scope (branchDAM#1260): "ignore", "trash" or "ask". Empty when the
+	// server does not say (an older server).
+	DeleteDefault string `json:"deleteDefault,omitempty"`
 	// PendingRemovalsCount is how many removals the server holds for this
 	// device after an "everywhere" trash (branchDAM#1261). nil when the
 	// server does not say (an older server).

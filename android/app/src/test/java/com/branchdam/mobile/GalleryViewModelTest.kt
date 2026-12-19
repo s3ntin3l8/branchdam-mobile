@@ -126,13 +126,13 @@ class GalleryViewModelTest {
                 else -> false
             }
         }
-        GalleryViewModel.enqueueDeleteEvent = { uri -> queued += uri; "event-id" }
+        GalleryViewModel.enqueueDeleteEvent = { uri, _ -> queued += uri; "event-id" }
         val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
 
         var deleted: Boolean? = null
         for (item in listOf(saved, plain, unknown)) {
-            viewModel.deleteItem(contextDeleting(10L, 20L, 30L), item) { deleted = it }
+            viewModel.deleteItem(contextDeleting(10L, 20L, 30L), item, alsoOnServer = false) { deleted = it }
             advanceUntilIdle()
             assertEquals(true, deleted)
         }
@@ -142,6 +142,67 @@ class GalleryViewModelTest {
         assertEquals(listOf("content://images/20"), queued)
         // The deleted saved copy's row is dropped; nothing else is.
         assertEquals(listOf("content://images/10"), forgotten)
+    }
+
+    @Test
+    fun inAppDeleteSendsTheScopeOfTheChosenButton() = runTest(testDispatcher) {
+        GalleryViewModel.deleterFactory = { ctx -> MediaStoreDeleter.forContext(ctx, sdkInt = 28) }
+        GalleryViewModel.isDownloadedCopy = { false }
+        val sent = mutableListOf<Pair<String, String>>()
+        GalleryViewModel.enqueueDeleteEvent = { uri, scope -> sent += uri to scope; "event-id" }
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+
+        // "Delete from phone only"
+        viewModel.deleteItem(contextDeleting(10L, 20L), galleryItem(10L), alsoOnServer = false) {}
+        advanceUntilIdle()
+        // "Also move to server trash"
+        viewModel.deleteItem(contextDeleting(10L, 20L), galleryItem(20L), alsoOnServer = true) {}
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf("content://images/10" to "here", "content://images/20" to "everywhere"),
+            sent,
+        )
+    }
+
+    @Test
+    fun bannerActionsEnqueueTheChosenScopeAndClearThePendingList() = runTest(testDispatcher) {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val store = com.branchdam.mobile.triage.PendingServerTrashStore(
+            app.getSharedPreferences(com.branchdam.mobile.BranchDamKeys.PREFS_NAME, android.content.Context.MODE_PRIVATE),
+        )
+        store.removeAll(store.items().map { it.contentUri })
+        store.addAll(
+            listOf(
+                com.branchdam.mobile.triage.PendingServerTrash("content://images/1", "1.jpg"),
+                com.branchdam.mobile.triage.PendingServerTrash("content://images/2", "2.jpg"),
+                com.branchdam.mobile.triage.PendingServerTrash("content://images/3", "3.jpg"),
+            ),
+        )
+        val sent = mutableListOf<Pair<String, String>>()
+        GalleryViewModel.enqueueDeleteEvent = { uri, scope -> sent += uri to scope; if (uri.endsWith("/3")) "" else "event-id" }
+        val viewModel = GalleryViewModel(app)
+        advanceUntilIdle()
+        assertEquals(3, viewModel.pendingServerTrash.value.size)
+
+        // Trash on server (item 1) and Keep on server (items 2 and 3).
+        viewModel.answerPendingServerTrash(app, setOf("content://images/1"), alsoOnServer = true)
+        advanceUntilIdle()
+        viewModel.answerPendingServerTrash(app, setOf("content://images/2", "content://images/3"), alsoOnServer = false)
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(
+                "content://images/1" to "everywhere",
+                "content://images/2" to "here",
+                "content://images/3" to "here",
+            ),
+            sent,
+        )
+        // Item 3's event could not be recorded (engine not open): it stays pending.
+        assertEquals(listOf("content://images/3"), viewModel.pendingServerTrash.value.map { it.contentUri })
+        store.removeAll(store.items().map { it.contentUri })
     }
 
     @Test
@@ -1055,7 +1116,7 @@ class GalleryViewModelTest {
         whenever(failContext.contentResolver).thenReturn(failResolver)
 
         var deleteSuccess = true
-        viewModel.deleteItem(failContext, item1) { success ->
+        viewModel.deleteItem(failContext, item1, alsoOnServer = false) { success ->
             deleteSuccess = success
         }
         advanceUntilIdle()
@@ -1069,7 +1130,7 @@ class GalleryViewModelTest {
         val successContext = mock<Context>()
         whenever(successContext.contentResolver).thenReturn(successResolver)
 
-        viewModel.deleteItem(successContext, item1) { success ->
+        viewModel.deleteItem(successContext, item1, alsoOnServer = false) { success ->
             deleteSuccess = success
         }
         advanceUntilIdle()
@@ -1121,7 +1182,7 @@ class GalleryViewModelTest {
         // 1. The user declines the system dialog: nothing is deleted and
         //    the item comes back.
         var result: Boolean? = null
-        viewModel.deleteItem(app, pair) { result = it }
+        viewModel.deleteItem(app, pair, alsoOnServer = false) { result = it }
         advanceUntilIdle()
 
         assertEquals(listOf(listOf("content://images/31", "content://images/30")), requested)
@@ -1139,7 +1200,7 @@ class GalleryViewModelTest {
         assertEquals(listOf(pair), viewModel.items.value)
 
         // 2. The user confirms: the system deleted both files.
-        viewModel.deleteItem(app, pair) { result = it }
+        viewModel.deleteItem(app, pair, alsoOnServer = false) { result = it }
         advanceUntilIdle()
         viewModel.onDeleteConsentResult(approved = true)
         advanceUntilIdle()

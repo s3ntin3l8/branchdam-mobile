@@ -82,7 +82,7 @@ class SettingsViewModelRecheckTest {
         SettingsViewModel.testConnectionFn = { com.branchdam.mobile.EngineHolder.testConnection() }
         SettingsViewModel.reachabilityTimeoutMs = 5_000L
         SettingsViewModel.repairDeadlineFn = { com.branchdam.mobile.EngineHolder.repairDeadlineUnix() }
-        SettingsViewModel.trashOnDeviceDeletionFn = { com.branchdam.mobile.EngineHolder.trashOnDeviceDeletion() }
+        SettingsViewModel.deleteDefaultFn = { com.branchdam.mobile.EngineHolder.deleteDefault() }
         SettingsViewModel.testIoDispatcher = Dispatchers.IO
         SettingsViewModel.securePrefsProvider = { com.branchdam.mobile.EncryptedPrefs.get(it) }
         SettingsViewModel.engineInit = { _, _, _, _, _, _ ->
@@ -130,26 +130,26 @@ class SettingsViewModelRecheckTest {
     }
 
     @Test
-    fun testCheckConnection_readsTrashOnDeviceDeletion() = runTest(testDispatcher) {
-        // branchDAM#1243: the handshake says what binning on the phone does;
-        // "" (an older server) leaves the Settings line hidden.
-        var setting = "on"
+    fun testCheckConnection_readsDeleteDefault() = runTest(testDispatcher) {
+        // branchDAM#1260: the handshake says what a delete in another app
+        // does; "" (an older server) leaves the Settings line hidden.
+        var setting = "trash"
         SettingsViewModel.testConnectionFn = { true }
-        SettingsViewModel.trashOnDeviceDeletionFn = { setting }
+        SettingsViewModel.deleteDefaultFn = { setting }
 
         val viewModel = SettingsViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
-        assertEquals("on", viewModel.trashOnDeviceDeletion.value)
+        assertEquals("trash", viewModel.deleteDefault.value)
 
-        setting = "off"
+        setting = "ask"
         viewModel.checkConnection()
         advanceUntilIdle()
-        assertEquals("off", viewModel.trashOnDeviceDeletion.value)
+        assertEquals("ask", viewModel.deleteDefault.value)
 
         setting = ""
         viewModel.checkConnection()
         advanceUntilIdle()
-        assertEquals("", viewModel.trashOnDeviceDeletion.value)
+        assertEquals("", viewModel.deleteDefault.value)
     }
 
     @Test

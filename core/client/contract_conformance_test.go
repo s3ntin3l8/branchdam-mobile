@@ -26,8 +26,8 @@ func clientContractCases() map[string]contracttest.Case {
 		"handshake_response": {
 			DTO: &HandshakeResponse{},
 			ClientOnly: map[string]string{
-				"trashOnDeviceDeletion": "branchDAM#1243: read when the server sends it, absent from the pinned fixture until that lands",
-				"pendingRemovalsCount":  "branchDAM#1261: read when the server sends it, absent from the pinned fixture until that lands",
+				"deleteDefault":        "branchDAM#1260: read when the server sends it, absent from the pinned fixture until that lands",
+				"pendingRemovalsCount": "branchDAM#1261: read when the server sends it, absent from the pinned fixture until that lands",
 			},
 		},
 		"events_request":      {DTO: &AgentEventRequest{}},

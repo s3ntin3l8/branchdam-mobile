@@ -38,6 +38,7 @@ class MediaStoreObserver(
      * Only touched from the single-in-flight debounced scan.
      */
     private val processedTrash = ProcessedTrashStore(prefs)
+    private val pendingServerTrash = com.branchdam.mobile.triage.PendingServerTrashStore(prefs)
 
     /**
      * Bounded to [Dispatchers.IO] so the ContentProvider queries and
@@ -139,7 +140,7 @@ class MediaStoreObserver(
         // recycle bin (images and videos). The persisted processedTrash
         // set prevents re-enqueueing delete events across onChange calls
         // and app restarts.
-        val deletedCount = TrashSyncObserver.processTrashedItems(context, processedTrash)
+        val deletedCount = TrashSyncObserver.processTrashedItems(context, processedTrash, pendingServerTrash)
         if (deletedCount > 0) {
             SyncScheduler.triggerImmediateSync(context)
         }

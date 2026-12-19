@@ -636,13 +636,24 @@ func (e *Engine) LineageReviewsJSON() (string, error) {
 // rather than DB_ERROR. See the package doc on Engine for the
 // rationale.
 func (e *Engine) EnqueueDeleteEvent(localID string) (string, error) {
+	return e.EnqueueDeleteEventWithScope(localID, "")
+}
+
+// EnqueueDeleteEventWithScope is EnqueueDeleteEvent with a scope: "here"
+// (the server keeps the node), "everywhere" (it trashes the node even when
+// another device uploaded it) or "" (the pairing's deleteDefault applies).
+// Any other scope is INVALID_INPUT.
+func (e *Engine) EnqueueDeleteEventWithScope(localID, scope string) (string, error) {
 	if err := e.requireOpen(); err != nil {
 		return "", err
 	}
 	if localID == "" {
 		return "", newError(CodeInvalidInput, "LocalID is required")
 	}
-	payload, err := engine.EncodeDeleteIntent(engine.DeleteIntent{LocalID: localID})
+	if !engine.ValidDeleteScope(scope) {
+		return "", newError(CodeInvalidInput, "scope must be \"here\", \"everywhere\" or empty")
+	}
+	payload, err := engine.EncodeDeleteIntent(engine.DeleteIntent{LocalID: localID, Scope: scope})
 	if err != nil {
 		return "", newError(CodeInvalidInput, "build delete payload: %v", err)
 	}

@@ -208,6 +208,18 @@ func BindingEnqueueDeleteEvent(localID string) (string, error) {
 	return e.EnqueueDeleteEvent(localID)
 }
 
+// BindingEnqueueDeleteEventWithScope is BindingEnqueueDeleteEvent with a
+// scope: "here", "everywhere" or "" (the server applies the pairing's
+// default). Any other value is INVALID_INPUT.
+func BindingEnqueueDeleteEventWithScope(localID, scope string) (string, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	return e.EnqueueDeleteEventWithScope(localID, scope)
+}
+
 // BindingSyncBatch runs a sync cycle with the default retry policy.
 // Returns "uploaded,eventsSent" string on success.
 func BindingSyncBatch(timeoutSecs, batchSize int64) (string, error) {
@@ -770,18 +782,17 @@ func BindingRepairDeadlineUnix() (int64, error) {
 	return e.RepairDeadlineUnix()
 }
 
-// BindingTrashOnDeviceDeletion returns the server's trashOnDeviceDeletion
-// setting from the latest handshake: "on" (binning on the phone moves the
-// photo to the server trash), "off" (the server ignores it) or "" when
-// unknown (no handshake yet, or an older server). Settings shows a read-only
-// line for "on" / "off" and hides it for "".
-func BindingTrashOnDeviceDeletion() (string, error) {
+// BindingDeleteDefault returns the pairing's default for a delete without a
+// scope from the latest handshake: "ignore", "trash" or "ask", or "" when
+// unknown (no handshake yet, or an older server). It decides what happens to
+// photos deleted in other apps, and Settings shows it read-only.
+func BindingDeleteDefault() (string, error) {
 	e, release, err := acquireBindingEngine()
 	if err != nil {
 		return "", err
 	}
 	defer release()
-	return e.TrashOnDeviceDeletion()
+	return e.DeleteDefault()
 }
 
 // BindingResetFailedUploads resets all FAILED upload items back to PENDING.

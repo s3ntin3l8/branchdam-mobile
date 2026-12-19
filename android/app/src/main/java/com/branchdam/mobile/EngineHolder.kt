@@ -247,11 +247,11 @@ object EngineHolder {
      * call failed. An empty result means "not done": the caller must not
      * treat the delete as sent.
      */
-    fun enqueueDeleteEvent(localID: String): String {
+    fun enqueueDeleteEvent(localID: String, scope: String = ""): String {
         if (!nativeAvailable.get()) return java.util.UUID.randomUUID().toString()
         if (!isInitialized) return ""
         return try {
-            queryExecutor.submit(Callable { Branchdam.bindingEnqueueDeleteEvent(localID) }).get()
+            queryExecutor.submit(Callable { Branchdam.bindingEnqueueDeleteEventWithScope(localID, scope) }).get()
         } catch (t: Throwable) {
             Log.w(TAG, "enqueueDeleteEvent failed: $t")
             ""
@@ -367,6 +367,23 @@ object EngineHolder {
             Log.w(TAG, "getMediaStatus failed: $t")
             "NOT_ENQUEUED"
         }
+    }
+
+    /**
+     * True when the server holds (or will hold, once the queued upload ends)
+     * a node for [localID]: its status is COMPLETED, PENDING or IN_PROGRESS.
+     * NOT_ENQUEUED and FAILED have no node to trash. Unlike [getMediaStatus]
+     * this throws when the engine can't answer (not open, DB error), so a
+     * caller never mistakes a failed query for "never uploaded".
+     */
+    fun hasServerCopy(localID: String): Boolean {
+        val status = if (!nativeAvailable.get()) {
+            mockMediaStatusMap[localID] ?: "NOT_ENQUEUED"
+        } else {
+            check(isInitialized) { "engine not initialized" }
+            queryExecutor.submit(Callable { Branchdam.bindingGetMediaStatus(localID) }).get()
+        }
+        return status == "COMPLETED" || status == "PENDING" || status == "IN_PROGRESS"
     }
 
     fun getAllMediaStatuses(): Map<String, String> = getAllMediaStatusesOrNull() ?: emptyMap()
@@ -541,16 +558,17 @@ object EngineHolder {
     }
 
     /**
-     * The server's trashOnDeviceDeletion setting from its latest handshake
-     * (`Branchdam.bindingTrashOnDeviceDeletion`): "on", "off", or "" when
-     * unknown (no handshake yet, an older server, or the engine is closed).
+     * The pairing's deleteDefault from the latest handshake
+     * (`Branchdam.bindingDeleteDefault`): "ignore", "trash" or "ask", or ""
+     * when unknown (no handshake yet, an older server, or the engine is
+     * closed).
      */
-    fun trashOnDeviceDeletion(): String {
+    fun deleteDefault(): String {
         if (!nativeAvailable.get() || !isInitialized) return ""
         return try {
-            queryExecutor.submit(Callable { Branchdam.bindingTrashOnDeviceDeletion() }).get() ?: ""
+            queryExecutor.submit(Callable { Branchdam.bindingDeleteDefault() }).get() ?: ""
         } catch (t: Throwable) {
-            Log.w(TAG, "trashOnDeviceDeletion failed: $t")
+            Log.w(TAG, "deleteDefault failed: $t")
             ""
         }
     }

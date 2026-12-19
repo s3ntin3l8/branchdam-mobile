@@ -48,9 +48,8 @@ type Client struct {
 	httpClient    *http.Client
 	uploadClient  *http.Client
 	keys          keyState
-	// trashOnDeletion is the latest handshake's trashOnDeviceDeletion:
-	// 0 unknown, 1 off, 2 on (TrashOnDeviceDeletion).
-	trashOnDeletion atomic.Int32
+	// deleteDefault is the latest handshake's deleteDefault ("" unknown).
+	deleteDefault atomic.Value
 	// pendingRemovals is the latest handshake's pendingRemovalsCount plus
 	// one: 0 unknown (no handshake yet, or a server without the field).
 	pendingRemovals atomic.Int64

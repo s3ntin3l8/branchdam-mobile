@@ -65,7 +65,7 @@ fun SettingsScreen(
             val isConnected by viewModel.isConnected.collectAsStateWithLifecycle()
             val serverUrl by viewModel.serverUrl.collectAsStateWithLifecycle()
             val repairDeadlineUnix by viewModel.repairDeadlineUnix.collectAsStateWithLifecycle()
-            val trashOnDeviceDeletion by viewModel.trashOnDeviceDeletion.collectAsStateWithLifecycle()
+            val deleteDefault by viewModel.deleteDefault.collectAsStateWithLifecycle()
             val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
             Scaffold(
@@ -136,16 +136,24 @@ fun SettingsScreen(
                         )
                     }
 
-                    if (trashOnDeviceDeletion == "on" || trashOnDeviceDeletion == "off") {
-                        Text(
-                            text = stringResource(
-                                if (trashOnDeviceDeletion == "on") R.string.settings_bin_on_phone_trashes
-                                else R.string.settings_bin_on_phone_ignored
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
+                    val deleteDefaultLabel = when (deleteDefault) {
+                        "ignore" -> R.string.settings_delete_default_ignore
+                        "trash" -> R.string.settings_delete_default_trash
+                        "ask" -> R.string.settings_delete_default_ask
+                        else -> null
+                    }
+                    if (deleteDefaultLabel != null) {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text(
+                                text = stringResource(R.string.settings_delete_default, stringResource(deleteDefaultLabel)),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_delete_default_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
 
                     SettingsCategoryHeader(stringResource(R.string.settings_category_general))
