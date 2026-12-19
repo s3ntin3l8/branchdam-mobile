@@ -170,8 +170,14 @@ fun GalleryScreen(
     }
 
     if (showDeleteConfirmDialog) {
-        val savedCopyCount by produceState<Int?>(null, selectedItemIds) {
-            value = viewModel.countSavedCopies(viewModel.selectedItems())
+        val savedCopyUris by produceState<Set<String>?>(null, selectedItemIds) {
+            value = viewModel.savedCopyUris(viewModel.selectedItems())
+        }
+        val savedCopyCount = savedCopyUris?.size
+        // A saved copy has a server node too, but deleting it never trashes
+        // the master, so only the other backed-up items count.
+        val backedUpOriginals = viewModel.selectedItems().count {
+            it.isBackedUp && it.primaryMediaItem.contentUri !in (savedCopyUris ?: emptySet())
         }
         AlertDialog(
             onDismissRequest = { showDeleteConfirmDialog = false },
@@ -179,7 +185,7 @@ fun GalleryScreen(
             text = {
                 val total = selectedItemIds.size
                 val saved = savedCopyCount
-                val backedUp = viewModel.selectedItems().count { it.isBackedUp }
+                val backedUp = backedUpOriginals
                 Text(
                     when {
                         saved == null -> ""
@@ -192,7 +198,7 @@ fun GalleryScreen(
                             quantityStringResource(R.plurals.gallery_delete_body, total, total)
                         else -> stringResource(
                             R.string.gallery_delete_body_mixed,
-                            backedUp.coerceAtMost(total - saved), total, total - backedUp.coerceAtMost(total - saved),
+                            backedUp, total, total - backedUp,
                         )
                     }
                 )
@@ -206,8 +212,7 @@ fun GalleryScreen(
                 // Only backed-up originals have a server copy to trash.
                 val saved = savedCopyCount
                 val offerServerTrash = saved != null &&
-                    saved < selectedItemIds.size &&
-                    viewModel.selectedItems().any { it.isBackedUp }
+                    backedUpOriginals > 0
                 DeleteChoiceButtons(
                     enabled = savedCopyCount != null,
                     offerServerTrash = offerServerTrash,

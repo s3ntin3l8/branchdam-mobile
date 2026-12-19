@@ -1150,10 +1150,16 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
      * file, the server master stays. A check that can't answer counts as a
      * saved copy, because [deleteGalleryItems] keeps the master then too.
      */
-    suspend fun countSavedCopies(items: List<GalleryItem>): Int = withContext(ioDispatcher) {
-        items.count { item ->
+    suspend fun countSavedCopies(items: List<GalleryItem>): Int = savedCopyUris(items).size
+
+    /**
+     * The content URIs of [items] that are copies saved from the server. A
+     * check that cannot answer counts as saved, which keeps the server master.
+     */
+    suspend fun savedCopyUris(items: List<GalleryItem>): Set<String> = withContext(ioDispatcher) {
+        items.map { it.primaryMediaItem.contentUri }.filterTo(HashSet()) { uri ->
             try {
-                isDownloadedCopy(item.primaryMediaItem.contentUri)
+                isDownloadedCopy(uri)
             } catch (e: Exception) {
                 true
             }

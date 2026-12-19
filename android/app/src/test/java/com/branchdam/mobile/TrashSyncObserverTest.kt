@@ -530,6 +530,24 @@ class TrashSyncObserverTest {
     }
 
     @Test
+    fun testAskLeavesTheItemForARetryWhenTheServerCopyCheckErrors() {
+        val a = trashed(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 1)
+        val pending = PendingServerTrashStore(prefs)
+        val processed = ProcessedTrashStore(prefs)
+        TrashSyncObserver.processNewlyTrashed(
+            items = listOf(a),
+            processed = processed,
+            isOffloaded = { false },
+            hasServerCopy = { throw IllegalStateException("db error") },
+            deleteDefault = "ask",
+            pending = pending,
+            enqueueDelete = { _, _ -> error("must not enqueue") },
+        )
+        assertTrue(pending.items().isEmpty())
+        assertFalse(a.contentUri in processed)
+    }
+
+    @Test
     fun testDeleteDefaultSurvivesAColdStart() {
         assertEquals("", TrashSyncObserver.rememberDeleteDefault(prefs, ""))
         assertEquals("ask", TrashSyncObserver.rememberDeleteDefault(prefs, "ask"))

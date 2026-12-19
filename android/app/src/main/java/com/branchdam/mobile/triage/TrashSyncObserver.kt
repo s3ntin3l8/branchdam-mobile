@@ -77,7 +77,7 @@ object TrashSyncObserver {
                 context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE),
                 EngineHolder.deleteDefault(),
             ),
-            hasServerCopy = { EngineHolder.getMediaStatus(it) != "NOT_ENQUEUED" },
+            hasServerCopy = EngineHolder::hasServerCopy,
             pending = pending,
             enqueueDelete = { uri, scope -> EngineHolder.enqueueDeleteEvent(uri, scope).isNotEmpty() },
         )
@@ -187,9 +187,16 @@ object TrashSyncObserver {
                 }
 
                 if (asking) {
-                    // Never uploaded (or backed-up-excluded): there is no
+                    // Never uploaded, failed or backed-up-excluded: there is no
                     // server node to trash, so there is nothing to ask.
-                    if (!hasServerCopy(item.contentUri)) {
+                    // A query that errors leaves the item unrecorded so the
+                    // next pass asks again, never a silent "nothing to ask".
+                    val serverCopy = try {
+                        hasServerCopy(item.contentUri)
+                    } catch (_: Exception) {
+                        continue
+                    }
+                    if (!serverCopy) {
                         handled.add(item.contentUri)
                         continue
                     }

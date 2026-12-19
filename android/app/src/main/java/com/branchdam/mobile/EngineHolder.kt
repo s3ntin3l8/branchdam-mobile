@@ -369,6 +369,23 @@ object EngineHolder {
         }
     }
 
+    /**
+     * True when the server holds (or will hold, once the queued upload ends)
+     * a node for [localID]: its status is COMPLETED, PENDING or IN_PROGRESS.
+     * NOT_ENQUEUED and FAILED have no node to trash. Unlike [getMediaStatus]
+     * this throws when the engine can't answer (not open, DB error), so a
+     * caller never mistakes a failed query for "never uploaded".
+     */
+    fun hasServerCopy(localID: String): Boolean {
+        val status = if (!nativeAvailable.get()) {
+            mockMediaStatusMap[localID] ?: "NOT_ENQUEUED"
+        } else {
+            check(isInitialized) { "engine not initialized" }
+            queryExecutor.submit(Callable { Branchdam.bindingGetMediaStatus(localID) }).get()
+        }
+        return status == "COMPLETED" || status == "PENDING" || status == "IN_PROGRESS"
+    }
+
     fun getAllMediaStatuses(): Map<String, String> = getAllMediaStatusesOrNull() ?: emptyMap()
 
     /**
