@@ -130,7 +130,12 @@ func (e *Engine) uploadsPausedForSpace(ctx context.Context) bool {
 			}
 		}
 	}
-	e.ResumeUploads()
+	// Figures were just fetched above, so no forced refresh on the next sync
+	// (unlike the manual ResumeUploads path).
+	e.space.mu.Lock()
+	e.space.paused = false
+	e.space.needBytes = 0
+	e.space.mu.Unlock()
 	slog.Info("engine: resuming uploads, the server reports enough free space")
 	return false
 }

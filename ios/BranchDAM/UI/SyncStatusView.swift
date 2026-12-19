@@ -70,6 +70,16 @@ final class SyncStatusViewModel: ObservableObject {
         syncResultMessage = nil
         startProgressPolling()
 
+        // "Sync Now" is the manual retry: like Android, it lifts the
+        // server-full pause (and resets failed uploads) before syncing.
+        Task { @MainActor [weak self] in
+            _ = await BranchDamCoreBridge.shared.resetFailedUploadsAsync()
+            guard let self = self, !self.isCancelled else { return }
+            self.startImmediateSync()
+        }
+    }
+
+    private func startImmediateSync() {
         BackgroundSyncManager.shared.triggerImmediateSync { [weak self] success in
             guard let self = self else { return }
             Task { @MainActor in
@@ -149,7 +159,7 @@ final class SyncStatusViewModel: ObservableObject {
     /// unknown (an older server, or no handshake yet).
     nonisolated static func serverFreeSpaceLabel(_ storage: ServerSpaceStatus) -> String? {
         guard storage.known else { return nil }
-        let free = ByteCountFormatter.string(fromByteCount: max(storage.freeBytes, 0), countStyle: .file)
+        let free = ByteCountFormatter.string(fromByteCount: max(storage.freeBytes, 0), countStyle: .binary)
         return String(localized: "Server: \(free) free")
     }
 
