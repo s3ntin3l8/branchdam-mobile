@@ -138,6 +138,15 @@ func TestSyncUploads_ResumesWhenHandshakeShowsRoom(t *testing.T) {
 	if row := uploadRow(t, q, item.ID); row.Status != queue.UploadCompleted {
 		t.Errorf("item status = %s, want COMPLETED", row.Status)
 	}
+
+	// The auto-resume handshake is fresh, so the next sync must not repeat it.
+	shakes := srv.shakes.Load()
+	if _, err := eng.SyncUploads(context.Background(), 10); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.shakes.Load(); got != shakes {
+		t.Errorf("handshakes = %d after a follow-up sync, want still %d", got, shakes)
+	}
 }
 
 // A manual retry (ResetFailedUploads) lifts the pause without a handshake.
