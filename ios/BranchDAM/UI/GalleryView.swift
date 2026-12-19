@@ -133,20 +133,137 @@ public struct GalleryDateRange: Equatable, Sendable {
     }
 }
 
+/// A user album or smart album offered in the filter sheet.
+public struct GalleryAlbum: Identifiable, Equatable, Sendable {
+    /// `PHAssetCollection.localIdentifier`.
+    public let id: String
+    public let title: String
+
+    public init(id: String, title: String) {
+        self.id = id
+        self.title = title
+    }
+}
+
+public struct GalleryAlbumSnapshot: Sendable {
+    public let albums: [GalleryAlbum]
+    /// Asset IDs in any of the selected albums.
+    public let members: Set<String>
+    /// Whether an album missing from `albums` is gone, not just hidden by the
+    /// current photo access.
+    public let isComplete: Bool
+
+    public init(albums: [GalleryAlbum], members: Set<String>, isComplete: Bool) {
+        self.albums = albums
+        self.members = members
+        self.isComplete = isComplete
+    }
+}
+
+/// Reads albums and the membership of the selected ones. Blocking: call it off
+/// the main actor.
+public struct GalleryAlbumSource: Sendable {
+    let snapshot: @Sendable (_ selected: Set<String>) -> GalleryAlbumSnapshot
+
+    public init(snapshot: @escaping @Sendable (Set<String>) -> GalleryAlbumSnapshot) {
+        self.snapshot = snapshot
+    }
+
+    public static let photoKit = GalleryAlbumSource { selected in
+        let assetOptions = PhotoKitAssetFetch.options(for: .discovery)
+        assetOptions.predicate = NSPredicate(
+            format: "mediaType == %d OR mediaType == %d",
+            PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue
+        )
+
+        func candidate(_ collection: PHAssetCollection) -> GalleryAlbumCandidate {
+            GalleryAlbumCandidate(
+                id: collection.localIdentifier,
+                title: collection.localizedTitle ?? "",
+                isEmpty: { PHAsset.fetchAssets(in: collection, options: assetOptions).firstObject == nil },
+                forEachAssetID: { body in
+                    PHAsset.fetchAssets(in: collection, options: assetOptions)
+                        .enumerateObjects { asset, _, stop in
+                            // A superseded read is discarded, so stop walking.
+                            if Task.isCancelled {
+                                stop.pointee = true
+                            } else {
+                                body(asset.localIdentifier)
+                            }
+                        }
+                }
+            )
+        }
+
+        var userAlbums: [GalleryAlbumCandidate] = []
+        PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: nil)
+            .enumerateObjects { collection, _, _ in userAlbums.append(candidate(collection)) }
+
+        let smartSubtypes: [PHAssetCollectionSubtype] = [
+            .smartAlbumScreenshots, .smartAlbumSelfPortraits, .smartAlbumPanoramas, .smartAlbumSlomoVideos
+        ]
+        var smartAlbums: [GalleryAlbumCandidate] = []
+        for subtype in smartSubtypes {
+            PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: subtype, options: nil)
+                .enumerateObjects { collection, _, _ in smartAlbums.append(candidate(collection)) }
+        }
+
+        return GalleryAlbumSource.makeSnapshot(
+            userAlbums: userAlbums, smartAlbums: smartAlbums, selected: selected,
+            authorization: PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        )
+    }
+
+    /// User albums by title, then the non-empty smart albums, and the members of
+    /// the selected ones. Returns early, with a partial result, once cancelled.
+    static func makeSnapshot(userAlbums: [GalleryAlbumCandidate], smartAlbums: [GalleryAlbumCandidate],
+                             selected: Set<String>,
+                             authorization: PHAuthorizationStatus) -> GalleryAlbumSnapshot {
+        var listed = userAlbums.sorted {
+            $0.title.localizedStandardCompare($1.title) == .orderedAscending
+        }
+        // A selected album stays listed when empty, so it can be deselected.
+        listed += smartAlbums.filter { !Task.isCancelled && (selected.contains($0.id) || !$0.isEmpty()) }
+
+        var members = Set<String>()
+        for album in listed where selected.contains(album.id) && !Task.isCancelled {
+            album.forEachAssetID { members.insert($0) }
+        }
+
+        return GalleryAlbumSnapshot(
+            albums: listed.map { GalleryAlbum(id: $0.id, title: $0.title) },
+            members: members,
+            isComplete: authorization == .authorized
+        )
+    }
+}
+
+/// An album as fetched; its assets are read only when asked for.
+struct GalleryAlbumCandidate {
+    let id: String
+    let title: String
+    let isEmpty: () -> Bool
+    let forEachAssetID: (@escaping (String) -> Void) -> Void
+}
+
 public struct GalleryFilters: Equatable, Sendable {
     public var mediaTypes: Set<GalleryMediaTypeFilter> = []
     public var statuses: Set<GalleryBackupStatusFilter> = []
     public var favoritesOnly = false
     public var pairsOnly = false
     public var dateRange: GalleryDateRange?
+    /// Selected `PHAssetCollection.localIdentifier`s. Empty = all.
+    public var albumIds: Set<String> = []
 
     public init(mediaTypes: Set<GalleryMediaTypeFilter> = [], statuses: Set<GalleryBackupStatusFilter> = [],
-                favoritesOnly: Bool = false, pairsOnly: Bool = false, dateRange: GalleryDateRange? = nil) {
+                favoritesOnly: Bool = false, pairsOnly: Bool = false, dateRange: GalleryDateRange? = nil,
+                albumIds: Set<String> = []) {
         self.mediaTypes = mediaTypes
         self.statuses = statuses
         self.favoritesOnly = favoritesOnly
         self.pairsOnly = pairsOnly
         self.dateRange = dateRange
+        self.albumIds = albumIds
     }
 
     public var isActive: Bool { self != GalleryFilters() }
@@ -165,7 +282,8 @@ public struct GalleryFilters: Equatable, Sendable {
             statuses: values(.galleryFilterStatuses),
             favoritesOnly: defaults.bool(forKey: BranchDamKeys.galleryFilterFavorites.rawValue),
             pairsOnly: defaults.bool(forKey: BranchDamKeys.galleryFilterPairs.rawValue),
-            dateRange: dateRange
+            dateRange: dateRange,
+            albumIds: Set(defaults.stringArray(forKey: BranchDamKeys.galleryFilterAlbums.rawValue) ?? [])
         )
     }
 
@@ -174,6 +292,7 @@ public struct GalleryFilters: Equatable, Sendable {
         defaults.set(statuses.map(\.rawValue).sorted(), forKey: BranchDamKeys.galleryFilterStatuses.rawValue)
         defaults.set(favoritesOnly, forKey: BranchDamKeys.galleryFilterFavorites.rawValue)
         defaults.set(pairsOnly, forKey: BranchDamKeys.galleryFilterPairs.rawValue)
+        defaults.set(albumIds.sorted(), forKey: BranchDamKeys.galleryFilterAlbums.rawValue)
         defaults.set(dateRange?.from, forKey: BranchDamKeys.galleryFilterDateFrom.rawValue)
         defaults.set(dateRange?.toExclusive, forKey: BranchDamKeys.galleryFilterDateToExclusive.rawValue)
     }
@@ -189,11 +308,20 @@ public class GalleryViewModel: ObservableObject {
     @Published public var filters: GalleryFilters {
         didSet {
             filters.save(to: defaults)
+            if filters.albumIds != oldValue.albumIds {
+                albumSelection = nil
+                if filters.albumIds.isEmpty {
+                    albumTask?.cancel()
+                } else {
+                    refreshAlbums()
+                }
+            }
             updateVisibleItems()
-            // A hidden item must not stay selected for upload or reclaim.
-            selectedIds.formIntersection(visibleItems.map(\.id))
+            deselectHiddenItems()
         }
     }
+    /// Albums the filter sheet offers.
+    @Published public private(set) var albums: [GalleryAlbum] = []
     @Published public var isLoading = true
     /// True until the load has read every item's status and pairing.
     @Published public private(set) var isResolving = false
@@ -204,19 +332,97 @@ public class GalleryViewModel: ObservableObject {
     @Published public var batchStatusMessage: String? = nil
 
     private let defaults: UserDefaults
+    private let albumSource: GalleryAlbumSource
+    private var albumTask: Task<Void, Never>?
 
-    public init(defaults: UserDefaults = .standard) {
+    /// The selected albums that can be read, and their members.
+    private struct AlbumSelection {
+        let ids: Set<String>
+        let members: Set<String>
+    }
+    /// `nil` until the selected albums have been read.
+    private var albumSelection: AlbumSelection?
+
+    /// Selected albums the current photo access does not show.
+    var unavailableAlbumIds: [String] {
+        guard let readable = albumSelection?.ids else { return [] }
+        return filters.albumIds.subtracting(readable).sorted()
+    }
+
+    /// True while albums are selected but their members are not yet known.
+    var isReadingAlbums: Bool { !filters.albumIds.isEmpty && albumSelection == nil }
+
+    public init(defaults: UserDefaults = .standard, albumSource: GalleryAlbumSource = .photoKit) {
         self.defaults = defaults
+        self.albumSource = albumSource
         self.filters = GalleryFilters.load(from: defaults)
     }
 
     private func updateVisibleItems() {
-        visibleItems = Self.applyFilters(items, filters)
+        // Showing nothing, not everything: batch actions act on what is shown.
+        guard !isReadingAlbums else {
+            visibleItems = []
+            return
+        }
+        var effective = filters
+        effective.albumIds = albumSelection?.ids ?? []
+        visibleItems = Self.applyFilters(items, effective, albumMembers: albumSelection?.members ?? [])
+    }
+
+    /// A hidden item must not stay selected for upload or reclaim.
+    private func deselectHiddenItems() {
+        // Until the albums are read, what is hidden is not known.
+        guard !isReadingAlbums else { return }
+        selectedIds.formIntersection(visibleItems.map(\.id))
+    }
+
+    /// Re-lists the albums and re-reads the members of the selected ones.
+    func refreshAlbums() {
+        albumTask?.cancel()
+        let selected = filters.albumIds
+        let source = albumSource
+        albumTask = Task { [weak self] in
+            let read = Task.detached(priority: .userInitiated) {
+                source.snapshot(selected)
+            }
+            // A detached task does not inherit cancellation.
+            let snapshot = await withTaskCancellationHandler {
+                await read.value
+            } onCancel: {
+                read.cancel()
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.apply(snapshot, selected: selected)
+        }
+    }
+
+    private func apply(_ snapshot: GalleryAlbumSnapshot, selected: Set<String>) {
+        albums = snapshot.albums
+        let available = selected.intersection(snapshot.albums.map(\.id))
+        if snapshot.isComplete && available != selected {
+            // Deleted albums: forget them, which reads the remaining ones again.
+            filters.albumIds = available
+            return
+        }
+        albumSelection = AlbumSelection(ids: available, members: snapshot.members)
+        updateVisibleItems()
+        deselectHiddenItems()
+    }
+
+    /// Returns once no album read is pending.
+    func waitForAlbums() async {
+        var awaited: Task<Void, Never>?
+        while let task = albumTask, task != awaited {
+            awaited = task
+            await task.value
+        }
     }
 
     /// Values within a section are ORed, sections are ANDed, and an empty
     /// section constrains nothing.
-    nonisolated static func applyFilters(_ items: [GalleryItem], _ filters: GalleryFilters) -> [GalleryItem] {
+    /// `albumMembers` holds the assets of any album in `filters.albumIds`.
+    nonisolated static func applyFilters(_ items: [GalleryItem], _ filters: GalleryFilters,
+                                         albumMembers: Set<String> = []) -> [GalleryItem] {
         guard filters.isActive else { return items }
         return items.filter { item in
             (filters.mediaTypes.isEmpty || filters.mediaTypes.contains { $0.matches(item) })
@@ -224,6 +430,7 @@ public class GalleryViewModel: ObservableObject {
                 && (!filters.favoritesOnly || item.isFavorite)
                 && (!filters.pairsOnly || item.lineageStatus == "Paired" || item.lineageStatus == "RAW+JPEG")
                 && (filters.dateRange?.contains(item.creationDate) ?? true)
+                && (filters.albumIds.isEmpty || albumMembers.contains(item.id))
         }
     }
 
@@ -241,6 +448,7 @@ public class GalleryViewModel: ObservableObject {
         loadTask?.cancel()
         isLoading = true
         isResolving = true
+        refreshAlbums()
 
         let task = Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return }
@@ -729,7 +937,8 @@ public struct GalleryView: View {
                             viewModel.clearSelection()
                         }
                     } else if !viewModel.isLoading && !viewModel.items.isEmpty
-                                && !(viewModel.isResolving && viewModel.visibleItems.isEmpty) {
+                                && !((viewModel.isResolving || viewModel.isReadingAlbums)
+                                     && viewModel.visibleItems.isEmpty) {
                         Text("\(viewModel.visibleItems.count) items")
                             .font(.caption)
                             .foregroundColor(.secondary)
@@ -767,7 +976,8 @@ public struct GalleryView: View {
                 }
             }
             .sheet(isPresented: $isShowingFilters) {
-                GalleryFilterSheet(filters: $viewModel.filters)
+                GalleryFilterSheet(filters: $viewModel.filters, albums: viewModel.albums,
+                                   unavailableAlbumIds: viewModel.unavailableAlbumIds)
             }
             .task {
                 await viewModel.load()
@@ -807,7 +1017,7 @@ public struct GalleryView: View {
             )
         } else if viewModel.visibleItems.isEmpty {
             // Status and pair filters match only once an item has been read.
-            if viewModel.isResolving {
+            if viewModel.isResolving || viewModel.isReadingAlbums {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -923,6 +1133,8 @@ public struct GalleryView: View {
 
 private struct GalleryFilterSheet: View {
     @Binding var filters: GalleryFilters
+    let albums: [GalleryAlbum]
+    let unavailableAlbumIds: [String]
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -930,15 +1142,29 @@ private struct GalleryFilterSheet: View {
             List {
                 Section(header: Text("Media Type")) {
                     ForEach(GalleryMediaTypeFilter.allCases, id: \.self) { type in
-                        row(type.title, isOn: filters.mediaTypes.contains(type)) {
+                        row(Text(type.title), isOn: filters.mediaTypes.contains(type)) {
                             filters.mediaTypes.formSymmetricDifference([type])
                         }
                     }
                 }
                 Section(header: Text("Backup Status")) {
                     ForEach(GalleryBackupStatusFilter.allCases, id: \.self) { status in
-                        row(status.title, isOn: filters.statuses.contains(status)) {
+                        row(Text(status.title), isOn: filters.statuses.contains(status)) {
                             filters.statuses.formSymmetricDifference([status])
+                        }
+                    }
+                }
+                if !albums.isEmpty || !unavailableAlbumIds.isEmpty {
+                    Section(header: Text("Albums")) {
+                        ForEach(albums) { album in
+                            row(Text(verbatim: album.title), isOn: filters.albumIds.contains(album.id)) {
+                                filters.albumIds.formSymmetricDifference([album.id])
+                            }
+                        }
+                        ForEach(unavailableAlbumIds, id: \.self) { id in
+                            row(Text("Unavailable album"), isOn: true) {
+                                filters.albumIds.remove(id)
+                            }
                         }
                     }
                 }
@@ -997,10 +1223,10 @@ private struct GalleryFilterSheet: View {
         filters.dateRange = .ofLocalDays(first: first, last: last, calendar: .current)
     }
 
-    private func row(_ title: LocalizedStringKey, isOn: Bool, toggle: @escaping () -> Void) -> some View {
+    private func row(_ title: Text, isOn: Bool, toggle: @escaping () -> Void) -> some View {
         Button(action: toggle) {
             HStack {
-                Text(title)
+                title
                     .foregroundColor(.primary)
                 Spacer()
                 if isOn {

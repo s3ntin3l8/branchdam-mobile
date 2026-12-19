@@ -58,6 +58,10 @@ public enum BranchDamKeys: String {
     /// Gallery filter: date range end (`Date`, exclusive).
     case galleryFilterDateToExclusive = "branchdam_gallery_filter_date_to_exclusive"
 
+    /// Gallery filter: selected albums (`PHAssetCollection.localIdentifier`s).
+    /// Empty or absent = all.
+    case galleryFilterAlbums = "branchdam_gallery_filter_albums"
+
     /// Whether camera-roll imports may include hidden photos. Defaults to off.
     case includeHiddenPhotos = "branchdam_include_hidden_photos"
 

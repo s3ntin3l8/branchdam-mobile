@@ -238,7 +238,8 @@ final class GalleryViewModelTests: XCTestCase {
         let filters = GalleryFilters(mediaTypes: [.raw, .videos], statuses: [.failed],
                                      favoritesOnly: true, pairsOnly: true,
                                      dateRange: GalleryDateRange(from: Date(timeIntervalSince1970: 0),
-                                                                 toExclusive: Date(timeIntervalSince1970: 86_400)))
+                                                                 toExclusive: Date(timeIntervalSince1970: 86_400)),
+                                     albumIds: ["trips", "screenshots"])
         GalleryViewModel(defaults: defaults).filters = filters
 
         XCTAssertEqual(GalleryViewModel(defaults: defaults).filters, filters)
@@ -263,5 +264,145 @@ final class GalleryViewModelTests: XCTestCase {
         vm.filters = GalleryFilters(mediaTypes: [.videos])
 
         XCTAssertEqual(vm.selectedIds, ["video"])
+    }
+
+    // MARK: - Albums
+
+    private func albumSource(_ albums: [String: Set<String>], isComplete: Bool = true) -> GalleryAlbumSource {
+        GalleryAlbumSource { selected in
+            GalleryAlbumSnapshot(
+                albums: albums.keys.sorted().map { GalleryAlbum(id: $0, title: $0) },
+                members: selected.reduce(into: Set<String>()) { $0.formUnion(albums[$1] ?? []) },
+                isComplete: isComplete
+            )
+        }
+    }
+
+    @MainActor
+    private func albumViewModel(_ defaults: UserDefaults, isComplete: Bool = true) -> GalleryViewModel {
+        let vm = GalleryViewModel(defaults: defaults, albumSource: albumSource(
+            ["trips": ["photo", "video"], "screenshots": ["video", "raw"], "empty": []], isComplete: isComplete
+        ))
+        vm.items = filterFixture
+        return vm
+    }
+
+    func testOnlyAlbumMembersPass() {
+        let result = GalleryViewModel.applyFilters(filterFixture, GalleryFilters(albumIds: ["trips"]),
+                                                   albumMembers: ["photo", "live"])
+        XCTAssertEqual(result.map(\.id), ["photo", "live"])
+    }
+
+    @MainActor
+    func testTwoAlbumsAreORedAndEmptySelectionShowsAll() async {
+        let vm = albumViewModel(makeDefaults())
+
+        vm.filters.albumIds = ["trips", "screenshots"]
+        await vm.waitForAlbums()
+        XCTAssertEqual(vm.visibleItems.map(\.id), ["photo", "video", "raw"])
+
+        vm.filters.albumIds = []
+        XCTAssertEqual(vm.visibleItems.map(\.id), filterFixture.map(\.id))
+    }
+
+    @MainActor
+    func testNothingIsShownUntilSelectedAlbumsAreRead() async {
+        let vm = albumViewModel(makeDefaults())
+        vm.selectAll()
+
+        vm.filters.albumIds = ["trips"]
+        XCTAssertTrue(vm.visibleItems.isEmpty)
+        XCTAssertTrue(vm.selectedItems.isEmpty)
+
+        await vm.waitForAlbums()
+        XCTAssertEqual(vm.selectedIds, ["photo", "video"])
+    }
+
+    @MainActor
+    func testEmptyAlbumShowsNothing() async {
+        let vm = albumViewModel(makeDefaults())
+        vm.filters.albumIds = ["empty"]
+        await vm.waitForAlbums()
+
+        XCTAssertTrue(vm.visibleItems.isEmpty)
+        XCTAssertFalse(vm.isReadingAlbums)
+    }
+
+    @MainActor
+    func testStalePersistedAlbumIsDropped() async {
+        let defaults = makeDefaults()
+        GalleryFilters(albumIds: ["trips", "deleted"]).save(to: defaults)
+        let vm = albumViewModel(defaults)
+
+        vm.refreshAlbums()
+        await vm.waitForAlbums()
+
+        XCTAssertEqual(vm.visibleItems.map(\.id), ["photo", "video"])
+        XCTAssertEqual(GalleryFilters.load(from: defaults).albumIds, ["trips"])
+    }
+
+    @MainActor
+    func testUnreadableAlbumIsIgnoredButKeptWithPartialAccess() async {
+        let defaults = makeDefaults()
+        GalleryFilters(albumIds: ["hidden"]).save(to: defaults)
+        let vm = albumViewModel(defaults, isComplete: false)
+
+        vm.refreshAlbums()
+        await vm.waitForAlbums()
+
+        XCTAssertEqual(vm.visibleItems.map(\.id), filterFixture.map(\.id))
+        XCTAssertEqual(GalleryFilters.load(from: defaults).albumIds, ["hidden"])
+        XCTAssertEqual(vm.unavailableAlbumIds, ["hidden"])
+
+        vm.filters.albumIds.remove("hidden")
+        XCTAssertEqual(vm.unavailableAlbumIds, [])
+    }
+
+    @MainActor
+    func testSupersededAlbumReadIsCancelled() async {
+        let started = expectation(description: "read started")
+        let finished = expectation(description: "read finished")
+        let release = DispatchSemaphore(value: 0)
+        let vm = GalleryViewModel(defaults: makeDefaults(), albumSource: GalleryAlbumSource { _ in
+            started.fulfill()
+            release.wait()
+            XCTAssertTrue(Task.isCancelled)
+            finished.fulfill()
+            return GalleryAlbumSnapshot(albums: [], members: [], isComplete: false)
+        })
+
+        vm.filters.albumIds = ["trips"]
+        await fulfillment(of: [started], timeout: 5)
+        vm.filters.albumIds = []
+        release.signal()
+        await fulfillment(of: [finished], timeout: 5)
+    }
+
+    private func candidate(_ id: String, title: String? = nil, assets: [String]) -> GalleryAlbumCandidate {
+        GalleryAlbumCandidate(id: id, title: title ?? id,
+                              isEmpty: { assets.isEmpty },
+                              forEachAssetID: { body in assets.forEach(body) })
+    }
+
+    func testSnapshotListsUserAlbumsByTitleThenNonEmptySmartAlbums() {
+        let snapshot = GalleryAlbumSource.makeSnapshot(
+            userAlbums: [candidate("b", title: "Trip 10", assets: []), candidate("a", title: "Trip 2", assets: ["1"])],
+            smartAlbums: [candidate("empty", assets: []), candidate("selfies", assets: ["2"]),
+                          candidate("selectedEmpty", assets: [])],
+            selected: ["a", "selfies", "selectedEmpty"],
+            authorization: .authorized
+        )
+
+        XCTAssertEqual(snapshot.albums.map(\.id), ["a", "b", "selfies", "selectedEmpty"])
+        XCTAssertEqual(snapshot.members, ["1", "2"])
+        XCTAssertTrue(snapshot.isComplete)
+    }
+
+    func testSnapshotIsIncompleteWithoutFullAccess() {
+        for status: PHAuthorizationStatus in [.limited, .denied, .restricted, .notDetermined] {
+            let snapshot = GalleryAlbumSource.makeSnapshot(userAlbums: [], smartAlbums: [], selected: [],
+                                                           authorization: status)
+            XCTAssertFalse(snapshot.isComplete)
+        }
     }
 }
