@@ -67,6 +67,7 @@
         <item quantity="one">Remove %1$d photo</item>
         <item quantity="other">Remove %1$d photos</item>
     </plurals>
+    <string name="gallery_removals_keep_all">Keep all</string>
     <string name="gallery_removals_cancel">Cancel</string>
     <plurals name="gallery_removals_done">
         <item quantity="one">Removed %1$d photo from this phone</item>

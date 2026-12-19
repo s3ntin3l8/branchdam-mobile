@@ -53,6 +53,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
@@ -100,7 +102,14 @@ fun GalleryScreen(
     val collectionsState by viewModel.collectionsState.collectAsStateWithLifecycle()
     val collectionBanner by viewModel.collectionBanner.collectAsStateWithLifecycle()
     val pendingRemovals by viewModel.pendingRemovals.collectAsStateWithLifecycle()
-    var showRemovalReview by remember { mutableStateOf(false) }
+    var showRemovalReviewRequested by rememberSaveable { mutableStateOf(false) }
+    val showRemovalReview = showRemovalReviewRequested && pendingRemovals.isNotEmpty()
+    LaunchedEffect(pendingRemovals.isEmpty()) {
+        if (pendingRemovals.isEmpty()) showRemovalReviewRequested = false
+    }
+    // A sync can store removals while this screen's ViewModel is alive on
+    // another tab; look again whenever the screen comes back.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshPendingRemovals() }
     var showUploadAllDialog by remember { mutableStateOf(false) }
     val activeFilterCount by viewModel.activeFilterCount.collectAsStateWithLifecycle()
     val noFoldersSelected by viewModel.noFoldersSelected.collectAsStateWithLifecycle()
@@ -229,12 +238,12 @@ fun GalleryScreen(
         )
     }
 
-    if (showRemovalReview && pendingRemovals.isNotEmpty()) {
+    if (showRemovalReview) {
         PendingRemovalsReviewDialog(
             items = pendingRemovals,
-            onDismiss = { showRemovalReview = false },
+            onDismiss = { showRemovalReviewRequested = false },
             onConfirm = { removeIds ->
-                showRemovalReview = false
+                showRemovalReviewRequested = false
                 viewModel.removePendingFromPhone(context, removeIds) { removed ->
                     if (removed > 0) {
                         scope.launch {
@@ -246,8 +255,6 @@ fun GalleryScreen(
                 }
             },
         )
-    } else if (showRemovalReview) {
-        showRemovalReview = false
     }
 
     val banner = collectionBanner
@@ -494,7 +501,7 @@ fun GalleryScreen(
                 PendingRemovalsBanner(
                     count = pendingRemovals.size,
                     onRemove = { viewModel.removePendingFromPhone(context, pendingRemovals.mapTo(HashSet()) { it.id }) },
-                    onReview = { showRemovalReview = true },
+                    onReview = { showRemovalReviewRequested = true },
                 )
             }
             val collection = selectedCollection
@@ -764,7 +771,13 @@ private fun PendingRemovalsReviewDialog(
         },
         confirmButton = {
             Button(onClick = { onConfirm(removeIds) }) {
-                Text(pluralStringResource(R.plurals.gallery_removals_confirm, removeIds.size, removeIds.size))
+                Text(
+                    if (removeIds.isEmpty()) {
+                        stringResource(R.string.gallery_removals_keep_all)
+                    } else {
+                        pluralStringResource(R.plurals.gallery_removals_confirm, removeIds.size, removeIds.size)
+                    },
+                )
             }
         },
         dismissButton = {

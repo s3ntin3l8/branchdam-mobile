@@ -148,6 +148,9 @@ func TestSyncRemovals_CancelledRemovalIsDropped(t *testing.T) {
 	if len(pending) != 1 || pending[0].ID != 2 {
 		t.Fatalf("pending = %+v, want only removal 2", pending)
 	}
+	if got, _ := q.GetServerStates(); got["l1"] == "trashed" || got["l2"] != "trashed" {
+		t.Errorf("server states = %v, want the restored item l1 no longer trashed and l2 still trashed", got)
+	}
 
 	// All restored: the count is 0, and the stored removal is still dropped.
 	s.setPending(nil)

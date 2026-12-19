@@ -91,27 +91,32 @@ func (q *Queue) SyncServerRemovals(listed []RemovalIn) (int, error) {
 		if localID != "" {
 			// The server trashed it: the gallery says so until the user
 			// decides.
-			if _, err := tx.Exec(`UPDATE local_media_state SET server_state = ?, server_checked_unix = ? WHERE node_uuid = ?`,
-				ServerStateTrashed, now, r.NodeUUID); err != nil {
+			if _, err := tx.Exec(`UPDATE local_media_state SET server_state = ?, server_checked_unix = ? WHERE local_id = ?`,
+				ServerStateTrashed, now, localID); err != nil {
 				return 0, fmt.Errorf("mark removal's item trashed failed: %w", err)
 			}
 		}
 		added++
 	}
 
-	rows, err := tx.Query(`SELECT removal_id FROM server_removal WHERE result = ''`)
+	rows, err := tx.Query(`SELECT removal_id, local_id FROM server_removal WHERE result = ''`)
 	if err != nil {
 		return 0, fmt.Errorf("query undecided removals failed: %w", err)
 	}
-	var drop []int64
+	type dropped struct {
+		id      int64
+		localID string
+	}
+	var drop []dropped
 	for rows.Next() {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var lid string
+		if err := rows.Scan(&id, &lid); err != nil {
 			_ = rows.Close()
 			return 0, fmt.Errorf("read undecided removals failed: %w", err)
 		}
 		if !keep[id] {
-			drop = append(drop, id)
+			drop = append(drop, dropped{id, lid})
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -119,9 +124,21 @@ func (q *Queue) SyncServerRemovals(listed []RemovalIn) (int, error) {
 		return 0, err
 	}
 	_ = rows.Close()
-	for _, id := range drop {
-		if _, err := tx.Exec(`DELETE FROM server_removal WHERE removal_id = ? AND result = ''`, id); err != nil {
+	for _, d := range drop {
+		if _, err := tx.Exec(`DELETE FROM server_removal WHERE removal_id = ? AND result = ''`, d.id); err != nil {
 			return 0, fmt.Errorf("drop cancelled removal failed: %w", err)
+		}
+		if d.localID == "" {
+			continue
+		}
+		// Restored on the server: the item is live again, so clear the
+		// trashed mark (unless another removal still names the item) and
+		// let the next server-state refresh re-check it.
+		if _, err := tx.Exec(`UPDATE local_media_state SET server_state = '', server_checked_unix = 0
+			WHERE local_id = ? AND server_state = ?
+			AND NOT EXISTS (SELECT 1 FROM server_removal WHERE local_id = ?)`,
+			d.localID, ServerStateTrashed, d.localID); err != nil {
+			return 0, fmt.Errorf("clear restored item's trashed mark failed: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
