@@ -62,10 +62,10 @@ final class GalleryViewModelTests: XCTestCase {
 
     private func item(_ id: String, status: String = "NOT_ENQUEUED", lineage: String = "Unpaired",
                       isRaw: Bool = false, isVideo: Bool = false, isFavorite: Bool = false,
-                      isLivePhoto: Bool = false) -> GalleryItem {
+                      isLivePhoto: Bool = false, date: Date? = nil) -> GalleryItem {
         GalleryItem(id: id, asset: PHAsset(), lineageStatus: lineage, isRaw: isRaw,
                     isOffloaded: status == "OFFLOADED", backupStatus: status,
-                    isVideo: isVideo, isFavorite: isFavorite, isLivePhoto: isLivePhoto)
+                    isVideo: isVideo, isFavorite: isFavorite, isLivePhoto: isLivePhoto, creationDate: date)
     }
 
     private var filterFixture: [GalleryItem] {
@@ -157,11 +157,88 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertTrue(GalleryViewModel.applyFilters([placeholder], GalleryFilters(statuses: [.notBackedUp])).isEmpty)
     }
 
+    private var berlin: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Berlin")!
+        return calendar
+    }
+
+    private func date(_ iso: String) -> Date {
+        ISO8601DateFormatter().date(from: iso)!
+    }
+
+    @MainActor
+    func testDateRangeIncludesFirstAndLastDayOnlyAndClearingRestoresAll() {
+        let vm = GalleryViewModel(defaults: makeDefaults())
+        vm.items = [
+            item("before", date: date("2026-03-09T23:59:59+01:00")),
+            item("first", date: date("2026-03-10T00:00:00+01:00")),
+            item("last", date: date("2026-03-12T23:59:59+01:00")),
+            item("after", date: date("2026-03-13T00:00:00+01:00")),
+            item("undated")
+        ]
+        vm.filters.dateRange = .ofLocalDays(first: date("2026-03-10T15:00:00+01:00"),
+                                            last: date("2026-03-12T08:00:00+01:00"), calendar: berlin)
+
+        XCTAssertEqual(vm.visibleItems.map(\.id), ["first", "last"])
+
+        vm.filters.dateRange = nil
+        XCTAssertEqual(vm.visibleItems.map(\.id), vm.items.map(\.id))
+    }
+
+    func testOfLocalDaysAcrossDaylightSavingChanges() {
+        // Clocks go forward on 29 March 2026 and back on 25 October 2026.
+        let spring = GalleryDateRange.ofLocalDays(first: date("2026-03-29T12:00:00+02:00"),
+                                                  last: date("2026-03-29T12:00:00+02:00"), calendar: berlin)
+        XCTAssertEqual(spring, GalleryDateRange(from: date("2026-03-29T00:00:00+01:00"),
+                                                toExclusive: date("2026-03-30T00:00:00+02:00")))
+
+        let autumn = GalleryDateRange.ofLocalDays(first: date("2026-10-24T12:00:00+02:00"),
+                                                  last: date("2026-10-25T12:00:00+01:00"), calendar: berlin)
+        XCTAssertEqual(autumn, GalleryDateRange(from: date("2026-10-24T00:00:00+02:00"),
+                                                toExclusive: date("2026-10-26T00:00:00+01:00")))
+    }
+
+    func testDateRangeLabel() {
+        let now = date("2026-06-15T12:00:00+02:00")
+        func day(_ iso: String, year: Bool = false) -> String {
+            var style = Date.FormatStyle.dateTime.month(.abbreviated).day()
+            style.timeZone = berlin.timeZone
+            return date(iso).formatted(year ? style.year() : style)
+        }
+        func label(_ first: String, _ last: String) -> String {
+            GalleryDateRange.ofLocalDays(first: date(first), last: date(last), calendar: berlin)
+                .label(now: now, calendar: berlin)
+        }
+
+        XCTAssertEqual(label("2026-03-10T09:00:00+01:00", "2026-03-10T18:00:00+01:00"),
+                       day("2026-03-10T12:00:00+01:00"))
+        XCTAssertEqual(label("2026-03-10T12:00:00+01:00", "2026-03-12T12:00:00+01:00"),
+                       "\(day("2026-03-10T12:00:00+01:00")) – \(day("2026-03-12T12:00:00+01:00"))")
+        // Midnight in Berlin on 1 January is still the previous year in UTC.
+        XCTAssertEqual(label("2026-01-01T00:30:00+01:00", "2026-01-01T00:30:00+01:00"),
+                       day("2026-01-01T12:00:00+01:00"))
+        XCTAssertEqual(label("2025-03-10T12:00:00+01:00", "2025-03-10T12:00:00+01:00"),
+                       day("2025-03-10T12:00:00+01:00", year: true))
+    }
+
+    @MainActor
+    func testClearedDateRangeStaysCleared() {
+        let defaults = makeDefaults()
+        let vm = GalleryViewModel(defaults: defaults)
+        vm.filters.dateRange = .ofLocalDays(first: Date(), last: Date(), calendar: berlin)
+        vm.filters.dateRange = nil
+
+        XCTAssertNil(GalleryViewModel(defaults: defaults).filters.dateRange)
+    }
+
     @MainActor
     func testFiltersPersist() {
         let defaults = makeDefaults()
         let filters = GalleryFilters(mediaTypes: [.raw, .videos], statuses: [.failed],
-                                     favoritesOnly: true, pairsOnly: true)
+                                     favoritesOnly: true, pairsOnly: true,
+                                     dateRange: GalleryDateRange(from: Date(timeIntervalSince1970: 0),
+                                                                 toExclusive: Date(timeIntervalSince1970: 86_400)))
         GalleryViewModel(defaults: defaults).filters = filters
 
         XCTAssertEqual(GalleryViewModel(defaults: defaults).filters, filters)

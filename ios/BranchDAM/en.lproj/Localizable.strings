@@ -93,6 +93,11 @@
 "Cloud only" = "Cloud only";
 "Favorites only" = "Favorites only";
 "RAW+JPEG pairs only" = "RAW+JPEG pairs only";
+"Date" = "Date";
+"Filter by date" = "Filter by date";
+"From" = "From";
+"To" = "To";
+"Remove date filter" = "Remove date filter";
 "Reset" = "Reset";
 "Reset Filters" = "Reset Filters";
 "No Matching Media" = "No Matching Media";

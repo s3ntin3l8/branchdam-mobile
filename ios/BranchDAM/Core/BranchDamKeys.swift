@@ -51,6 +51,13 @@ public enum BranchDamKeys: String {
     /// Gallery filter: RAW+JPEG pairs only.
     case galleryFilterPairs = "branchdam_gallery_filter_pairs"
 
+    /// Gallery filter: date range start (`Date`, inclusive). Absent with
+    /// `galleryFilterDateToExclusive` = no date filter.
+    case galleryFilterDateFrom = "branchdam_gallery_filter_date_from"
+
+    /// Gallery filter: date range end (`Date`, exclusive).
+    case galleryFilterDateToExclusive = "branchdam_gallery_filter_date_to_exclusive"
+
     /// Whether camera-roll imports may include hidden photos. Defaults to off.
     case includeHiddenPhotos = "branchdam_include_hidden_photos"
 
