@@ -106,7 +106,7 @@ public struct GalleryDateRange: Equatable, Sendable {
     public static func ofLocalDays(first: Date, last: Date, calendar: Calendar) -> GalleryDateRange {
         let lastStart = calendar.startOfDay(for: last)
         // Adding a day, not 24 hours: a day with a DST change is 23 or 25 long.
-        let dayAfter = calendar.date(byAdding: .day, value: 1, to: lastStart)!
+        let dayAfter = calendar.date(byAdding: .day, value: 1, to: lastStart) ?? lastStart.addingTimeInterval(86_400)
         return GalleryDateRange(from: calendar.startOfDay(for: first),
                                 toExclusive: calendar.startOfDay(for: dayAfter))
     }
@@ -121,7 +121,8 @@ public struct GalleryDateRange: Equatable, Sendable {
 
     func label(now: Date = Date(), calendar: Calendar = .current) -> String {
         func day(_ date: Date) -> String {
-            let style = Date.FormatStyle.dateTime.month(.abbreviated).day()
+            var style = Date.FormatStyle.dateTime.month(.abbreviated).day()
+            style.timeZone = calendar.timeZone
             return calendar.isDate(date, equalTo: now, toGranularity: .year)
                 ? date.formatted(style)
                 : date.formatted(style.year())
