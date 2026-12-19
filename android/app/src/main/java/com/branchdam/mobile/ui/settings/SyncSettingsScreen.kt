@@ -34,6 +34,7 @@ fun SyncSettingsScreen(
 ) {
     val syncOnMobileData by viewModel.syncOnMobileData.collectAsStateWithLifecycle()
     val syncIntervalMinutes by viewModel.syncIntervalMinutes.collectAsStateWithLifecycle()
+    val syncOnlyWhileCharging by viewModel.syncOnlyWhileCharging.collectAsStateWithLifecycle()
     val syncOnBatteryOnly by viewModel.syncOnBatteryOnly.collectAsStateWithLifecycle()
 
     var intervalExpanded by remember { mutableStateOf(false) }
@@ -142,6 +143,23 @@ fun SyncSettingsScreen(
                     colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent)
                 ) {
                     Text(stringResource(R.string.sync_settings_low_battery))
+                }
+                ListItem(
+                    supportingContent = { Text(stringResource(R.string.sync_settings_charging_summary)) },
+                    trailingContent = {
+                        Switch(
+                            checked = syncOnlyWhileCharging,
+                            onCheckedChange = null
+                        )
+                    },
+                    modifier = Modifier.toggleable(
+                        value = syncOnlyWhileCharging,
+                        role = Role.Switch,
+                        onValueChange = { viewModel.setSyncOnlyWhileCharging(it) },
+                    ),
+                    colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent)
+                ) {
+                    Text(stringResource(R.string.sync_settings_charging))
                 }
             }
         }

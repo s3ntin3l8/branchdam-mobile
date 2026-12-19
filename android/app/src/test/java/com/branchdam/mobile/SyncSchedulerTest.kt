@@ -118,4 +118,48 @@ class SyncSchedulerTest {
             .single { !it.state.isFinished }
         assertEquals(replaced.id, kept.id)
     }
+
+    private fun periodicInfo(): WorkInfo =
+        workManager.getWorkInfosForUniqueWork(SyncScheduler.PERIODIC_WORK_TAG).get()
+            .single { !it.state.isFinished }
+
+    @Test
+    fun testPeriodicSyncNetworkFollowsMobileDataSetting() {
+        // Default: mobile data off -> scheduled syncs are Wi-Fi only.
+        SyncScheduler.schedulePeriodicSync(context)
+        assertEquals(NetworkType.UNMETERED, periodicInfo().constraints.requiredNetworkType)
+
+        SyncScheduler.setSyncOnMobileData(context, true)
+        SyncScheduler.schedulePeriodicSync(context)
+        assertEquals(NetworkType.CONNECTED, periodicInfo().constraints.requiredNetworkType)
+
+        SyncScheduler.setSyncOnMobileData(context, false)
+        SyncScheduler.schedulePeriodicSync(context)
+        assertEquals(NetworkType.UNMETERED, periodicInfo().constraints.requiredNetworkType)
+    }
+
+    @Test
+    fun testPeriodicSyncChargingFollowsOnlyWhileChargingSetting() {
+        SyncScheduler.schedulePeriodicSync(context)
+        assertEquals(false, periodicInfo().constraints.requiresCharging())
+
+        SyncScheduler.setSyncOnlyWhileCharging(context, true)
+        SyncScheduler.schedulePeriodicSync(context)
+        assertEquals(true, periodicInfo().constraints.requiresCharging())
+
+        SyncScheduler.setSyncOnlyWhileCharging(context, false)
+        SyncScheduler.schedulePeriodicSync(context)
+        assertEquals(false, periodicInfo().constraints.requiresCharging())
+    }
+
+    @Test
+    fun testPeriodicContinuationKeepsScheduledConstraints() {
+        SyncScheduler.setSyncOnMobileData(context, true)
+        SyncScheduler.setSyncOnlyWhileCharging(context, true)
+        SyncScheduler.enqueueContinuation(context, isPeriodic = true)
+        val c = workManager.getWorkInfosForUniqueWork(SyncScheduler.IMMEDIATE_WORK_TAG).get()
+            .single().constraints
+        assertEquals(NetworkType.CONNECTED, c.requiredNetworkType)
+        assertEquals(true, c.requiresCharging())
+    }
 }

@@ -272,14 +272,16 @@
     <!-- Settings: sync -->
     <string name="sync_settings_interval_minutes">%1$d min</string>
     <string name="sync_settings_network">Network</string>
-    <string name="sync_settings_mobile_data">Sync on Mobile Data</string>
-    <string name="sync_settings_mobile_data_summary">Allow uploads over cellular connection</string>
+    <string name="sync_settings_mobile_data">Allow mobile data</string>
+    <string name="sync_settings_mobile_data_summary">On: syncs run on Wi-Fi or mobile data. Off: syncs run on Wi-Fi only</string>
     <string name="sync_settings_schedule">Schedule</string>
     <string name="sync_settings_interval">Sync Interval</string>
-    <string name="sync_settings_interval_summary">How often to check for new media</string>
+    <string name="sync_settings_interval_summary">How often the background sync runs. Android may delay a run until its other conditions are met</string>
     <string name="sync_settings_battery">Battery</string>
     <string name="sync_settings_low_battery">Sync on Low Battery</string>
-    <string name="sync_settings_low_battery_summary">Allow background sync even when battery is low</string>
+    <string name="sync_settings_low_battery_summary">Off: background syncs wait while the battery is low. On: they also run on a low battery</string>
+    <string name="sync_settings_charging">Only while charging</string>
+    <string name="sync_settings_charging_summary">On: background syncs run only while the phone is charging. Off: they can run on battery too. "Sync now" is not affected</string>
     <plurals name="sync_settings_interval_hours">
         <item quantity="one">%1$d hour</item>
         <item quantity="other">%1$d hours</item>

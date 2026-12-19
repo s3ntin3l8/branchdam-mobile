@@ -36,6 +36,13 @@ object BranchDamKeys {
     const val SYNC_ON_MOBILE_DATA = "branchdam_sync_on_mobile_data"
 
     /**
+     * Sync scheduler: whether scheduled background syncs run only while
+     * the device is charging (WorkManager `requiresCharging`). Default
+     * off. Same string as iOS `BranchDamKeys.syncOnlyWhileCharging`.
+     */
+    const val SYNC_ONLY_WHILE_CHARGING = "branchdam_sync_only_while_charging"
+
+    /**
      * Camera roll import: whether to auto-enqueue newly-detected
      * photos for upload. Read by
      * [com.branchdam.mobile.service.ImportConfirmationNotifier] when

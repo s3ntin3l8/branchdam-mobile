@@ -57,10 +57,17 @@ public enum BranchDamKeys: String {
     /// when scheduling background processing tasks.
     case syncIntervalMinutes = "branchdam_sync_interval_minutes"
 
-    /// Whether to allow background sync when battery is low. When true,
-    /// the external-power constraint is relaxed for periodic sync.
-    /// Read by `BackgroundSyncManager`.
+    /// Legacy "Sync on Low Battery" toggle. It no longer changes any
+    /// scheduling constraint (iOS decides when the battery is too low for
+    /// a processing task); it is only read once, by
+    /// `BackgroundSyncManager.migrateChargingSettingIfNeeded`, to carry an
+    /// existing user's old behaviour over to `syncOnlyWhileCharging`.
     case syncOnBatteryOnly = "branchdam_sync_on_battery_only"
+
+    /// Whether background sync runs only while the device is charging
+    /// (`BGProcessingTaskRequest.requiresExternalPower`). Default off.
+    /// Same string as Android's `BranchDamKeys.SYNC_ONLY_WHILE_CHARGING`.
+    case syncOnlyWhileCharging = "branchdam_sync_only_while_charging"
 
     /// Number of items to process per sync batch. Passed to
     /// `BranchDamCoreBridge.syncBatchOutcome` by `BackgroundSyncManager`.
@@ -166,6 +173,7 @@ extension BranchDamKeys {
         public static let AUTO_IMPORT_CAMERA_ROLL = "branchdam_auto_import_camera_roll"
         public static let SYNC_INTERVAL_MINUTES = "branchdam_sync_interval_minutes"
         public static let SYNC_ON_BATTERY_ONLY = "branchdam_sync_on_battery_only"
+        public static let SYNC_ONLY_WHILE_CHARGING = "branchdam_sync_only_while_charging"
         public static let UPLOAD_BATCH_SIZE = "branchdam_upload_batch_size"
         public static let SYNC_TIMEOUT_SECS = "branchdam_sync_timeout_secs"
         public static let OBSERVER_DEBOUNCE_MS = "branchdam_observer_debounce_ms"

@@ -236,12 +236,12 @@ private struct ConnectionSettingsView: View {
 private struct SyncSettingsView: View {
     @State private var syncOnMobileData = BackgroundSyncManager.shared.syncOnMobileData
     @AppStorage(BranchDamKeys.syncIntervalMinutes.rawValue) private var syncIntervalMinutes = 15
-    @AppStorage(BranchDamKeys.syncOnBatteryOnly.rawValue) private var syncOnBatteryOnly = false
+    @State private var syncOnlyWhileCharging = BackgroundSyncManager.shared.syncOnlyWhileCharging
 
     var body: some View {
         Form {
             Section {
-                Toggle("Sync on Mobile Data / Cellular", isOn: $syncOnMobileData)
+                Toggle("Allow mobile data", isOn: $syncOnMobileData)
                     .onChange(of: syncOnMobileData) { _, newValue in
                         BackgroundSyncManager.shared.syncOnMobileData = newValue
                         if !newValue && BackgroundSyncManager.shared.isOnCellular {
@@ -251,7 +251,7 @@ private struct SyncSettingsView: View {
                             CameraRollBackfill.shared.resume()
                         }
                     }
-                Text("Allow uploads over cellular connection.")
+                Text("On: syncs run on Wi-Fi or mobile data. Off: syncs run on Wi-Fi only.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
@@ -262,13 +262,17 @@ private struct SyncSettingsView: View {
                     Text("1 hour").tag(60)
                     Text("2 hours").tag(120)
                 }
-                Text("How often to check for new media.")
+                Text("Earliest time between background syncs. iOS decides the exact moment, so a sync may run later.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
             Section {
-                Toggle("Sync on Low Battery", isOn: $syncOnBatteryOnly)
-                Text("Allow background sync even when battery is low.")
+                Toggle("Only while charging", isOn: $syncOnlyWhileCharging)
+                    .onChange(of: syncOnlyWhileCharging) { _, newValue in
+                        BackgroundSyncManager.shared.syncOnlyWhileCharging = newValue
+                        BackgroundSyncManager.shared.scheduleBackgroundSync()
+                    }
+                Text("On: background syncs run only while the phone is charging. Off: they can run on battery too; iOS still decides when. Syncing while the app is open is not affected.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }

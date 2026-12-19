@@ -134,6 +134,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val _syncIntervalMinutes = MutableStateFlow(nonSecretPrefs.getInt(BranchDamKeys.SYNC_INTERVAL_MINUTES, BranchDamKeys.DEFAULT_SYNC_INTERVAL_MINUTES))
     val syncIntervalMinutes: StateFlow<Int> = _syncIntervalMinutes.asStateFlow()
 
+    private val _syncOnlyWhileCharging = MutableStateFlow(SyncScheduler.getSyncOnlyWhileCharging(application))
+    val syncOnlyWhileCharging: StateFlow<Boolean> = _syncOnlyWhileCharging.asStateFlow()
+
     private val _syncOnBatteryOnly = MutableStateFlow(nonSecretPrefs.getBoolean(BranchDamKeys.SYNC_ON_BATTERY_ONLY, false))
     val syncOnBatteryOnly: StateFlow<Boolean> = _syncOnBatteryOnly.asStateFlow()
 
@@ -342,6 +345,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         _syncOnMobileData.value = enabled
         val app = getApplication<Application>()
         SyncScheduler.setSyncOnMobileData(app, enabled)
+        // Scheduled syncs follow the setting too, so re-apply their constraints.
+        SyncScheduler.schedulePeriodicSync(app)
         viewModelScope.launch(testIoDispatcher) {
             SyncScheduler.restartImmediateSyncIfActive(app)
         }
@@ -409,6 +414,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         _syncIntervalMinutes.value = minutes
         nonSecretPrefs.edit().putInt(BranchDamKeys.SYNC_INTERVAL_MINUTES, minutes).apply()
         SyncScheduler.schedulePeriodicSync(getApplication())
+    }
+
+    fun setSyncOnlyWhileCharging(enabled: Boolean) {
+        _syncOnlyWhileCharging.value = enabled
+        val app = getApplication<Application>()
+        SyncScheduler.setSyncOnlyWhileCharging(app, enabled)
+        SyncScheduler.schedulePeriodicSync(app)
     }
 
     fun setSyncOnBatteryOnly(enabled: Boolean) {
