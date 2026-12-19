@@ -376,3 +376,25 @@ func (c *Client) recordPendingRemovals(v *int64) {
 	}
 	c.pendingRemovals.Store(max(*v, 0) + 1)
 }
+
+// IngestTarget returns the server's free space on the disk uploads land in,
+// from the latest handshake of this process: (target, true), or (zero,
+// false) while unknown (no handshake yet, or a server without the field).
+func (c *Client) IngestTarget() (IngestTarget, bool) {
+	t := c.ingestTarget.Load()
+	if t == nil {
+		return IngestTarget{}, false
+	}
+	return *t, true
+}
+
+func (c *Client) recordIngestTarget(t *IngestTarget) {
+	if t == nil {
+		c.ingestTarget.Store(nil)
+		return
+	}
+	cp := *t
+	cp.FreeBytes = max(cp.FreeBytes, 0)
+	cp.TotalBytes = max(cp.TotalBytes, 0)
+	c.ingestTarget.Store(&cp)
+}

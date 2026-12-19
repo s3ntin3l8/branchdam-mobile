@@ -2,6 +2,7 @@ package branchdam
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync"
@@ -100,4 +101,18 @@ func (e *Engine) DeleteDefault() (string, error) {
 		return "", err
 	}
 	return e.client.DeleteDefault(), nil
+}
+
+// ServerStorageJSON returns the server's free space and the upload pause as
+// JSON {known, freeBytes, totalBytes, lowSpace, paused} (see
+// engine.ServerStorage and BindingServerStorage).
+func (e *Engine) ServerStorageJSON() (string, error) {
+	if err := e.requireOpen(); err != nil {
+		return "{}", err
+	}
+	b, err := json.Marshal(e.engine.ServerStorage())
+	if err != nil {
+		return "{}", newError("INTERNAL", "encode server storage: %v", err)
+	}
+	return string(b), nil
 }

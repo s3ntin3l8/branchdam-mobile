@@ -247,6 +247,9 @@
     <string name="sync_preparing_upload">Preparing upload…</string>
     <string name="sync_worker_state">Worker State</string>
     <string name="sync_all_backed_up">0 items (All backed up)</string>
+    <string name="sync_server_free_space">Server: %1$s free</string>
+    <string name="sync_server_storage_full">Server storage full: uploads paused</string>
+    <string name="sync_server_storage_full_hint">Uploads resume on their own once the server has room. Sync now retries right away.</string>
     <string name="sync_pending_uploads_label">Pending Uploads</string>
     <string name="sync_never_synced">Never synced</string>
     <string name="sync_last_sync">Last Sync</string>

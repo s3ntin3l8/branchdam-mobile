@@ -573,6 +573,37 @@ object EngineHolder {
         }
     }
 
+    /**
+     * The server's free space from the latest handshake and whether uploads
+     * are paused because its disk is full (`Branchdam.bindingServerStorage`).
+     * [ServerStorage.UNKNOWN] when the engine is closed or the call fails.
+     */
+    fun serverStorage(): ServerStorage {
+        if (!nativeAvailable.get() || !isInitialized) return ServerStorage.UNKNOWN
+        return try {
+            parseServerStorage(queryExecutor.submit(Callable { Branchdam.bindingServerStorage() }).get())
+        } catch (t: Throwable) {
+            Log.w(TAG, "serverStorage failed: $t")
+            ServerStorage.UNKNOWN
+        }
+    }
+
+    internal fun parseServerStorage(json: String?): ServerStorage {
+        if (json.isNullOrBlank()) return ServerStorage.UNKNOWN
+        return try {
+            val obj = org.json.JSONObject(json)
+            ServerStorage(
+                known = obj.optBoolean("known", false),
+                freeBytes = obj.optLong("freeBytes", 0L),
+                totalBytes = obj.optLong("totalBytes", 0L),
+                lowSpace = obj.optBoolean("lowSpace", false),
+                paused = obj.optBoolean("paused", false),
+            )
+        } catch (t: Throwable) {
+            ServerStorage.UNKNOWN
+        }
+    }
+
     fun resetFailedUploads(): Long {
         if (!nativeAvailable.get() || !isInitialized) return 0L
         return try {
@@ -1300,5 +1331,22 @@ internal class MockPendingImportStore {
     fun clear() {
         pending.clear()
         suppressed.clear()
+    }
+}
+
+/**
+ * The server's disk as the core reports it (`BindingServerStorage`). [known]
+ * is false until a handshake carries an ingestTarget; unknown is not full.
+ * [paused]: uploads are held back for lack of server space.
+ */
+data class ServerStorage(
+    val known: Boolean = false,
+    val freeBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val lowSpace: Boolean = false,
+    val paused: Boolean = false,
+) {
+    companion object {
+        val UNKNOWN = ServerStorage()
     }
 }

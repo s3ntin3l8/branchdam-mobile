@@ -53,6 +53,9 @@ type Client struct {
 	// pendingRemovals is the latest handshake's pendingRemovalsCount plus
 	// one: 0 unknown (no handshake yet, or a server without the field).
 	pendingRemovals atomic.Int64
+	// ingestTarget is the latest handshake's ingestTarget (*IngestTarget),
+	// nil when unknown.
+	ingestTarget atomic.Pointer[IngestTarget]
 }
 
 func New(cfg Config) *Client {

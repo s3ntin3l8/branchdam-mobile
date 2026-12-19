@@ -16,6 +16,7 @@ final class SyncStatusViewModel: ObservableObject {
     @Published var connectionDiagnosticError: String? = nil
     @Published var isTestingConnection = false
     @Published var needsRepair = false
+    @Published var serverStorage = ServerSpaceStatus.unknown
 
     private static let lastSyncTimeKey = BranchDamKeys.lastSyncTime.rawValue
     private let defaults: UserDefaults
@@ -47,8 +48,10 @@ final class SyncStatusViewModel: ObservableObject {
         guard isEngineReady else {
             pendingCount = 0
             failedCount = 0
+            serverStorage = .unknown
             return
         }
+        serverStorage = await BranchDamCoreBridge.shared.serverStorageAsync()
         let pending = await BranchDamCoreBridge.shared.countPendingUploadsAsync() ?? 0
         let statuses = await BranchDamCoreBridge.shared.getAllMediaStatusesAsync()
         pendingCount = pending
@@ -67,6 +70,16 @@ final class SyncStatusViewModel: ObservableObject {
         syncResultMessage = nil
         startProgressPolling()
 
+        // "Sync Now" is the manual retry: like Android, it lifts the
+        // server-full pause (and resets failed uploads) before syncing.
+        Task { @MainActor [weak self] in
+            _ = await BranchDamCoreBridge.shared.resetFailedUploadsAsync()
+            guard let self = self, !self.isCancelled else { return }
+            self.startImmediateSync()
+        }
+    }
+
+    private func startImmediateSync() {
         BackgroundSyncManager.shared.triggerImmediateSync { [weak self] success in
             guard let self = self else { return }
             Task { @MainActor in
@@ -142,6 +155,19 @@ final class SyncStatusViewModel: ObservableObject {
         }
     }
 
+    /// "Server: 1.2 TB free", or nil while the server's free space is
+    /// unknown (an older server, or no handshake yet).
+    nonisolated static func serverFreeSpaceLabel(_ storage: ServerSpaceStatus) -> String? {
+        guard storage.known else { return nil }
+        let free = ByteCountFormatter.string(fromByteCount: max(storage.freeBytes, 0), countStyle: .binary)
+        return String(localized: "Server: \(free) free")
+    }
+
+    /// Whether the "Server storage full: uploads paused" banner shows.
+    nonisolated static func showsServerFullBanner(_ storage: ServerSpaceStatus) -> Bool {
+        storage.paused
+    }
+
     /// "Item N of M" for the active upload. The engine's itemIndex is
     /// already 1-based (engine.go passes i+1), so it is shown as is.
     nonisolated static func progressItemLabel(itemIndex: Int, totalItems: Int) -> String? {
@@ -157,10 +183,12 @@ final class SyncStatusViewModel: ObservableObject {
                 if Task.isCancelled { break }
                 let progress = BranchDamCoreBridge.shared.getActiveUploadProgress()
                 let pending = BranchDamCoreBridge.shared.countPendingUploads() ?? 0
+                let storage = BranchDamCoreBridge.shared.serverStorage()
                 await MainActor.run { [weak self] in
                     guard let self = self else { return }
                     self.activeProgress = progress
                     self.pendingCount = pending
+                    self.serverStorage = storage
                 }
             }
         }
@@ -222,6 +250,23 @@ public struct SyncStatusView: View {
                         )
                     }
 
+                    if SyncStatusViewModel.showsServerFullBanner(viewModel.serverStorage) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("Server storage full: uploads paused", systemImage: "externaldrive.badge.exclamationmark")
+                                .font(.headline)
+                                .foregroundColor(.red)
+                            Text("The server has no room for new uploads. Your photos stay queued and upload on their own once space is freed.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(.secondarySystemBackground))
+                        .cornerRadius(12)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("serverStorageFullBanner")
+                    }
+
                     // Engine / Connection Status Card
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 8) {
@@ -245,6 +290,13 @@ public struct SyncStatusView: View {
                                 }
                             }
                             .disabled(!viewModel.isEngineReady || viewModel.isTestingConnection)
+                        }
+
+                        if let freeLabel = SyncStatusViewModel.serverFreeSpaceLabel(viewModel.serverStorage) {
+                            Text(freeLabel)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .accessibilityIdentifier("serverFreeSpaceLabel")
                         }
 
                         if !viewModel.isEngineReady && isPaired {

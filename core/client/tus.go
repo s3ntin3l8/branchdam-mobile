@@ -299,6 +299,10 @@ func tusStatusError(method string, status int, body []byte) error {
 		ce.Cause = ErrTusUploadGone
 	case http.StatusConflict:
 		ce.Cause = ErrTusOffsetMismatch
+	case http.StatusInsufficientStorage:
+		// The plain-text body is "STORAGE_FULL: ...". The upload (if one
+		// exists) is intact: it resumes once space is freed.
+		ce.Code = CodeStorageFull
 	case http.StatusBadRequest, http.StatusForbidden, http.StatusRequestEntityTooLarge:
 		ce.Cause = ErrTusUploadRejected
 	}

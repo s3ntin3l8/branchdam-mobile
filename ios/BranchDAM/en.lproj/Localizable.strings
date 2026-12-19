@@ -281,6 +281,9 @@
 "Sync batch completed (no items uploaded)" = "Sync batch completed (no items uploaded)";
 "Sync cancelled by user" = "Sync cancelled by user";
 "Reset %lld failed uploads to pending" = "Reset %lld failed uploads to pending";
+"Server: %@ free" = "Server: %@ free";
+"Server storage full: uploads paused" = "Server storage full: uploads paused";
+"The server has no room for new uploads. Your photos stay queued and upload on their own once space is freed." = "The server has no room for new uploads. Your photos stay queued and upload on their own once space is freed.";
 "Never" = "Never";
 "Re-pair this device" = "Re-pair this device";
 "The server rejected this device's credentials. Pair again with a new QR code in Settings to resume syncing." = "The server rejected this device's credentials. Pair again with a new QR code in Settings to resume syncing.";

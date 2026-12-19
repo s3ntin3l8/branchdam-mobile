@@ -795,7 +795,27 @@ func BindingDeleteDefault() (string, error) {
 	return e.DeleteDefault()
 }
 
-// BindingResetFailedUploads resets all FAILED upload items back to PENDING.
+// BindingServerStorage returns the server's free space from the latest
+// handshake and whether uploads are paused for lack of it, as JSON
+// {"known":bool,"freeBytes":n,"totalBytes":n,"lowSpace":bool,"paused":bool}.
+// known is false until the server sends an ingestTarget (an older server
+// never does), and unknown is not full. paused is set when the server
+// answered 507 STORAGE_FULL or the next batch did not fit its free space:
+// the queue is untouched, no retry is used, and the next sync resumes by
+// itself once a handshake shows room. The Sync status screens show the free
+// space and, while paused, "Server storage full: uploads paused". In memory
+// only: a restarted app learns it again on its next sync.
+func BindingServerStorage() (string, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return "{}", err
+	}
+	defer release()
+	return e.ServerStorageJSON()
+}
+
+// BindingResetFailedUploads resets all FAILED upload items back to PENDING
+// and lifts a pause for a full server disk (the manual retry).
 func BindingResetFailedUploads() (int64, error) {
 	e, release, err := acquireBindingEngine()
 	if err != nil {

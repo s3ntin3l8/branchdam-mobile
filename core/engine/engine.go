@@ -97,6 +97,9 @@ type Engine struct {
 	// markUploadComplete overrides e.q.MarkUploadComplete; tests only.
 	markUploadComplete func(id int64, nodeUUID string) error
 
+	// space is the pause for a full server disk (serverspace.go).
+	space serverSpaceState
+
 	activeMu         sync.Mutex
 	activeUpload     *ActiveUploadProgress
 	lastProgressTime time.Time
@@ -716,9 +719,25 @@ func (e *Engine) SyncUploadsWithPolicy(ctx context.Context, batchSize int, polic
 
 	e.reclaimStaleClaims()
 
+	// A full server disk holds every upload back, with the queue untouched.
+	if e.uploadsPausedForSpace(ctx) {
+		return 0, nil
+	}
+
 	items, err := e.q.ClaimPendingUploads(batchSize, p.RetryBackoffSecs, p.MaxRetries)
 	if err != nil {
 		return 0, fmt.Errorf("claim uploads failed: %w", err)
+	}
+
+	// A batch that does not fit the server's free space is not started.
+	var batchBytes int64
+	for _, it := range items {
+		batchBytes += it.SizeBytes
+	}
+	if len(items) > 0 && !e.batchFitsServer(batchBytes) {
+		e.releaseUploads(items)
+		e.pauseForServerSpace(batchBytes, "batch does not fit the server's free space")
+		return 0, nil
 	}
 
 	defer e.clearActiveUpload()
@@ -755,6 +774,9 @@ func (e *Engine) SyncUploadsWithPolicy(ctx context.Context, batchSize int, polic
 		case uploadAuthFailed:
 			e.releaseUploads(items[i+1:])
 			return completedCount, upErr
+		case uploadServerFull:
+			e.releaseUploads(items[i+1:])
+			return completedCount, nil
 		}
 	}
 
@@ -776,6 +798,10 @@ const (
 	// uploadAuthFailed: the server rejected the device's credentials; the
 	// row is back to PENDING with no retry used and the batch stops.
 	uploadAuthFailed
+	// uploadServerFull: the server answered 507 STORAGE_FULL; the row is
+	// back to PENDING with no retry used, uploads are paused, and the
+	// batch stops.
+	uploadServerFull
 )
 
 // fileChangedSinceEnqueue reports whether the file at an upload's path no
@@ -1068,6 +1094,14 @@ func (e *Engine) handleUploadError(ctx context.Context, item *queue.UploadItem, 
 		slog.Info("engine: upload interrupted; item returned to queue", "id", item.ID, "localPath", item.LocalPath)
 		e.releaseUploads([]*queue.UploadItem{item})
 		return uploadReleased, uploadErr
+	}
+	// A full server disk says nothing about the item: it goes back to
+	// PENDING with no retry used, a saved tus upload is kept to resume, and
+	// uploads pause until the server reports room again.
+	if client.IsStorageFullError(uploadErr) {
+		e.releaseUploads([]*queue.UploadItem{item})
+		e.pauseForServerSpace(0, "server answered 507 STORAGE_FULL")
+		return uploadServerFull, uploadErr
 	}
 	if client.IsAuthError(uploadErr) {
 		slog.Warn("engine: server rejected device credentials; stopping upload batch", "id", item.ID)
@@ -1669,6 +1703,10 @@ func (e *Engine) CountPendingUploads() (int64, error) {
 }
 
 // ResetFailedUploads resets all FAILED upload items back to PENDING.
+//
+// It is also the manual retry for uploads paused by a full server disk
+// (ResumeUploads).
 func (e *Engine) ResetFailedUploads() (int64, error) {
+	e.ResumeUploads()
 	return e.q.ResetFailedUploads()
 }

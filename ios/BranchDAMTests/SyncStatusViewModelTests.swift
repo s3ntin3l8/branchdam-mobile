@@ -61,4 +61,35 @@ final class SyncStatusViewModelTests: XCTestCase {
         vm.refresh()
         XCTAssertFalse(vm.needsRepair)
     }
+
+    func testFreeSpaceLabelShowsOnlyWhenKnown() {
+        let known = ServerSpaceStatus(known: true, freeBytes: 1_200_000_000_000, totalBytes: 2_000_000_000_000, lowSpace: false, paused: false)
+        let label = SyncStatusViewModel.serverFreeSpaceLabel(known)
+        XCTAssertNotNil(label)
+        XCTAssertTrue(label?.hasPrefix("Server: ") == true)
+        XCTAssertTrue(label?.hasSuffix(" free") == true)
+        XCTAssertTrue(label?.contains("TB") == true, "1.2 TB should read in terabytes: \(label ?? "nil")")
+
+        XCTAssertNil(SyncStatusViewModel.serverFreeSpaceLabel(.unknown))
+    }
+
+    func testFullBannerShowsOnlyWhilePaused() {
+        let paused = ServerSpaceStatus(known: true, freeBytes: 0, totalBytes: 1_000, lowSpace: true, paused: true)
+        let lowButRunning = ServerSpaceStatus(known: true, freeBytes: 10, totalBytes: 1_000, lowSpace: true, paused: false)
+        XCTAssertTrue(SyncStatusViewModel.showsServerFullBanner(paused))
+        XCTAssertFalse(SyncStatusViewModel.showsServerFullBanner(lowButRunning))
+        XCTAssertFalse(SyncStatusViewModel.showsServerFullBanner(.unknown))
+    }
+
+    func testServerSpaceStatusDecodesTheCoreJSON() throws {
+        let json = #"{"known":true,"freeBytes":412316860416,"totalBytes":1000204886016,"lowSpace":true,"paused":true}"#
+        let decoded = try JSONDecoder().decode(ServerSpaceStatus.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded, ServerSpaceStatus(known: true, freeBytes: 412316860416, totalBytes: 1000204886016, lowSpace: true, paused: true))
+    }
+
+    @MainActor
+    func testViewModelStartsWithUnknownStorage() {
+        let vm = SyncStatusViewModel()
+        XCTAssertEqual(vm.serverStorage, .unknown)
+    }
 }

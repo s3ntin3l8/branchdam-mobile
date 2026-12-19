@@ -55,6 +55,29 @@ public struct SafeSpaceCandidateVerdict: Codable, Equatable {
     }
 }
 
+/// The server's free space and whether uploads are paused for lack of it
+/// (`bindingServerStorage`). `known` is false until the server reports an
+/// ingest target (an older server never does); unknown is not full.
+public struct ServerSpaceStatus: Codable, Equatable, Sendable {
+    public let known: Bool
+    public let freeBytes: Int64
+    public let totalBytes: Int64
+    public let lowSpace: Bool
+    public let paused: Bool
+
+    public init(known: Bool, freeBytes: Int64, totalBytes: Int64, lowSpace: Bool, paused: Bool) {
+        self.known = known
+        self.freeBytes = freeBytes
+        self.totalBytes = totalBytes
+        self.lowSpace = lowSpace
+        self.paused = paused
+    }
+
+    /// Nothing known, not paused: what the UI shows when the engine is
+    /// closed or the call fails.
+    public static let unknown = ServerSpaceStatus(known: false, freeBytes: 0, totalBytes: 0, lowSpace: false, paused: false)
+}
+
 public struct ActiveUploadProgress: Codable, Equatable, Sendable {
     public let filename: String
     public let bytesSent: Int64
@@ -1056,6 +1079,30 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         #endif
     }
 
+    /// The server's free space and the full-disk upload pause from the
+    /// engine (`bindingServerStorage`); `.unknown` when the engine is not
+    /// open or the call fails.
+    public func serverStorage() -> ServerSpaceStatus {
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        guard isInitialized else { return .unknown }
+        var status = ServerSpaceStatus.unknown
+        queryQueue.sync {
+            do {
+                let jsonStr = try Self.callBindingString { BranchdamBindingServerStorage($0) }
+                if let data = jsonStr.data(using: .utf8),
+                   let decoded = try? JSONDecoder().decode(ServerSpaceStatus.self, from: data) {
+                    status = decoded
+                }
+            } catch {
+                NSLog("serverStorage failed: %@", String(describing: error))
+            }
+        }
+        return status
+        #else
+        return .unknown
+        #endif
+    }
+
     public func resetFailedUploads() -> Int64? {
         #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return nil }
@@ -1226,6 +1273,10 @@ public class BranchDamCoreBridge: @unchecked Sendable {
 
     public func countPendingUploadsAsync() async -> Int64? {
         await offMainActor { self.countPendingUploads() }
+    }
+
+    public func serverStorageAsync() async -> ServerSpaceStatus {
+        await offMainActor { self.serverStorage() }
     }
 
     public func getAllMediaStatusesAsync() async -> [String: String] {
