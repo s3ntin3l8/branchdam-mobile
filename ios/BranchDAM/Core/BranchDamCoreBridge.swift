@@ -284,6 +284,9 @@ protocol ServerThumbnailFetching: Sendable {
 /// writes a fixed `.part` path, which concurrent calls would interleave.
 final class ServerThumbnailStore: ServerThumbnailFetching, @unchecked Sendable {
     static let maxConcurrent = 4
+    /// How long a node with no thumbnail, or a failed fetch, is not asked
+    /// for again (Android's `THUMBNAIL_MISS_TTL_MS`).
+    static let defaultMissTTL: TimeInterval = 5 * 60
 
     private final class Cancellation: @unchecked Sendable {
         private let lock = NSLock()
@@ -295,17 +298,23 @@ final class ServerThumbnailStore: ServerThumbnailFetching, @unchecked Sendable {
     private let directory: URL
     /// Writes the thumbnail to the path, or returns false when there is none.
     private let download: @Sendable (_ nodeUuid: String, _ destPath: String) throws -> Bool
+    private let missTTL: TimeInterval
     private let queue = OperationQueue()
     private let lock = NSLock()
+    private var misses = [String: Date]()
+    /// Bumped by `forgetMisses`, so an older fetch cannot record one after it.
+    private var missGeneration = 0
     /// The last operation queued for each node, which the next one waits for.
     private var latest = [String: Operation]()
 
     init(
         directory: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("server_thumbs", isDirectory: true),
+        missTTL: TimeInterval = ServerThumbnailStore.defaultMissTTL,
         download: @escaping @Sendable (String, String) throws -> Bool
     ) {
         self.directory = directory
+        self.missTTL = missTTL
         self.download = download
         queue.name = "com.branchdam.mobile.bridge.thumbnails"
         queue.qualityOfService = .userInitiated
@@ -319,6 +328,7 @@ final class ServerThumbnailStore: ServerThumbnailFetching, @unchecked Sendable {
         guard UUID(uuidString: nodeUuid) != nil else { return nil }
         let destination = directory.appendingPathComponent("\(nodeUuid).jpg")
         if Self.isCached(destination) { return destination }
+        if isRecentMiss(nodeUuid) { return nil }
         let cancellation = Cancellation()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -348,8 +358,43 @@ final class ServerThumbnailStore: ServerThumbnailFetching, @unchecked Sendable {
     private func load(_ nodeUuid: String, to destination: URL, cancellation: Cancellation) throws -> URL? {
         if cancellation.isCancelled { throw CancellationError() }
         if Self.isCached(destination) { return destination }
+        // The fetch this one waited for may have missed.
+        if isRecentMiss(nodeUuid) { return nil }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return try download(nodeUuid, destination.path) ? destination : nil
+        let generation = lock.withLock { missGeneration }
+        do {
+            let found = try download(nodeUuid, destination.path)
+            recordMiss(nodeUuid, missed: !found, generation: generation)
+            return found ? destination : nil
+        } catch let error as ServerAssetsEngineNotReady {
+            // Nothing was asked of the server.
+            throw error
+        } catch {
+            recordMiss(nodeUuid, missed: true, generation: generation)
+            throw error
+        }
+    }
+
+    /// Lets every node be asked for again: the engine was (re)opened.
+    func forgetMisses() {
+        lock.withLock {
+            misses = [:]
+            missGeneration += 1
+        }
+    }
+
+    private func isRecentMiss(_ nodeUuid: String) -> Bool {
+        lock.withLock {
+            guard let missedAt = misses[nodeUuid] else { return false }
+            return Date().timeIntervalSince(missedAt) < missTTL
+        }
+    }
+
+    private func recordMiss(_ nodeUuid: String, missed: Bool, generation: Int) {
+        lock.withLock {
+            guard generation == missGeneration else { return }
+            misses[nodeUuid] = missed ? Date() : nil
+        }
     }
 
     private static func isCached(_ url: URL) -> Bool {
@@ -418,6 +463,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         initializedFlag = value
         configuredBaseURLValue = value ? baseURL : nil
         stateLock.unlock()
+        if value { thumbnailStore.forgetMisses() }
     }
 
     /// The server URL the open engine was configured with (the one a
