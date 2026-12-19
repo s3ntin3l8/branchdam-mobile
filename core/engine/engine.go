@@ -83,6 +83,9 @@ type Engine struct {
 	// hashSizeLimit overrides maxEnqueueFileBytes; tests only.
 	hashSizeLimit int64
 
+	// importReportInterval overrides importReportInterval; tests only.
+	importReportInterval time.Duration
+
 	// tusThreshold overrides tusThresholdBytes; tests only.
 	tusThreshold int64
 
@@ -662,7 +665,7 @@ func (e *Engine) SyncUploads(ctx context.Context, batchSize int) (int, error) {
 // same way and is returned as a client.ClientError with CodeAuthFailed:
 // the device must be re-paired, and no row should exhaust its retries in
 // the meantime.
-func (e *Engine) SyncUploadsWithPolicy(ctx context.Context, batchSize int, policy SyncPolicy) (int, error) {
+func (e *Engine) SyncUploadsWithPolicy(ctx context.Context, batchSize int, policy SyncPolicy) (_ int, retErr error) {
 	if batchSize <= 0 {
 		batchSize = 5
 	}
@@ -693,6 +696,13 @@ func (e *Engine) SyncUploadsWithPolicy(ctx context.Context, batchSize int, polic
 
 	defer e.clearActiveUpload()
 
+	// Report the batch to the server as an import run. Best effort: it
+	// never changes the batch's result.
+	run := e.startImportRun(items)
+	defer func() {
+		run.finish(client.IsAuthError(retErr) || (run != nil && run.allFailed()))
+	}()
+
 	completedCount := 0
 	for i, item := range items {
 		// B.2.2: also check the flag between items so a
@@ -704,9 +714,11 @@ func (e *Engine) SyncUploadsWithPolicy(ctx context.Context, batchSize int, polic
 		}
 
 		e.setActiveUpload(item.ID, item.TargetFilename, item.SizeBytes, i+1, len(items))
+		run.begin(item)
 
-		outcome, upErr := e.uploadPendingItem(ctx, item, p)
+		outcome, upErr := e.uploadPendingItem(ctx, item, p, run)
 		e.clearActiveUpload()
+		run.end(item, outcome)
 		switch outcome {
 		case uploadCompleted:
 			completedCount++
@@ -857,7 +869,7 @@ func (e *Engine) preScreen(ctx context.Context, item *queue.UploadItem) (bool, e
 // uploadPendingItem attempts to open, re-check, pre-screen and stream
 // upload a single claimed item, and records the outcome on its row. Uses a helper method
 // so defer file.Close() runs cleanly per-item.
-func (e *Engine) uploadPendingItem(ctx context.Context, item *queue.UploadItem, p SyncPolicy) (uploadOutcome, error) {
+func (e *Engine) uploadPendingItem(ctx context.Context, item *queue.UploadItem, p SyncPolicy, run *importRun) (uploadOutcome, error) {
 	// B.2.5: Stat before Open so a missing file surfaces as IO_ERROR.
 	// An unreadable file can't have changed into other content, so the
 	// server may still already hold what was hashed at enqueue.
@@ -984,6 +996,7 @@ func (e *Engine) uploadPendingItem(ctx context.Context, item *queue.UploadItem, 
 		CapturedAtUnix: item.CapturedAtUnix,
 		ProgressFn: func(bytesSent int64, totalBytes int64) {
 			e.updateActiveUploadProgress(bytesSent, totalBytes)
+			run.progress(bytesSent, totalBytes)
 		},
 	}
 

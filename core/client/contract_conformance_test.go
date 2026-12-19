@@ -46,6 +46,7 @@ func clientContractCases() map[string]contracttest.Case {
 				"indexingStatus": "not consumed",
 			},
 		},
+		"imports_request":       {DTO: &ImportRunReport{}},
 		"assets_response":       {DTO: &AssetListPage{}},
 		"asset_detail_response": {DTO: &AssetDetail{}},
 		"collections_response":  {DTO: &CollectionListResponse{}},
@@ -83,7 +84,6 @@ var contractNotUsed = map[string]string{
 	"assets_query":               "checked by TestContractAssetsQuery",
 	"upload_request_headers":     "checked by TestContractUploadHeaders",
 	"frame_set_paths":            "phone media is not a camera frame set; the app never reads frame_set_paths.json",
-	"imports_request":            "the app registers nodes by upload, not bulk imports request",
 }
 
 func TestContractFixturesRoundTripThroughClientDTOs(t *testing.T) {
