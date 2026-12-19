@@ -58,7 +58,7 @@ public struct SafeSpaceCandidateVerdict: Codable, Equatable {
 /// The server's free space and whether uploads are paused for lack of it
 /// (`bindingServerStorage`). `known` is false until the server reports an
 /// ingest target (an older server never does); unknown is not full.
-public struct ServerStorageStatus: Codable, Equatable, Sendable {
+public struct ServerSpaceStatus: Codable, Equatable, Sendable {
     public let known: Bool
     public let freeBytes: Int64
     public let totalBytes: Int64
@@ -75,7 +75,7 @@ public struct ServerStorageStatus: Codable, Equatable, Sendable {
 
     /// Nothing known, not paused: what the UI shows when the engine is
     /// closed or the call fails.
-    public static let unknown = ServerStorageStatus(known: false, freeBytes: 0, totalBytes: 0, lowSpace: false, paused: false)
+    public static let unknown = ServerSpaceStatus(known: false, freeBytes: 0, totalBytes: 0, lowSpace: false, paused: false)
 }
 
 public struct ActiveUploadProgress: Codable, Equatable, Sendable {
@@ -945,15 +945,15 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     /// The server's free space and the full-disk upload pause from the
     /// engine (`bindingServerStorage`); `.unknown` when the engine is not
     /// open or the call fails.
-    public func serverStorage() -> ServerStorageStatus {
+    public func serverStorage() -> ServerSpaceStatus {
         #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return .unknown }
-        var status = ServerStorageStatus.unknown
+        var status = ServerSpaceStatus.unknown
         queryQueue.sync {
             do {
                 let jsonStr = try Self.callBindingString { BranchdamBindingServerStorage($0) }
                 if let data = jsonStr.data(using: .utf8),
-                   let decoded = try? JSONDecoder().decode(ServerStorageStatus.self, from: data) {
+                   let decoded = try? JSONDecoder().decode(ServerSpaceStatus.self, from: data) {
                     status = decoded
                 }
             } catch {
@@ -1138,7 +1138,7 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         await offMainActor { self.countPendingUploads() }
     }
 
-    public func serverStorageAsync() async -> ServerStorageStatus {
+    public func serverStorageAsync() async -> ServerSpaceStatus {
         await offMainActor { self.serverStorage() }
     }
 

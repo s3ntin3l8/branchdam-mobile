@@ -16,7 +16,7 @@ final class SyncStatusViewModel: ObservableObject {
     @Published var connectionDiagnosticError: String? = nil
     @Published var isTestingConnection = false
     @Published var needsRepair = false
-    @Published var serverStorage = ServerStorageStatus.unknown
+    @Published var serverStorage = ServerSpaceStatus.unknown
 
     private static let lastSyncTimeKey = BranchDamKeys.lastSyncTime.rawValue
     private let defaults: UserDefaults
@@ -147,14 +147,14 @@ final class SyncStatusViewModel: ObservableObject {
 
     /// "Server: 1.2 TB free", or nil while the server's free space is
     /// unknown (an older server, or no handshake yet).
-    nonisolated static func serverFreeSpaceLabel(_ storage: ServerStorageStatus) -> String? {
+    nonisolated static func serverFreeSpaceLabel(_ storage: ServerSpaceStatus) -> String? {
         guard storage.known else { return nil }
         let free = ByteCountFormatter.string(fromByteCount: max(storage.freeBytes, 0), countStyle: .file)
         return String(localized: "Server: \(free) free")
     }
 
     /// Whether the "Server storage full: uploads paused" banner shows.
-    nonisolated static func showsServerFullBanner(_ storage: ServerStorageStatus) -> Bool {
+    nonisolated static func showsServerFullBanner(_ storage: ServerSpaceStatus) -> Bool {
         storage.paused
     }
 

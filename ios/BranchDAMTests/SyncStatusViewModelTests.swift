@@ -63,7 +63,7 @@ final class SyncStatusViewModelTests: XCTestCase {
     }
 
     func testFreeSpaceLabelShowsOnlyWhenKnown() {
-        let known = ServerStorageStatus(known: true, freeBytes: 1_200_000_000_000, totalBytes: 2_000_000_000_000, lowSpace: false, paused: false)
+        let known = ServerSpaceStatus(known: true, freeBytes: 1_200_000_000_000, totalBytes: 2_000_000_000_000, lowSpace: false, paused: false)
         let label = SyncStatusViewModel.serverFreeSpaceLabel(known)
         XCTAssertNotNil(label)
         XCTAssertTrue(label?.hasPrefix("Server: ") == true)
@@ -74,17 +74,17 @@ final class SyncStatusViewModelTests: XCTestCase {
     }
 
     func testFullBannerShowsOnlyWhilePaused() {
-        let paused = ServerStorageStatus(known: true, freeBytes: 0, totalBytes: 1_000, lowSpace: true, paused: true)
-        let lowButRunning = ServerStorageStatus(known: true, freeBytes: 10, totalBytes: 1_000, lowSpace: true, paused: false)
+        let paused = ServerSpaceStatus(known: true, freeBytes: 0, totalBytes: 1_000, lowSpace: true, paused: true)
+        let lowButRunning = ServerSpaceStatus(known: true, freeBytes: 10, totalBytes: 1_000, lowSpace: true, paused: false)
         XCTAssertTrue(SyncStatusViewModel.showsServerFullBanner(paused))
         XCTAssertFalse(SyncStatusViewModel.showsServerFullBanner(lowButRunning))
         XCTAssertFalse(SyncStatusViewModel.showsServerFullBanner(.unknown))
     }
 
-    func testServerStorageStatusDecodesTheCoreJSON() throws {
+    func testServerSpaceStatusDecodesTheCoreJSON() throws {
         let json = #"{"known":true,"freeBytes":412316860416,"totalBytes":1000204886016,"lowSpace":true,"paused":true}"#
-        let decoded = try JSONDecoder().decode(ServerStorageStatus.self, from: Data(json.utf8))
-        XCTAssertEqual(decoded, ServerStorageStatus(known: true, freeBytes: 412316860416, totalBytes: 1000204886016, lowSpace: true, paused: true))
+        let decoded = try JSONDecoder().decode(ServerSpaceStatus.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded, ServerSpaceStatus(known: true, freeBytes: 412316860416, totalBytes: 1000204886016, lowSpace: true, paused: true))
     }
 
     @MainActor
