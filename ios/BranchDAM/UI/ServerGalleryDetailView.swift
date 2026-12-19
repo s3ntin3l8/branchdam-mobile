@@ -25,7 +25,7 @@ struct ServerGalleryDetailView: View {
                 row("Type", item.mimeType)
                 row("File Size", ServerGalleryFormat.size(item.sizeBytes))
                 row("Captured", captured)
-                row("Verified", item.verified ? String(localized: "Yes") : String(localized: "No"))
+                row("Verified", item.verified.map { $0 ? String(localized: "Yes") : String(localized: "No") } ?? "")
                 row("Storage Tier", item.tier)
                 row("Lifecycle State", item.lifecycleState)
                 row("Storage Status", item.storageStatus.label)

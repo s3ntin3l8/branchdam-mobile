@@ -106,7 +106,8 @@ public struct ServerAssetItem: Codable, Equatable, Sendable {
     public let isOffloaded: Bool
     public let lifecycleState: String
     public let mimeType: String
-    public let verified: Bool
+    /// nil when the core doesn't report it (an older core), which is not "no".
+    public let verified: Bool?
     public let tier: String
     public let serverOnly: Bool
 
@@ -120,7 +121,7 @@ public struct ServerAssetItem: Codable, Equatable, Sendable {
         isOffloaded: Bool = false,
         lifecycleState: String = "",
         mimeType: String = "",
-        verified: Bool = false,
+        verified: Bool? = nil,
         tier: String = "",
         serverOnly: Bool = false
     ) {
@@ -150,7 +151,7 @@ public struct ServerAssetItem: Codable, Equatable, Sendable {
         isOffloaded = try c.decodeIfPresent(Bool.self, forKey: .isOffloaded) ?? false
         lifecycleState = try c.decodeIfPresent(String.self, forKey: .lifecycleState) ?? ""
         mimeType = try c.decodeIfPresent(String.self, forKey: .mimeType) ?? ""
-        verified = try c.decodeIfPresent(Bool.self, forKey: .verified) ?? false
+        verified = try c.decodeIfPresent(Bool.self, forKey: .verified)
         tier = try c.decodeIfPresent(String.self, forKey: .tier) ?? ""
         serverOnly = try c.decodeIfPresent(Bool.self, forKey: .serverOnly) ?? false
     }
