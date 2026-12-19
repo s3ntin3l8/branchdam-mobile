@@ -178,6 +178,7 @@ class SafeSpaceManagerTest {
         assertTrue(SafeSpaceManager.isLocalGateReason(noBaseline))
         assertTrue("a bare reason matches", SafeSpaceManager.isLocalGateReason("local-changed: size 1 differs from 2"))
         assertTrue("a local DB read failure is local, not the server's", SafeSpaceManager.isLocalGateReason("branchdam: DB_ERROR: reclaim transient: local read failed: local state lookup: database is locked"))
+        assertTrue("a local flag write failure is local, not the server's", SafeSpaceManager.isLocalGateReason("branchdam: DB_ERROR: reclaim transient: local flag set failed: database is locked"))
         assertFalse(SafeSpaceManager.isLocalGateReason(serverRefusal))
         assertFalse(SafeSpaceManager.isLocalGateReason("branchdam: INTERNAL: reclaim transient: dial tcp: no-local-baseline"))
     }
