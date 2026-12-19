@@ -93,7 +93,7 @@ data class CollectionBanner(
 
 /** True for the two states "Upload all" picks up. */
 fun GalleryItem.isMissingFromServer(): Boolean =
-    !isOffloaded && (backupStatus == "NOT_ENQUEUED" || backupStatus == "FAILED")
+    !isOffloaded && !isTrashedOnServer && (backupStatus == "NOT_ENQUEUED" || backupStatus == "FAILED")
 
 /**
  * "Aug 10 – 24" for a range inside one month, "Aug 28 – Sep 3" inside one

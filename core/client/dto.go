@@ -23,6 +23,11 @@ type HandshakeResponse struct {
 	// StorageLocations are the server's active Tier-3 archive and Tier-0
 	// staging locations, ordered by id. Nothing reads them yet.
 	StorageLocations []StorageLocation `json:"storageLocations"`
+	// TrashOnDeviceDeletion is the server's agent.trashOnDeviceDeletion
+	// setting: whether a delete event for a photo binned on the phone moves
+	// its node to the server trash. nil when the server does not say (an
+	// older server).
+	TrashOnDeviceDeletion *bool `json:"trashOnDeviceDeletion,omitempty"`
 }
 
 // StorageLocation is one entry of HandshakeResponse.StorageLocations.
@@ -139,6 +144,10 @@ type UploadResponse struct {
 	Blake3Hash   string `json:"blake3Hash"`
 	RelativePath string `json:"relativePath,omitempty"`
 	IsDedup      bool   `json:"isDedup,omitempty"`
+	// LifecycleState is the server's lifecycle state of NodeUUID when it
+	// answers DEDUPLICATED ("TRASHED" for content in the server's trash);
+	// "" when the server does not say.
+	LifecycleState string `json:"lifecycleState,omitempty"`
 }
 
 // DedupResponse is returned when the server indicates the uploaded content
@@ -176,6 +185,9 @@ type ContentCheckResult struct {
 	FilePath       string `json:"filePath,omitempty"`
 	RelativePath   string `json:"relativePath,omitempty"`
 	LifecycleState string `json:"lifecycleState,omitempty"`
+	// Trashed is true when found is false only because the content sits in
+	// the server's trash (not purged).
+	Trashed bool `json:"trashed,omitempty"`
 }
 
 // AssetListItem is one entry of GET /api/v1/agent/assets: a live node the

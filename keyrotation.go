@@ -91,3 +91,20 @@ func (e *Engine) RepairDeadlineUnix() (int64, error) {
 	}
 	return e.client.RepairDeadlineUnix(), nil
 }
+
+// TrashOnDeviceDeletion returns "on" when the server moves a photo binned on
+// this phone to its trash, "off" when it ignores that, and "" while unknown
+// (no handshake yet, or a server without the handshake field).
+func (e *Engine) TrashOnDeviceDeletion() (string, error) {
+	if err := e.requireOpen(); err != nil {
+		return "", err
+	}
+	on, known := e.client.TrashOnDeviceDeletion()
+	switch {
+	case !known:
+		return "", nil
+	case on:
+		return "on", nil
+	}
+	return "off", nil
+}

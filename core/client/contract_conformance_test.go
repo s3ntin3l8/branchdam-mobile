@@ -23,7 +23,12 @@ func clientContractCases() map[string]contracttest.Case {
 				"currentKeyId": "deprecated: the server ignores it and names the key from X-API-Key",
 			},
 		},
-		"handshake_response":  {DTO: &HandshakeResponse{}},
+		"handshake_response": {
+			DTO: &HandshakeResponse{},
+			ClientOnly: map[string]string{
+				"trashOnDeviceDeletion": "branchDAM#1243: read when the server sends it, absent from the pinned fixture until that lands",
+			},
+		},
 		"events_request":      {DTO: &AgentEventRequest{}},
 		"events_response":     {DTO: &AgentEventResponse{}},
 		"node_status_request": {DTO: &NodeStatusRequest{}},
@@ -45,6 +50,9 @@ func clientContractCases() map[string]contracttest.Case {
 				"possibleMatch":  "the app only runs full-hash lookups, where possibleMatch equals found",
 				"indexingStatus": "not consumed",
 			},
+			ClientOnly: map[string]string{
+				"trashed": "branchDAM#1272: found:false, trashed:true for content in the server trash; absent from the pinned fixture until that lands",
+			},
 		},
 		"imports_request":       {DTO: &ImportRunReport{}},
 		"assets_response":       {DTO: &AssetListPage{}},
@@ -53,10 +61,11 @@ func clientContractCases() map[string]contracttest.Case {
 		"upload_response": {
 			DTO: &UploadResponse{},
 			ClientOnly: map[string]string{
-				"ok":        "never sent by the server and never read",
-				"sizeBytes": "never sent by the server and never read",
-				"filePath":  "read only from a 409 dedup body; the server answers a duplicate with 200 DEDUPLICATED instead, so it is always empty",
-				"isDedup":   "set by UploadStream from X-Dedup / status DEDUPLICATED, never decoded from the body",
+				"ok":             "never sent by the server and never read",
+				"sizeBytes":      "never sent by the server and never read",
+				"filePath":       "read only from a 409 dedup body; the server answers a duplicate with 200 DEDUPLICATED instead, so it is always empty",
+				"lifecycleState": "branchDAM#1272: the trashed node's state on a DEDUPLICATED answer (X-Lifecycle-State on tus); absent from the pinned fixture until that lands",
+				"isDedup":        "set by UploadStream from X-Dedup / status DEDUPLICATED, never decoded from the body",
 			},
 		},
 	}

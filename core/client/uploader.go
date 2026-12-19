@@ -167,6 +167,9 @@ func (c *Client) UploadStream(ctx context.Context, r io.Reader, sizeBytes int64,
 	if resp.Header.Get("X-Dedup") == "true" || resp.Header.Get("X-Dedup") == "1" || strings.EqualFold(uploadResp.Status, "DEDUPLICATED") {
 		uploadResp.IsDedup = true
 	}
+	if uploadResp.LifecycleState == "" {
+		uploadResp.LifecycleState = resp.Header.Get("X-Lifecycle-State")
+	}
 
 	// B.2.6: server-claimed BLAKE3 verification. The server returns the
 	// hash it computed over the bytes it stored -- agent_upload.go returns

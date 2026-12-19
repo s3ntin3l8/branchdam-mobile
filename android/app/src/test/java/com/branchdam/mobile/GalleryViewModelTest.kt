@@ -1488,6 +1488,99 @@ class GalleryViewModelTest {
         assertEquals(2L, banner.totalBytes)
     }
 
+    private fun trashedItem(id: Long, takenMillis: Long, serverState: String) =
+        statusItem(id, takenMillis, "COMPLETED").copy(serverState = serverState)
+
+    @Test
+    fun testTrashedOnServerItemLeavesBackedUpBannerAndUploadMissing() = runTest(testDispatcher) {
+        val viewModel = freshViewModel()
+        val uris = (1L..3L).associateWith { Uri.parse("content://media/external/images/media/$it") }
+        val context = contextWithMockResolver(uris.values.associateWith { "BYTES".toByteArray() })
+        val enqueued = mutableListOf<String>()
+        var nextId = 10L
+        GalleryViewModel.enqueueMedia = { _, _, _, localId, _ -> enqueued += localId; nextId++ }
+        fun withUri(item: GalleryItem, id: Long) =
+            item.copy(primaryMediaItem = item.primaryMediaItem.copy(contentUri = uris.getValue(id).toString()))
+        val trashed = withUri(trashedItem(1L, berlinMillis(8, 11), "trashed"), 1L)
+        val live = withUri(trashedItem(2L, berlinMillis(8, 12), "live"), 2L)
+        val missing = withUri(statusItem(3L, berlinMillis(8, 13), "NOT_ENQUEUED"), 3L)
+        viewModel.setItemsForTesting(listOf(trashed, live, missing))
+        viewModel.selectCollection(collection())
+        advanceUntilIdle()
+
+        assertTrue(trashed.isTrashedOnServer)
+        assertFalse("trashed no longer reads as backed up", trashed.isBackedUp)
+        assertTrue(live.isBackedUp)
+        // The banner and "Upload missing" leave the trashed item alone.
+        assertEquals(setOf(3L), viewModel.collectionBanner.value!!.missing.map { it.mediaItem.id }.toSet())
+        var count = -1
+        viewModel.uploadCollectionMissing(context) { count = it }
+        advanceUntilIdle()
+        assertEquals(1, count)
+        assertEquals(listOf(uris.getValue(3L).toString()), enqueued)
+
+        // Status chips partition: the trashed item is in exactly its own chip.
+        assertFalse(GalleryBackupStatus.BACKED_UP.matches(trashed))
+        assertTrue(GalleryBackupStatus.TRASHED_ON_SERVER.matches(trashed))
+        assertTrue(GalleryBackupStatus.BACKED_UP.matches(live))
+        assertFalse(GalleryBackupStatus.TRASHED_ON_SERVER.matches(live))
+    }
+
+    @Test
+    fun testManualUploadSkipsTrashedUnlessConfirmed() = runTest(testDispatcher) {
+        val viewModel = freshViewModel()
+        val uri = Uri.parse("content://media/external/images/media/1")
+        val context = contextWithMockResolver(mapOf(uri to "BYTES".toByteArray()))
+        val enqueued = mutableListOf<String>()
+        var nextId = 10L
+        GalleryViewModel.enqueueMedia = { _, _, _, localId, _ -> enqueued += localId; nextId++ }
+        val trashed = trashedItem(1L, berlinMillis(8, 11), "trashed").let {
+            it.copy(primaryMediaItem = it.primaryMediaItem.copy(contentUri = uri.toString()))
+        }
+        viewModel.setItemsForTesting(listOf(trashed))
+        viewModel.toggleSelection(1L)
+        assertEquals(1, viewModel.selectedTrashedCount())
+
+        var count = -1
+        viewModel.uploadSelectedItems(context) { count = it }
+        advanceUntilIdle()
+        assertEquals(0, count)
+        assertTrue(enqueued.isEmpty())
+
+        var single: Boolean? = null
+        viewModel.uploadItem(context, trashed.mediaItem) { single = it }
+        advanceUntilIdle()
+        assertEquals(false, single)
+        assertTrue(enqueued.isEmpty())
+
+        // The skipped upload cleared the selection; select again and confirm.
+        viewModel.toggleSelection(1L)
+        viewModel.uploadSelectedItems(context, includeTrashed = true) { count = it }
+        advanceUntilIdle()
+        assertEquals(1, count)
+        assertEquals(listOf(uri.toString()), enqueued)
+    }
+
+    @Test
+    fun testServerStatesMapOntoItemsAndRestoreReturnsToBackedUp() {
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        val media = galleryItem(1L).primaryMediaItem
+        val statuses = mapOf(media.contentUri to "COMPLETED")
+
+        val (trashed, _) = viewModel.processMediaItems(listOf(media), statuses, mapOf(media.contentUri to "trashed"))
+        assertTrue(trashed.single().isTrashedOnServer)
+        assertFalse(trashed.single().isBackedUp)
+
+        // Restored on the server: the next sync stores "live", and the item is backed up again.
+        val (restored, _) = viewModel.processMediaItems(listOf(media), statuses, mapOf(media.contentUri to "live"))
+        assertFalse(restored.single().isTrashedOnServer)
+        assertTrue(restored.single().isBackedUp)
+
+        // No server state yet (never refreshed) is not trashed.
+        val (unknown, _) = viewModel.processMediaItems(listOf(media), statuses)
+        assertTrue(unknown.single().isBackedUp)
+    }
+
     private fun collectionFolderItem(id: Long, folder: String, status: String = "NOT_ENQUEUED") =
         statusItem(id, berlinMillis(8, 11), status).let {
             it.copy(primaryMediaItem = it.primaryMediaItem.copy(folderName = folder))

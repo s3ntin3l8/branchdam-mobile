@@ -65,6 +65,7 @@ fun SettingsScreen(
             val isConnected by viewModel.isConnected.collectAsStateWithLifecycle()
             val serverUrl by viewModel.serverUrl.collectAsStateWithLifecycle()
             val repairDeadlineUnix by viewModel.repairDeadlineUnix.collectAsStateWithLifecycle()
+            val trashOnDeviceDeletion by viewModel.trashOnDeviceDeletion.collectAsStateWithLifecycle()
             val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
             Scaffold(
@@ -132,6 +133,18 @@ fun SettingsScreen(
                         RepairPromptCard(
                             deadlineUnix = repairDeadlineUnix,
                             onClick = { currentPage = SettingsPage.Connection },
+                        )
+                    }
+
+                    if (trashOnDeviceDeletion == "on" || trashOnDeviceDeletion == "off") {
+                        Text(
+                            text = stringResource(
+                                if (trashOnDeviceDeletion == "on") R.string.settings_bin_on_phone_trashes
+                                else R.string.settings_bin_on_phone_ignored
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         )
                     }
 

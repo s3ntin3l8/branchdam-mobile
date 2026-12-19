@@ -82,6 +82,7 @@ class SettingsViewModelRecheckTest {
         SettingsViewModel.testConnectionFn = { com.branchdam.mobile.EngineHolder.testConnection() }
         SettingsViewModel.reachabilityTimeoutMs = 5_000L
         SettingsViewModel.repairDeadlineFn = { com.branchdam.mobile.EngineHolder.repairDeadlineUnix() }
+        SettingsViewModel.trashOnDeviceDeletionFn = { com.branchdam.mobile.EngineHolder.trashOnDeviceDeletion() }
         SettingsViewModel.testIoDispatcher = Dispatchers.IO
         SettingsViewModel.securePrefsProvider = { com.branchdam.mobile.EncryptedPrefs.get(it) }
         SettingsViewModel.engineInit = { _, _, _, _, _, _ ->
@@ -126,6 +127,29 @@ class SettingsViewModelRecheckTest {
         viewModel.checkConnection()
         advanceUntilIdle()
         assertEquals(0L, viewModel.repairDeadlineUnix.value)
+    }
+
+    @Test
+    fun testCheckConnection_readsTrashOnDeviceDeletion() = runTest(testDispatcher) {
+        // branchDAM#1243: the handshake says what binning on the phone does;
+        // "" (an older server) leaves the Settings line hidden.
+        var setting = "on"
+        SettingsViewModel.testConnectionFn = { true }
+        SettingsViewModel.trashOnDeviceDeletionFn = { setting }
+
+        val viewModel = SettingsViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        assertEquals("on", viewModel.trashOnDeviceDeletion.value)
+
+        setting = "off"
+        viewModel.checkConnection()
+        advanceUntilIdle()
+        assertEquals("off", viewModel.trashOnDeviceDeletion.value)
+
+        setting = ""
+        viewModel.checkConnection()
+        advanceUntilIdle()
+        assertEquals("", viewModel.trashOnDeviceDeletion.value)
     }
 
     @Test

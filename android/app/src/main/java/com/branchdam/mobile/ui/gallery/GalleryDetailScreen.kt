@@ -66,6 +66,7 @@ fun GalleryDetailScreen(
     val scope = rememberCoroutineScope()
 
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    var showTrashedUploadDialog by remember { mutableStateOf(false) }
     var showRawPreview by remember { mutableStateOf(false) }
 
     if (showDeleteConfirmDialog && galleryItem != null) {
@@ -107,6 +108,33 @@ fun GalleryDetailScreen(
         )
     }
 
+    if (showTrashedUploadDialog && galleryItem != null) {
+        AlertDialog(
+            onDismissRequest = { showTrashedUploadDialog = false },
+            title = { Text(stringResource(R.string.gallery_trashed_upload_title)) },
+            text = { Text(stringResource(R.string.gallery_trashed_upload_message)) },
+            confirmButton = {
+                Button(onClick = {
+                    showTrashedUploadDialog = false
+                    viewModel.uploadItem(context, galleryItem.mediaItem, includeTrashed = true) { success ->
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                context.getString(
+                                    if (success) R.string.gallery_detail_enqueued else R.string.gallery_detail_enqueue_failed
+                                )
+                            )
+                        }
+                    }
+                }) { Text(stringResource(R.string.gallery_trashed_upload_confirm)) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showTrashedUploadDialog = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            },
+        )
+    }
+
     Scaffold(
         topBar = {
             DetailTopBar(
@@ -119,6 +147,8 @@ fun GalleryDetailScreen(
                             scope.launch {
                                 snackbarHostState.showSnackbar(context.getString(R.string.gallery_detail_already_backed_up))
                             }
+                        } else if (galleryItem.isTrashedOnServer) {
+                            showTrashedUploadDialog = true
                         } else {
                             viewModel.uploadItem(context, galleryItem.mediaItem) { success ->
                                 scope.launch {
@@ -144,6 +174,7 @@ fun GalleryDetailScreen(
                 }
                 val fabText = when {
                     galleryItem.isOffloaded -> stringResource(R.string.gallery_detail_fab_offloaded)
+                    galleryItem.isTrashedOnServer -> stringResource(R.string.gallery_badge_trashed_on_server)
                     galleryItem.isBackedUp -> stringResource(R.string.gallery_detail_fab_backed_up)
                     galleryItem.isPendingUpload -> stringResource(R.string.gallery_detail_fab_uploading)
                     galleryItem.isUploadFailed -> stringResource(R.string.gallery_detail_fab_retry)
@@ -155,6 +186,8 @@ fun GalleryDetailScreen(
                             scope.launch {
                                 snackbarHostState.showSnackbar(context.getString(R.string.gallery_detail_already_backed_up))
                             }
+                        } else if (galleryItem.isTrashedOnServer) {
+                            showTrashedUploadDialog = true
                         } else {
                             viewModel.uploadItem(context, galleryItem.mediaItem) { success ->
                                 scope.launch {
@@ -295,6 +328,7 @@ fun GalleryDetailScreen(
                             )
                             val backupChipText = when {
                                 galleryItem.isOffloaded -> stringResource(R.string.gallery_badge_offloaded)
+                                galleryItem.isTrashedOnServer -> stringResource(R.string.gallery_badge_trashed_on_server)
                                 galleryItem.isBackedUp -> stringResource(R.string.gallery_badge_backed_up)
                                 galleryItem.isPendingUpload -> stringResource(R.string.gallery_badge_pending)
                                 galleryItem.isUploadFailed -> stringResource(R.string.gallery_badge_failed)
@@ -310,6 +344,7 @@ fun GalleryDetailScreen(
 
                         val backupStatusValue = when {
                             galleryItem.isOffloaded -> stringResource(R.string.gallery_detail_status_offloaded)
+                            galleryItem.isTrashedOnServer -> stringResource(R.string.gallery_detail_status_trashed_on_server)
                             galleryItem.isBackedUp -> stringResource(R.string.gallery_detail_status_backed_up)
                             galleryItem.isPendingUpload -> stringResource(R.string.gallery_detail_status_pending)
                             galleryItem.isUploadFailed -> stringResource(R.string.gallery_detail_status_failed)
@@ -415,6 +450,7 @@ private fun DetailTopBar(
                 }
                 val uploadDescription = when {
                     galleryItem.isOffloaded -> stringResource(R.string.gallery_detail_status_offloaded)
+                    galleryItem.isTrashedOnServer -> stringResource(R.string.gallery_detail_status_trashed_on_server)
                     galleryItem.isBackedUp -> stringResource(R.string.gallery_detail_status_backed_up)
                     galleryItem.isPendingUpload -> stringResource(R.string.gallery_detail_status_pending)
                     galleryItem.isUploadFailed -> stringResource(R.string.gallery_detail_fab_retry)

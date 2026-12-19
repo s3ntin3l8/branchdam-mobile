@@ -572,3 +572,72 @@ func (q *Queue) ForgetDownloadedMedia(localID string) error {
 	_, err := q.db.Exec(`DELETE FROM local_media_state WHERE local_id = ? AND downloaded = 1`, localID)
 	return err
 }
+
+// Server states recorded in local_media_state.server_state.
+const (
+	ServerStateLive    = "live"
+	ServerStateTrashed = "trashed"
+	ServerStateMissing = "missing"
+)
+
+// ListNodesForServerRefresh returns up to limit distinct node UUIDs of
+// uploaded items (a node_uuid is set, the local copy is not a saved server
+// download), the least recently checked first. Never-checked rows come first.
+func (q *Queue) ListNodesForServerRefresh(limit int) ([]string, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+
+	rows, err := q.db.Query(`
+	SELECT node_uuid FROM local_media_state
+	WHERE node_uuid != '' AND downloaded = 0
+	GROUP BY node_uuid
+	ORDER BY MIN(server_checked_unix) ASC, node_uuid ASC
+	LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query nodes for server refresh failed: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, fmt.Errorf("read nodes for server refresh failed: %w", err)
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// SetServerStateByNode records state (one of the ServerState* values) for
+// every local row of nodeUUID and stamps the check time.
+func (q *Queue) SetServerStateByNode(nodeUUID, state string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	_, err := q.db.Exec(`UPDATE local_media_state SET server_state = ?, server_checked_unix = ? WHERE node_uuid = ?`,
+		state, nowUnix(), nodeUUID)
+	return err
+}
+
+// GetServerStates returns localID -> server_state for every row that has
+// been checked (server_state != ”).
+func (q *Queue) GetServerStates() (map[string]string, error) {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	rows, err := q.db.Query(`SELECT local_id, server_state FROM local_media_state WHERE server_state != ''`)
+	if err != nil {
+		return nil, fmt.Errorf("query server states failed: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string]string)
+	for rows.Next() {
+		var id, st string
+		if err := rows.Scan(&id, &st); err != nil {
+			return nil, fmt.Errorf("read server states failed: %w", err)
+		}
+		out[id] = st
+	}
+	return out, rows.Err()
+}

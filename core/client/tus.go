@@ -179,6 +179,7 @@ func (c *Client) TusPatch(ctx context.Context, uploadURL string, r io.Reader, of
 		RelativePath: unescapeRelativePath(resp.Header.Get("X-Relative-Path")),
 		SizeBytes:    sizeBytes,
 	}
+	out.LifecycleState = resp.Header.Get("X-Lifecycle-State")
 	out.IsDedup = strings.EqualFold(out.Status, "DEDUPLICATED") || resp.Header.Get("X-Dedup") == "true" || resp.Header.Get("X-Dedup") == "1"
 
 	// Same rule as UploadStream: an absent server hash confirms nothing on

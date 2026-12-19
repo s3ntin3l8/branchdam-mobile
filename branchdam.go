@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/url"
 	"os"
@@ -746,6 +747,13 @@ func (e *Engine) SyncBatch(opts SyncOptions) (SyncResult, error) {
 			return result, errToError(err)
 		}
 	}
+	if opts.IncludeUploads {
+		// Best effort, after the real work: a failed or cut-short refresh
+		// keeps the stored server states and never fails the cycle.
+		if _, err := e.engine.RefreshServerStates(stdCtx, 0); err != nil {
+			slog.Warn("sync: refreshing server states failed", "err", err)
+		}
+	}
 	return result, nil
 }
 
@@ -903,6 +911,15 @@ func (e *Engine) GetAllMediaStatuses() (map[string]string, error) {
 		return map[string]string{}, err
 	}
 	return e.engine.GetAllMediaStatuses()
+}
+
+// GetServerStates returns localID -> "live" | "trashed" | "missing" for every
+// item the server has been asked about (see BindingGetServerStates).
+func (e *Engine) GetServerStates() (map[string]string, error) {
+	if err := e.requireOpen(); err != nil {
+		return map[string]string{}, err
+	}
+	return e.engine.GetServerStates()
 }
 
 // CountPendingUploads returns the total number of non-completed upload tasks.

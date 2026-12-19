@@ -847,7 +847,10 @@ func (e *Engine) preScreen(ctx context.Context, item *queue.UploadItem) (bool, e
 		return false, nil
 	}
 	checkRes, checkErr := e.c.CheckContent(ctx, item.FastHash, item.Blake3Hash)
-	if checkErr != nil || !checkRes.Found || checkRes.NodeUUID == "" {
+	// found:false with trashed:true is content in the server's trash:
+	// nothing is uploaded again, and the item reads as trashed on the server.
+	trashed := checkErr == nil && !checkRes.Found && checkRes.Trashed
+	if checkErr != nil || (!checkRes.Found && !trashed) || checkRes.NodeUUID == "" {
 		return false, nil
 	}
 	slog.Info("engine: background sync pre-screen dedup — content already exists on server",
@@ -862,6 +865,9 @@ func (e *Engine) preScreen(ctx context.Context, item *queue.UploadItem) (bool, e
 	if err := e.completeUpload(item, checkRes.NodeUUID); err != nil {
 		// The row was handed back, so the next sync asks again.
 		return false, err
+	}
+	if trashed || strings.EqualFold(checkRes.LifecycleState, "TRASHED") {
+		e.noteUploadLifecycle(checkRes.NodeUUID, "TRASHED")
 	}
 	return true, nil
 }
@@ -1018,7 +1024,7 @@ func (e *Engine) uploadPendingItem(ctx context.Context, item *queue.UploadItem, 
 		slog.Info("engine: upload dedup — server acknowledged existing content via X-Dedup",
 			"existingUUID", resp.NodeUUID, "localPath", item.LocalPath)
 	}
-	return e.finishUpload(item, resp.NodeUUID)
+	return e.finishUploadLifecycle(item, resp.NodeUUID, resp.LifecycleState)
 }
 
 // handleUploadError records a failed upload request on item's row: the
@@ -1090,9 +1096,16 @@ func (e *Engine) completeUpload(item *queue.UploadItem, nodeUUID string) error {
 // finishUpload completes item with nodeUUID (see completeUpload) and
 // reports the outcome.
 func (e *Engine) finishUpload(item *queue.UploadItem, nodeUUID string) (uploadOutcome, error) {
+	return e.finishUploadLifecycle(item, nodeUUID, "")
+}
+
+// finishUploadLifecycle is finishUpload for an answer that carried the
+// node's lifecycle state: a TRASHED node marks the item trashed on the server.
+func (e *Engine) finishUploadLifecycle(item *queue.UploadItem, nodeUUID, lifecycleState string) (uploadOutcome, error) {
 	if err := e.completeUpload(item, nodeUUID); err != nil {
 		return uploadFailed, err
 	}
+	e.noteUploadLifecycle(nodeUUID, lifecycleState)
 	return uploadCompleted, nil
 }
 
@@ -1184,7 +1197,7 @@ func (e *Engine) uploadViaTus(ctx, uploadCtx context.Context, file *os.File, ite
 				slog.Info("engine: tus upload dedup — server returned existing node",
 					"existingUUID", resp.NodeUUID, "localPath", item.LocalPath)
 			}
-			return e.finishUpload(item, resp.NodeUUID)
+			return e.finishUploadLifecycle(item, resp.NodeUUID, resp.LifecycleState)
 		}
 		if !e.interrupted(ctx) && !client.IsAuthError(err) {
 			switch {

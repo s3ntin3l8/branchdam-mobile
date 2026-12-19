@@ -33,6 +33,7 @@ func (c *Client) Handshake(ctx context.Context, lastProcessedEventUUID string) (
 		return nil, wrapCallError("handshake failed", err)
 	}
 	c.markHandshake()
+	c.recordTrashOnDeletion(resp.TrashOnDeviceDeletion)
 	// A rotated key (branchDAM S13) is stored through the KeyStore,
 	// switched to and adopted right here; the confirming handshake's
 	// response replaces this one. See keyrotation.go.

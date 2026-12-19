@@ -143,6 +143,12 @@ var addedColumns = []struct{ table, name, ddl string }{
 	// the user saved from the server back onto the phone, never uploaded
 	// from it. 0 for every other row.
 	{"local_media_state", "downloaded", "INTEGER NOT NULL DEFAULT 0"},
+	// server_state is what the server last said about the row's node:
+	// 'live', 'trashed' or 'missing'; '' while never checked.
+	// server_checked_unix is when (0 = never), so a refresh takes the
+	// stalest rows first.
+	{"local_media_state", "server_state", "TEXT NOT NULL DEFAULT ''"},
+	{"local_media_state", "server_checked_unix", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 // ensureColumn adds column name to table unless it already exists.

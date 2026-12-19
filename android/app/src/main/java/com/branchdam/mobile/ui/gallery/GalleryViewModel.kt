@@ -79,14 +79,16 @@ enum class GalleryBackupStatus(@StringRes val labelRes: Int) {
     UPLOADING(R.string.gallery_filter_status_uploading),
     FAILED(R.string.gallery_filter_status_failed),
     BACKED_UP(R.string.gallery_filter_status_backed_up),
-    CLOUD_ONLY(R.string.gallery_filter_status_cloud_only);
+    CLOUD_ONLY(R.string.gallery_filter_status_cloud_only),
+    TRASHED_ON_SERVER(R.string.gallery_filter_status_trashed_on_server);
 
     fun matches(item: GalleryItem): Boolean = when (this) {
         NOT_BACKED_UP -> !item.isOffloaded && item.backupStatus == "NOT_ENQUEUED"
         UPLOADING -> !item.isOffloaded && item.isPendingUpload
         FAILED -> !item.isOffloaded && item.isUploadFailed
-        BACKED_UP -> !item.isOffloaded && item.backupStatus == "COMPLETED"
+        BACKED_UP -> !item.isOffloaded && item.backupStatus == "COMPLETED" && !item.isTrashedOnServer
         CLOUD_ONLY -> item.isOffloaded
+        TRASHED_ON_SERVER -> !item.isOffloaded && item.isTrashedOnServer
     }
 }
 
@@ -176,12 +178,16 @@ data class GalleryItem(
     val lineageStatus: String = "Unpaired",
     val isOffloaded: Boolean = false,
     val backupStatus: String = "NOT_ENQUEUED",
+    /** What the server last said about the item's node: "live", "trashed", "missing" or "" (unknown). */
+    val serverState: String = "",
     /** Filled in after the load by the background motion-photo scan; false until known. */
     val isMotionPhoto: Boolean = false,
 ) {
     val mediaItem: MediaItem get() = primaryMediaItem
     val isPair: Boolean get() = companionMediaItem != null
-    val isBackedUp: Boolean get() = backupStatus == "COMPLETED" || isOffloaded
+    /** Uploaded, then trashed in branchDAM: it no longer reads as backed up. */
+    val isTrashedOnServer: Boolean get() = serverState == "trashed" && backupStatus == "COMPLETED"
+    val isBackedUp: Boolean get() = (backupStatus == "COMPLETED" && !isTrashedOnServer) || isOffloaded
     val isPendingUpload: Boolean get() = backupStatus == "PENDING" || backupStatus == "IN_PROGRESS"
     val isUploadFailed: Boolean get() = backupStatus == "FAILED"
 }
@@ -425,7 +431,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     val fastVideos = MediaScanner.queryRecentVideos(context, limit = 30)
                     val fastAll = fastImages + fastVideos
                     val statuses = EngineHolder.getAllMediaStatuses()
-                    val (fastResult, fastFolders) = processMediaItems(fastAll, statuses)
+                    val (fastResult, fastFolders) = processMediaItems(fastAll, statuses, EngineHolder.getServerStates())
                     _availableFolders.value = fastFolders
                     fastResult
                 }
@@ -443,7 +449,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     val fullAll = fullImages + fullVideos
                     if (fullAll.size > initialItems.size) {
                         val statuses = EngineHolder.getAllMediaStatuses()
-                        val (fullResult, fullFolders) = processMediaItems(fullAll, statuses)
+                        val (fullResult, fullFolders) = processMediaItems(fullAll, statuses, EngineHolder.getServerStates())
                         _availableFolders.value = fullFolders
                         _items.value = withMotionFlags(fullResult)
                         startMotionPhotoScan()
@@ -522,10 +528,14 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun processMediaItems(
+    internal fun processMediaItems(
         allItems: List<MediaItem>,
-        allStatuses: Map<String, String>
+        allStatuses: Map<String, String>,
+        serverStates: Map<String, String> = emptyMap(),
     ): Pair<List<GalleryItem>, List<String>> {
+        fun stateOf(item: MediaItem?): String? = item?.let {
+            serverStates[it.contentUri] ?: serverStates[it.filePath] ?: serverStates[it.displayName]
+        }
         val pairs = PairDetector.findPairs(allItems)
         val pairedRawIds = mutableSetOf<Long>()
         val pairedJpegIds = mutableSetOf<Long>()
@@ -567,6 +577,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     else -> "NOT_ENQUEUED"
                 }
                 val isOffloaded = combinedStatus == "OFFLOADED"
+                // A pair reads as trashed when either file is.
+                val pairState = listOf(stateOf(item), stateOf(companionRaw))
+                    .let { s -> if ("trashed" in s) "trashed" else s.firstNotNullOfOrNull { it } ?: "" }
 
                 resultList.add(
                     GalleryItem(
@@ -576,6 +589,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                         lineageStatus = "RAW+JPEG",
                         isOffloaded = isOffloaded,
                         backupStatus = combinedStatus,
+                        serverState = pairState,
                     )
                 )
             } else {
@@ -592,6 +606,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                         lineageStatus = status,
                         isOffloaded = isOffloaded,
                         backupStatus = backupStatus,
+                        serverState = stateOf(item) ?: "",
                     )
                 )
             }
@@ -622,9 +637,25 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         _selectedItemIds.value = emptySet()
     }
 
-    fun uploadSelectedItems(context: Context, onComplete: (Int) -> Unit) {
+    /** How many selected items are trashed on the server (upload asks first). */
+    fun selectedTrashedCount(): Int {
         val selectedIds = _selectedItemIds.value
-        uploadItems(context, _items.value.filter { selectedIds.contains(it.mediaItem.id) && !it.isOffloaded }, onComplete)
+        return _items.value.count { selectedIds.contains(it.mediaItem.id) && it.isTrashedOnServer }
+    }
+
+    /**
+     * Uploads the selection. Items trashed on the server are skipped unless
+     * [includeTrashed] (the user answered "Trashed on server — upload again?").
+     */
+    fun uploadSelectedItems(context: Context, includeTrashed: Boolean = false, onComplete: (Int) -> Unit) {
+        val selectedIds = _selectedItemIds.value
+        uploadItems(
+            context,
+            _items.value.filter {
+                selectedIds.contains(it.mediaItem.id) && !it.isOffloaded && (includeTrashed || !it.isTrashedOnServer)
+            },
+            onComplete,
+        )
     }
 
     /**
@@ -668,10 +699,18 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun uploadItem(context: Context, mediaItem: MediaItem, onComplete: (Boolean) -> Unit) {
+    /**
+     * Uploads one item. An item trashed on the server is refused (false)
+     * unless [includeTrashed]: callers ask the user first.
+     */
+    fun uploadItem(context: Context, mediaItem: MediaItem, includeTrashed: Boolean = false, onComplete: (Boolean) -> Unit) {
         val galleryItem = _items.value.find { it.primaryMediaItem.id == mediaItem.id || it.companionMediaItem?.id == mediaItem.id }
             ?: GalleryItem(primaryMediaItem = mediaItem)
         val primary = galleryItem.primaryMediaItem
+        if (galleryItem.isTrashedOnServer && !includeTrashed) {
+            onComplete(false)
+            return
+        }
 
         viewModelScope.launch(ioDispatcher) {
             // The offload lookup is a blocking engine call: keep it off

@@ -355,6 +355,32 @@ object EngineHolder {
         }
     }
 
+    /**
+     * What the server last said about each uploaded item, keyed by local ID:
+     * "live", "trashed" or "missing". Items the server was never asked about
+     * are absent. Empty when the engine is not initialized or the query fails,
+     * so a failure never reads as "trashed".
+     */
+    fun getServerStates(): Map<String, String> {
+        if (!nativeAvailable.get()) return mockServerStateMap
+        if (!isInitialized) return emptyMap()
+        return try {
+            val jsonStr = queryExecutor.submit(Callable { Branchdam.bindingGetServerStates() }).get()
+            if (jsonStr.isNullOrEmpty() || jsonStr == "{}") return emptyMap()
+            val jsonObj = org.json.JSONObject(jsonStr)
+            val result = mutableMapOf<String, String>()
+            val keys = jsonObj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                result[key] = jsonObj.getString(key)
+            }
+            result
+        } catch (t: Throwable) {
+            Log.w(TAG, "getServerStates failed: $t")
+            emptyMap()
+        }
+    }
+
     fun countPendingUploads(): Long {
         if (!nativeAvailable.get()) return mockPendingUploadsCount
         if (!isInitialized) return 0L
@@ -379,6 +405,21 @@ object EngineHolder {
         } catch (t: Throwable) {
             Log.w(TAG, "repairDeadlineUnix failed: $t")
             0L
+        }
+    }
+
+    /**
+     * The server's trashOnDeviceDeletion setting from its latest handshake
+     * (`Branchdam.bindingTrashOnDeviceDeletion`): "on", "off", or "" when
+     * unknown (no handshake yet, an older server, or the engine is closed).
+     */
+    fun trashOnDeviceDeletion(): String {
+        if (!nativeAvailable.get() || !isInitialized) return ""
+        return try {
+            queryExecutor.submit(Callable { Branchdam.bindingTrashOnDeviceDeletion() }).get() ?: ""
+        } catch (t: Throwable) {
+            Log.w(TAG, "trashOnDeviceDeletion failed: $t")
+            ""
         }
     }
 
@@ -422,6 +463,7 @@ object EngineHolder {
 
     @androidx.annotation.VisibleForTesting
     internal val mockMediaStatusMap = java.util.concurrent.ConcurrentHashMap<String, String>()
+    internal val mockServerStateMap = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     @androidx.annotation.VisibleForTesting
     internal var mockPendingUploadsCount: Long = 0L

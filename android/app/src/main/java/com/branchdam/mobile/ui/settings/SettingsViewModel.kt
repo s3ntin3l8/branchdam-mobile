@@ -63,6 +63,9 @@ typealias TestConnectionDetailedFn = suspend () -> String?
 /** Test seam for [SettingsViewModel.repairDeadlineUnix]; see [EngineHolder.repairDeadlineUnix]. */
 typealias RepairDeadlineFn = suspend () -> Long
 
+/** Test seam for [SettingsViewModel.trashOnDeviceDeletion]; see [EngineHolder.trashOnDeviceDeletion]. */
+typealias TrashOnDeviceDeletionFn = suspend () -> String
+
 data class BackfillUiState(
     val state: BackfillState = BackfillState.IDLE,
     val waitReason: BackfillWaitReason = BackfillWaitReason.NONE,
@@ -189,6 +192,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val _repairDeadlineUnix = MutableStateFlow(0L)
     val repairDeadlineUnix: StateFlow<Long> = _repairDeadlineUnix.asStateFlow()
 
+    /**
+     * What the server does with a photo binned on this phone: "on" moves it
+     * to the server trash, "off" ignores it, "" when the server did not say
+     * (the Settings line is hidden). Refreshed with [repairDeadlineUnix].
+     */
+    private val _trashOnDeviceDeletion = MutableStateFlow("")
+    val trashOnDeviceDeletion: StateFlow<String> = _trashOnDeviceDeletion.asStateFlow()
+
     /** True once [connect] has run: the cold-start check is not a pairing attempt. */
     private val _pairingAttempted = MutableStateFlow(false)
 
@@ -285,6 +296,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             _isConnected.value = isReachable
             if (isReachable) confirmPairing(nonSecretPrefs, securePrefs)
             _repairDeadlineUnix.value = withContext(testIoDispatcher) { repairDeadlineFn() }
+            _trashOnDeviceDeletion.value = withContext(testIoDispatcher) { trashOnDeviceDeletionFn() }
             _connectionError.value = if (!isReachable) {
                 val rawError = withContext(testIoDispatcher) {
                     withTimeoutOrNull(reachabilityTimeoutMs) {
@@ -473,6 +485,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
                 _isConnected.value = isReachable
                 _repairDeadlineUnix.value = repairDeadlineFn()
+                _trashOnDeviceDeletion.value = trashOnDeviceDeletionFn()
                 if (isReachable) {
                     confirmPairing(nonSecretPrefs, securePrefs)
                     _connectionError.value = null
@@ -586,6 +599,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
          */
         @androidx.annotation.VisibleForTesting
         var repairDeadlineFn: RepairDeadlineFn = { EngineHolder.repairDeadlineUnix() }
+
+        /** Test seam for [trashOnDeviceDeletion]. */
+        @androidx.annotation.VisibleForTesting
+        var trashOnDeviceDeletionFn: TrashOnDeviceDeletionFn = { EngineHolder.trashOnDeviceDeletion() }
 
         /**
          * True while [deadlineUnix] (Unix seconds, 0 = none) is set and
