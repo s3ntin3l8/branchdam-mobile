@@ -1,5 +1,7 @@
 package com.branchdam.mobile
 
+import com.branchdam.mobile.observer.MediaItem
+import com.branchdam.mobile.service.toMediaItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -52,5 +54,33 @@ class PendingImportParsingTest {
         assertTrue(parsePendingImports("").isEmpty())
         assertTrue(parsePendingImports(null).isEmpty())
         assertTrue(parsePendingImports("""[{"filename":"x.jpg"}]""").isEmpty())
+    }
+
+    @Test
+    fun testPendingImportCarriesTheResolvedCaptureTime() {
+        // stagePendingItem records MediaItem.captureUnix, so a no-DATE_TAKEN
+        // photo keeps its fallback date when the confirmation rebuilds it.
+        val item = MediaItem(
+            id = 7L,
+            contentUri = "content://media/external/images/media/7",
+            filePath = "/Download/IMG-20260817-WA0002.jpg",
+            displayName = "IMG-20260817-WA0002.jpg",
+            mimeType = "image/jpeg",
+            sizeBytes = 10L,
+            dateTakenUnix = 0L,
+            dateAddedUnix = 1_800_000_000L,
+            isRaw = false,
+        )
+        assertTrue(item.captureUnix > 0L && item.captureUnix != 1_800_000_000L)
+        val pending = PendingImport(
+            localId = item.contentUri,
+            localPath = item.filePath,
+            filename = item.displayName,
+            mimeType = item.mimeType,
+            sizeBytes = item.sizeBytes,
+            capturedAtUnix = item.captureUnix,
+            createdAtUnix = 0L,
+        )
+        assertEquals(item.captureUnix, pending.toMediaItem().captureUnix)
     }
 }

@@ -359,7 +359,7 @@ class CameraRollBackfillWorker(
                             val queueId = enqueueMediaFn(
                                 staged.path,
                                 item.displayName,
-                                item.dateTakenUnix,
+                                item.captureUnix,
                                 item.contentUri,
                                 staged.baseline,
                             )

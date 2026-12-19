@@ -34,7 +34,7 @@ data class MediaItem(
     val sortDateMillis: Long
         get() = if (dateTakenMillis > 0L) dateTakenMillis else captureUnix * 1000L
 
-    /** True when the item has no capture time, so [sortDateMillis] is its added date. */
+    /** True when the item has no DATE_TAKEN, so [sortDateMillis] is the fallback [captureUnix] (filename date, else added/modified date). */
     val isUndated: Boolean
         get() = dateTakenMillis <= 0L
 

@@ -82,7 +82,7 @@ object ImportConfirmationNotifier {
             filename = item.displayName,
             mimeType = item.mimeType,
             sizeBytes = item.sizeBytes,
-            capturedAtUnix = item.dateTakenUnix,
+            capturedAtUnix = item.captureUnix,
         )
 
     /** Items awaiting a decision; empty when they can't be read. */
