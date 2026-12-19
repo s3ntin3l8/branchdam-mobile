@@ -888,6 +888,8 @@ final class BackgroundSyncManagerTests: XCTestCase {
             XCTAssertEqual(defaults.object(forKey: newKey) as? Bool, false)
 
             // Existing install on the default (low-battery toggle never touched): was charging-only.
+            // Model an install that predates the new key.
+            defaults.removeObject(forKey: newKey)
             defaults.set(true, forKey: BranchDamKeys.onboardingCompleted.rawValue)
             BackgroundSyncManager.migrateChargingSettingIfNeeded()
             XCTAssertEqual(defaults.object(forKey: newKey) as? Bool, true)
