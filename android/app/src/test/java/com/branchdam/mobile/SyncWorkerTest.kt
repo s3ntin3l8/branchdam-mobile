@@ -354,7 +354,8 @@ class SyncWorkerDrainLoopTest {
         assertEquals(androidx.work.NetworkType.CONNECTED, immediateInfos[0].constraints.requiredNetworkType)
         org.junit.Assert.assertFalse(immediateInfos[0].tags.contains(com.branchdam.mobile.service.SyncScheduler.PERIODIC_WORK_TAG))
 
-        // Periodic run with foreground promotion (60-minute budget) -> stays UNMETERED + batteryNotLow
+        // Periodic run with foreground promotion (60-minute budget) -> keeps the scheduled constraints:
+        // mobile data is on, so CONNECTED, plus batteryNotLow
         wm.cancelUniqueWork(com.branchdam.mobile.service.SyncScheduler.IMMEDIATE_WORK_TAG).result.get()
         wm.pruneWork().result.get()
         nowMs = 10_000_000L
@@ -374,7 +375,7 @@ class SyncWorkerDrainLoopTest {
         assertEquals(2, recordedTimeouts.size)
         val periodicInfos = wm.getWorkInfosForUniqueWork(com.branchdam.mobile.service.SyncScheduler.IMMEDIATE_WORK_TAG).get()
         val continuation = periodicInfos.single { !it.state.isFinished }
-        assertEquals(androidx.work.NetworkType.UNMETERED, continuation.constraints.requiredNetworkType)
+        assertEquals(androidx.work.NetworkType.CONNECTED, continuation.constraints.requiredNetworkType)
         assertTrue(continuation.constraints.requiresBatteryNotLow())
         assertTrue(continuation.tags.contains(com.branchdam.mobile.service.SyncScheduler.PERIODIC_WORK_TAG))
     }

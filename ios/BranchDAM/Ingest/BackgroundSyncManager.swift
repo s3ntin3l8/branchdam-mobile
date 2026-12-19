@@ -22,6 +22,39 @@ public class BackgroundSyncManager: @unchecked Sendable {
         }
     }
 
+    /// Whether background sync runs only while the device is charging.
+    /// Default off. Independent of the legacy low-battery toggle.
+    public var syncOnlyWhileCharging: Bool {
+        get {
+            return UserDefaults.standard.bool(forKey: BranchDamKeys.syncOnlyWhileCharging.rawValue)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: BranchDamKeys.syncOnlyWhileCharging.rawValue)
+        }
+    }
+
+    /// One-time migration from the old coupled behaviour, where
+    /// `requiresExternalPower` was `!syncOnBatteryOnly` (so a default
+    /// install synced only while charging). An install that already
+    /// existed keeps its effective behaviour: charging-only unless it had
+    /// turned "Sync on Low Battery" on. A fresh install gets the new
+    /// default (off). Does nothing once the new key exists.
+    static func migrateChargingSettingIfNeeded(defaults: UserDefaults = .standard) {
+        let newKey = BranchDamKeys.syncOnlyWhileCharging.rawValue
+        guard defaults.object(forKey: newKey) == nil else { return }
+        let legacyKey = BranchDamKeys.syncOnBatteryOnly.rawValue
+        let existingInstallKeys = [
+            legacyKey,
+            BranchDamKeys.onboardingStarted.rawValue,
+            BranchDamKeys.onboardingCompleted.rawValue,
+            BranchDamKeys.serverUrl.rawValue,
+            BranchDamKeys.pairedServerUrl.rawValue,
+        ]
+        let isExistingInstall = existingInstallKeys.contains { defaults.object(forKey: $0) != nil }
+        guard isExistingInstall else { return }
+        defaults.set(!defaults.bool(forKey: legacyKey), forKey: newKey)
+    }
+
     /// Runs one sync batch through the engine. A seam (internal, so only
     /// `@testable` tests can swap it) so a test can run a batch without
     /// the native engine. Read once per sync, on the calling thread.
@@ -276,10 +309,6 @@ public class BackgroundSyncManager: @unchecked Sendable {
         return stored ?? Self.defaultIntervalMinutes
     }
 
-    private func readSyncOnBatteryOnly() -> Bool {
-        return UserDefaults.standard.bool(forKey: BranchDamKeys.syncOnBatteryOnly.rawValue)
-    }
-
     public func shouldAllowImmediateSync(isOnCellular: Bool) -> Bool {
         if !isOnCellular {
             return true // Wi-Fi is always permitted
@@ -357,6 +386,7 @@ public class BackgroundSyncManager: @unchecked Sendable {
     }
 
     public func registerBackgroundTasks() {
+        Self.migrateChargingSettingIfNeeded()
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.syncTaskId, using: nil) { task in
             guard let processingTask = task as? BGProcessingTask else { return }
             self.handleBackgroundSync(task: processingTask)
@@ -369,8 +399,7 @@ public class BackgroundSyncManager: @unchecked Sendable {
     ) -> BGProcessingTaskRequest {
         let request = BGProcessingTaskRequest(identifier: Self.syncTaskId)
         request.requiresNetworkConnectivity = true
-        let batteryOnly = readSyncOnBatteryOnly()
-        request.requiresExternalPower = requiresExternalPower || !batteryOnly
+        request.requiresExternalPower = requiresExternalPower || syncOnlyWhileCharging
         if !immediate {
             let intervalMinutes = readIntervalMinutes()
             request.earliestBeginDate = Date(timeIntervalSinceNow: TimeInterval(intervalMinutes * 60))

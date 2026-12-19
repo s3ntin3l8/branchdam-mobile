@@ -16,6 +16,7 @@ object SyncScheduler {
 
     const val PREFS_NAME = BranchDamKeys.PREFS_NAME
     const val KEY_SYNC_ON_MOBILE_DATA = BranchDamKeys.SYNC_ON_MOBILE_DATA
+    const val KEY_SYNC_ONLY_WHILE_CHARGING = BranchDamKeys.SYNC_ONLY_WHILE_CHARGING
     const val PERIODIC_WORK_TAG = "branchdam_periodic_sync"
     const val IMMEDIATE_WORK_TAG = "branchdam_immediate_sync"
 
@@ -39,23 +40,33 @@ object SyncScheduler {
         return prefs.getBoolean(BranchDamKeys.SYNC_ON_BATTERY_ONLY, false)
     }
 
-    fun schedulePeriodicSync(context: Context, requireCharging: Boolean = false) {
-        val intervalMinutes = getSyncIntervalMinutes(context)
-        val batteryOnly = getSyncOnBatteryOnly(context)
+    fun getSyncOnlyWhileCharging(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_SYNC_ONLY_WHILE_CHARGING, false)
+    }
 
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.UNMETERED)
-            .apply {
-                if (!batteryOnly) {
-                    setRequiresBatteryNotLow(true)
-                }
-            }
-            .apply {
-                if (requireCharging) {
-                    setRequiresCharging(true)
-                }
-            }
+    fun setSyncOnlyWhileCharging(context: Context, enabled: Boolean) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_SYNC_ONLY_WHILE_CHARGING, enabled).apply()
+    }
+
+    /**
+     * Constraints for scheduled (periodic and its continuations) syncs: the
+     * network follows "Allow mobile data" (CONNECTED when on, UNMETERED when
+     * off), charging follows "Only while charging", and battery-not-low
+     * applies unless "Sync on Low Battery" is on.
+     */
+    internal fun periodicConstraints(context: Context): Constraints {
+        return Constraints.Builder()
+            .setRequiredNetworkType(resolveImmediateNetworkType(getSyncOnMobileData(context)))
+            .setRequiresBatteryNotLow(!getSyncOnBatteryOnly(context))
+            .setRequiresCharging(getSyncOnlyWhileCharging(context))
             .build()
+    }
+
+    fun schedulePeriodicSync(context: Context) {
+        val intervalMinutes = getSyncIntervalMinutes(context)
+        val constraints = periodicConstraints(context)
 
         val syncRequest = PeriodicWorkRequestBuilder<SyncWorker>(intervalMinutes.toLong(), TimeUnit.MINUTES)
             .setConstraints(constraints)
@@ -128,22 +139,13 @@ object SyncScheduler {
 
     /**
      * Appends a one-shot continuation after a run's time budget is exhausted,
-     * preserving the originating run's constraints (periodic runs stay
-     * UNMETERED and battery-not-low when applicable; immediate runs follow the
-     * mobile-data setting). Uses `APPEND_OR_REPLACE` so the worker never
+     * preserving the originating run's constraints (periodic runs keep the scheduled
+     * constraints; immediate runs follow the mobile-data setting). Uses `APPEND_OR_REPLACE` so the worker never
      * cancels itself.
      */
     internal fun enqueueContinuation(context: Context, isPeriodic: Boolean) {
         val constraints = if (isPeriodic) {
-            val batteryOnly = getSyncOnBatteryOnly(context)
-            Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.UNMETERED)
-                .apply {
-                    if (!batteryOnly) {
-                        setRequiresBatteryNotLow(true)
-                    }
-                }
-                .build()
+            periodicConstraints(context)
         } else {
             val syncOnMobile = getSyncOnMobileData(context)
             Constraints.Builder()

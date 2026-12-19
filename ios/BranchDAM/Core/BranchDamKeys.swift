@@ -57,10 +57,17 @@ public enum BranchDamKeys: String {
     /// when scheduling background processing tasks.
     case syncIntervalMinutes = "branchdam_sync_interval_minutes"
 
-    /// Whether to allow background sync when battery is low. When true,
-    /// the external-power constraint is relaxed for periodic sync.
-    /// Read by `BackgroundSyncManager`.
+    /// Legacy "Sync on Low Battery" toggle. It no longer changes any
+    /// scheduling constraint (iOS decides when the battery is too low for
+    /// a processing task); it is only read once, by
+    /// `BackgroundSyncManager.migrateChargingSettingIfNeeded`, to carry an
+    /// existing user's old behaviour over to `syncOnlyWhileCharging`.
     case syncOnBatteryOnly = "branchdam_sync_on_battery_only"
+
+    /// Whether background sync runs only while the device is charging
+    /// (`BGProcessingTaskRequest.requiresExternalPower`). Default off.
+    /// Same string as Android's `BranchDamKeys.SYNC_ONLY_WHILE_CHARGING`.
+    case syncOnlyWhileCharging = "branchdam_sync_only_while_charging"
 
     /// Number of items to process per sync batch. Passed to
     /// `BranchDamCoreBridge.syncBatchOutcome` by `BackgroundSyncManager`.
