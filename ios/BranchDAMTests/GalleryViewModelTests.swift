@@ -238,7 +238,8 @@ final class GalleryViewModelTests: XCTestCase {
         let filters = GalleryFilters(mediaTypes: [.raw, .videos], statuses: [.failed],
                                      favoritesOnly: true, pairsOnly: true,
                                      dateRange: GalleryDateRange(from: Date(timeIntervalSince1970: 0),
-                                                                 toExclusive: Date(timeIntervalSince1970: 86_400)))
+                                                                 toExclusive: Date(timeIntervalSince1970: 86_400)),
+                                     albumIds: ["trips", "screenshots"])
         GalleryViewModel(defaults: defaults).filters = filters
 
         XCTAssertEqual(GalleryViewModel(defaults: defaults).filters, filters)
@@ -263,5 +264,93 @@ final class GalleryViewModelTests: XCTestCase {
         vm.filters = GalleryFilters(mediaTypes: [.videos])
 
         XCTAssertEqual(vm.selectedIds, ["video"])
+    }
+
+    // MARK: - Albums
+
+    private func albumSource(_ albums: [String: Set<String>], isComplete: Bool = true) -> GalleryAlbumSource {
+        GalleryAlbumSource { selected in
+            GalleryAlbumSnapshot(
+                albums: albums.keys.sorted().map { GalleryAlbum(id: $0, title: $0) },
+                members: selected.reduce(into: Set<String>()) { $0.formUnion(albums[$1] ?? []) },
+                isComplete: isComplete
+            )
+        }
+    }
+
+    @MainActor
+    private func albumViewModel(_ defaults: UserDefaults, isComplete: Bool = true) -> GalleryViewModel {
+        let vm = GalleryViewModel(defaults: defaults, albumSource: albumSource(
+            ["trips": ["photo", "video"], "screenshots": ["video", "raw"], "empty": []], isComplete: isComplete
+        ))
+        vm.items = filterFixture
+        return vm
+    }
+
+    func testOnlyAlbumMembersPass() {
+        let result = GalleryViewModel.applyFilters(filterFixture, GalleryFilters(albumIds: ["trips"]),
+                                                   albumMembers: ["photo", "live"])
+        XCTAssertEqual(result.map(\.id), ["photo", "live"])
+    }
+
+    @MainActor
+    func testTwoAlbumsAreORedAndEmptySelectionShowsAll() async {
+        let vm = albumViewModel(makeDefaults())
+
+        vm.filters.albumIds = ["trips", "screenshots"]
+        await vm.waitForAlbums()
+        XCTAssertEqual(vm.visibleItems.map(\.id), ["photo", "video", "raw"])
+
+        vm.filters.albumIds = []
+        XCTAssertEqual(vm.visibleItems.map(\.id), filterFixture.map(\.id))
+    }
+
+    @MainActor
+    func testNothingIsShownUntilSelectedAlbumsAreRead() async {
+        let vm = albumViewModel(makeDefaults())
+        vm.selectAll()
+
+        vm.filters.albumIds = ["trips"]
+        XCTAssertTrue(vm.visibleItems.isEmpty)
+        XCTAssertTrue(vm.selectedItems.isEmpty)
+
+        await vm.waitForAlbums()
+        XCTAssertEqual(vm.selectedIds, ["photo", "video"])
+    }
+
+    @MainActor
+    func testEmptyAlbumShowsNothing() async {
+        let vm = albumViewModel(makeDefaults())
+        vm.filters.albumIds = ["empty"]
+        await vm.waitForAlbums()
+
+        XCTAssertTrue(vm.visibleItems.isEmpty)
+        XCTAssertFalse(vm.isReadingAlbums)
+    }
+
+    @MainActor
+    func testStalePersistedAlbumIsDropped() async {
+        let defaults = makeDefaults()
+        GalleryFilters(albumIds: ["trips", "deleted"]).save(to: defaults)
+        let vm = albumViewModel(defaults)
+
+        vm.refreshAlbums()
+        await vm.waitForAlbums()
+
+        XCTAssertEqual(vm.visibleItems.map(\.id), ["photo", "video"])
+        XCTAssertEqual(GalleryFilters.load(from: defaults).albumIds, ["trips"])
+    }
+
+    @MainActor
+    func testUnreadableAlbumIsIgnoredButKeptWithPartialAccess() async {
+        let defaults = makeDefaults()
+        GalleryFilters(albumIds: ["hidden"]).save(to: defaults)
+        let vm = albumViewModel(defaults, isComplete: false)
+
+        vm.refreshAlbums()
+        await vm.waitForAlbums()
+
+        XCTAssertEqual(vm.visibleItems.map(\.id), filterFixture.map(\.id))
+        XCTAssertEqual(GalleryFilters.load(from: defaults).albumIds, ["hidden"])
     }
 }
