@@ -418,10 +418,28 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 	// Reset any previous FAILED entry for this file so re-enqueueing recovers it
 	_ = e.q.ResetUploadByBlake3Hash(fullHash, localPath, sizeBytes, mtime)
 
+	// A confirmed "upload again" of an item the server trashed.
+	forced := false
+	if localID != "" {
+		forced, _ = e.q.ConsumeReupload(localID)
+	}
+
 	// Dedup gate: check if this blake3Hash is already queued or uploaded
 	if existing, err := e.q.GetUploadItemByBlake3Hash(fullHash); err == nil && existing != nil {
+		recordNode := existing.NodeUUID
+		if forced && existing.Status != queue.UploadInProgress {
+			// The local row already says COMPLETED, so without this the
+			// gate would return it and nothing would be sent.
+			if err := e.q.ForceRequeueUpload(existing.ID, localPath, sizeBytes, mtime); err != nil {
+				return nil, fmt.Errorf("requeue upload: %w", err)
+			}
+			if refreshed, err := e.q.GetUploadItem(existing.ID); err == nil && refreshed != nil {
+				existing = refreshed
+			}
+			recordNode = ""
+		}
 		if localID != "" {
-			if err := e.q.RecordLocalMediaWithBaseline(localID, existing.NodeUUID, fullHash, "ACTIVE", baseline.SizeBytes, baseline.ModifiedUnix); err != nil {
+			if err := e.q.RecordLocalMediaWithBaseline(localID, recordNode, fullHash, "ACTIVE", baseline.SizeBytes, baseline.ModifiedUnix); err != nil {
 				return nil, fmt.Errorf("record local media: %w", err)
 			}
 		}
@@ -850,6 +868,10 @@ func (e *Engine) preScreen(ctx context.Context, item *queue.UploadItem) (bool, e
 	// found:false with trashed:true is content in the server's trash:
 	// nothing is uploaded again, and the item reads as trashed on the server.
 	trashed := checkErr == nil && !checkRes.Found && checkRes.Trashed
+	if checkErr == nil && (trashed || strings.EqualFold(checkRes.LifecycleState, "TRASHED")) && e.q.IsForcedReupload(item.ID) {
+		// The user confirmed uploading this again: send the bytes.
+		return false, nil
+	}
 	if checkErr != nil || (!checkRes.Found && !trashed) || checkRes.NodeUUID == "" {
 		return false, nil
 	}

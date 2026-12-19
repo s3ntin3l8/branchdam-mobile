@@ -211,3 +211,100 @@ func TestUploadOfTrashedContent_MarksTrashed(t *testing.T) {
 		})
 	}
 }
+
+func TestServerStateFor_LifecycleValues(t *testing.T) {
+	for _, tc := range []struct {
+		found     bool
+		lifecycle string
+		want      string
+	}{
+		{true, "ACTIVE", queue.ServerStateLive},
+		{true, "HIDDEN", queue.ServerStateLive},
+		{true, "TRASHED", queue.ServerStateTrashed},
+		{true, "trashed", queue.ServerStateTrashed},
+		{true, "MISSING", queue.ServerStateMissing},
+		{true, "ARCHIVED", queue.ServerStateMissing},
+		{false, "", queue.ServerStateMissing},
+	} {
+		if got := serverStateFor(tc.found, tc.lifecycle); got != tc.want {
+			t.Errorf("serverStateFor(%v, %q) = %q, want %q", tc.found, tc.lifecycle, got, tc.want)
+		}
+	}
+}
+
+// A confirmed "upload again" of an item trashed on the server re-queues the
+// completed row and sends the bytes, even though check-content reports the
+// content as trashed (which otherwise completes it without an upload).
+func TestRequestReupload_SendsBytes(t *testing.T) {
+	uploads := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/agent/check-content":
+			_ = json.NewEncoder(w).Encode(client.ContentCheckResult{Found: false, Trashed: true, NodeUUID: "n1"})
+		case "/api/v1/agent/upload":
+			uploads++
+			_, _ = io.ReadAll(r.Body)
+			_ = json.NewEncoder(w).Encode(client.UploadResponse{
+				NodeUUID: "n2", Status: "UPLOADED", Blake3Hash: r.Header.Get("X-Blake3-Hash"),
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	q, err := queue.Open(filepath.Join(t.TempDir(), "q.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close()
+	eng := New(q, client.New(client.Config{BaseURL: srv.URL, AgentID: "a"}))
+	f := filepath.Join(t.TempDir(), "a.jpg")
+	if err := os.WriteFile(f, []byte("trashed content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	item, err := eng.EnqueueLocalCapture(f, "a.jpg", 1, "local-1", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// First sync: the server reports the content trashed, nothing is sent.
+	if _, err := eng.SyncUploads(context.Background(), 5); err != nil {
+		t.Fatal(err)
+	}
+	if uploads != 0 {
+		t.Fatalf("uploads = %d before the confirmation", uploads)
+	}
+	if got, _ := eng.GetServerStates(); got["local-1"] != "trashed" {
+		t.Fatalf("states = %v, want trashed", got)
+	}
+
+	// Without a request, enqueueing again returns the completed row.
+	if again, _ := eng.EnqueueLocalCapture(f, "a.jpg", 1, "local-1", "", ""); again.Status != queue.UploadCompleted {
+		t.Fatalf("plain re-enqueue status = %s, want COMPLETED", again.Status)
+	}
+
+	if err := eng.RequestReupload("local-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := eng.GetServerStates(); got["local-1"] != "" {
+		t.Fatalf("server state not cleared by the request: %v", got)
+	}
+	requeued, err := eng.EnqueueLocalCapture(f, "a.jpg", 1, "local-1", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requeued.ID != item.ID || requeued.Status != queue.UploadPending {
+		t.Fatalf("requeued = id %d %s, want id %d PENDING", requeued.ID, requeued.Status, item.ID)
+	}
+	if st, _ := eng.GetMediaStatus("local-1"); st != "PENDING" {
+		t.Fatalf("media status = %q, want PENDING", st)
+	}
+	if n, err := eng.SyncUploads(context.Background(), 5); err != nil || n != 1 {
+		t.Fatalf("sync = %d, %v", n, err)
+	}
+	if uploads != 1 {
+		t.Fatalf("uploads = %d, want the confirmed re-upload to reach the server", uploads)
+	}
+	if q.IsForcedReupload(item.ID) {
+		t.Fatal("force flag survived completion")
+	}
+}

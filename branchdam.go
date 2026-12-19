@@ -922,6 +922,22 @@ func (e *Engine) GetServerStates() (map[string]string, error) {
 	return e.engine.GetServerStates()
 }
 
+// RequestReupload marks localID as confirmed for upload again although the
+// server trashed it; call it before enqueueing the item (see
+// BindingRequestReupload).
+func (e *Engine) RequestReupload(localID string) error {
+	if err := e.requireOpen(); err != nil {
+		return err
+	}
+	if localID == "" {
+		return newError(CodeInvalidInput, "LocalID is required")
+	}
+	if err := e.engine.RequestReupload(localID); err != nil {
+		return errToError(err)
+	}
+	return nil
+}
+
 // CountPendingUploads returns the total number of non-completed upload tasks.
 func (e *Engine) CountPendingUploads() (int64, error) {
 	if err := e.requireOpen(); err != nil {

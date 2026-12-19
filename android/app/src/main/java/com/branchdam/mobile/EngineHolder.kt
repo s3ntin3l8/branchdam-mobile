@@ -381,6 +381,20 @@ object EngineHolder {
         }
     }
 
+    /**
+     * Records the user's confirmed "upload again" for an item the server
+     * trashed. Call it right before [enqueueMedia] for the same [localId]:
+     * that enqueue then re-queues the upload and sends the bytes.
+     */
+    fun requestReupload(localId: String) {
+        if (!nativeAvailable.get() || !isInitialized) return
+        try {
+            queryExecutor.submit(Callable { Branchdam.bindingRequestReupload(localId) }).get()
+        } catch (t: Throwable) {
+            Log.w(TAG, "requestReupload failed: $t")
+        }
+    }
+
     fun countPendingUploads(): Long {
         if (!nativeAvailable.get()) return mockPendingUploadsCount
         if (!isInitialized) return 0L

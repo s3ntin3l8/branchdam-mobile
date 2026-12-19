@@ -655,6 +655,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 selectedIds.contains(it.mediaItem.id) && !it.isOffloaded && (includeTrashed || !it.isTrashedOnServer)
             },
             onComplete,
+            reuploadTrashed = includeTrashed,
         )
     }
 
@@ -667,7 +668,12 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         uploadItems(context, collectionBanner.value?.missing.orEmpty(), onComplete)
     }
 
-    private fun uploadItems(context: Context, itemsToUpload: List<GalleryItem>, onComplete: (Int) -> Unit) {
+    private fun uploadItems(
+        context: Context,
+        itemsToUpload: List<GalleryItem>,
+        onComplete: (Int) -> Unit,
+        reuploadTrashed: Boolean = false,
+    ) {
         if (itemsToUpload.isEmpty()) {
             clearSelection()
             onComplete(0)
@@ -677,7 +683,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch(ioDispatcher) {
             val ids = mutableSetOf<Long>()
             for (item in itemsToUpload) {
-                if (enqueueGalleryItem(context, item)) {
+                if (enqueueGalleryItem(context, item, reuploadTrashed && item.isTrashedOnServer)) {
                     ids.add(item.mediaItem.id)
                 }
             }
@@ -719,7 +725,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 withContext(Dispatchers.Main) { onComplete(false) }
                 return@launch
             }
-            val success = enqueueGalleryItem(context, galleryItem)
+            val success = enqueueGalleryItem(context, galleryItem, includeTrashed && galleryItem.isTrashedOnServer)
             if (success) {
                 _items.update { list ->
                     list.map { item ->
@@ -736,9 +742,18 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun enqueueGalleryItem(context: Context, item: GalleryItem): Boolean {
+    /**
+     * [reupload] is the user's confirmed "Trashed on server — upload again?":
+     * the engine is told first, so this enqueue re-queues the completed row
+     * and sends the bytes instead of answering from it.
+     */
+    private fun enqueueGalleryItem(context: Context, item: GalleryItem, reupload: Boolean = false): Boolean {
         val primary = item.primaryMediaItem
         val companion = item.companionMediaItem
+        if (reupload) {
+            requestReupload(primary.contentUri)
+            if (companion != null) requestReupload(companion.contentUri)
+        }
 
         val primaryId = UploadStaging.enqueue(context, primary, enqueueMedia = enqueueMedia)
         if (primaryId > 0L) {
@@ -1148,6 +1163,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
         @androidx.annotation.VisibleForTesting
         internal var enqueueMedia: com.branchdam.mobile.observer.UploadEnqueuer = EngineHolder::enqueueMedia
+
+        @androidx.annotation.VisibleForTesting
+        internal var requestReupload: (String) -> Unit = EngineHolder::requestReupload
 
         @androidx.annotation.VisibleForTesting
         internal var enqueueLineageEvent: com.branchdam.mobile.observer.LineageEnqueuer = EngineHolder::enqueueLineageEvent

@@ -664,6 +664,19 @@ func BindingGetServerStates() (string, error) {
 	return string(b), nil
 }
 
+// BindingRequestReupload records that the user confirmed uploading localID
+// again although the server trashed it. Call it right before enqueueing the
+// item: that enqueue re-queues the upload and sends the bytes instead of
+// answering from the existing completed row.
+func BindingRequestReupload(localID string) error {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return err
+	}
+	defer release()
+	return e.RequestReupload(localID)
+}
+
 // BindingCountPendingUploads returns the number of pending/in-progress uploads in the queue.
 func BindingCountPendingUploads() (int64, error) {
 	e, release, err := acquireBindingEngine()

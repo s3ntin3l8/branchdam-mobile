@@ -47,6 +47,8 @@ func (q *Queue) RecordLocalMediaWithBaseline(localID, nodeUUID, blake3Hash, life
 		created_at_unix, updated_at_unix, size_bytes, modified_unix
 	) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)
 	ON CONFLICT(local_id) DO UPDATE SET
+		server_state = CASE WHEN node_uuid = excluded.node_uuid THEN server_state ELSE '' END,
+		server_checked_unix = CASE WHEN node_uuid = excluded.node_uuid THEN server_checked_unix ELSE 0 END,
 		node_uuid = excluded.node_uuid,
 		blake3_hash = excluded.blake3_hash,
 		lifecycle_state = excluded.lifecycle_state,
@@ -165,9 +167,38 @@ func (q *Queue) UpdateLocalMediaNodeUUID(blake3Hash, nodeUUID string) error {
 	defer q.mu.Unlock()
 
 	now := nowUnix()
-	query := `UPDATE local_media_state SET node_uuid = ?, updated_at_unix = ? WHERE blake3_hash = ?`
-	_, err := q.db.Exec(query, nodeUUID, now, blake3Hash)
+	// A different node means the stored server state described another
+	// node: clear it so the item is checked afresh.
+	query := `UPDATE local_media_state SET
+		server_state = CASE WHEN node_uuid = ? THEN server_state ELSE '' END,
+		server_checked_unix = CASE WHEN node_uuid = ? THEN server_checked_unix ELSE 0 END,
+		node_uuid = ?, updated_at_unix = ? WHERE blake3_hash = ?`
+	_, err := q.db.Exec(query, nodeUUID, nodeUUID, nodeUUID, now, blake3Hash)
 	return err
+}
+
+// RequestReupload records that the user confirmed uploading localID again
+// although the server trashed it, and clears its server state. The next
+// enqueue of localID consumes the request (ConsumeReupload).
+func (q *Queue) RequestReupload(localID string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	_, err := q.db.Exec(`UPDATE local_media_state SET reupload_requested = 1, server_state = '', server_checked_unix = 0, updated_at_unix = ? WHERE local_id = ?`,
+		nowUnix(), localID)
+	return err
+}
+
+// ConsumeReupload reports whether a reupload was requested for localID and
+// clears the request.
+func (q *Queue) ConsumeReupload(localID string) (bool, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	res, err := q.db.Exec(`UPDATE local_media_state SET reupload_requested = 0 WHERE local_id = ? AND reupload_requested = 1`, localID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // GetMediaStatus returns the status of a media asset identified by localID or localPath.

@@ -82,6 +82,7 @@ class GalleryViewModelTest {
         GalleryViewModel.defaultDispatcher = Dispatchers.Default
         GalleryViewModel.deleterFactory = { MediaStoreDeleter.forContext(it) }
         GalleryViewModel.enqueueMedia = EngineHolder::enqueueMedia
+        GalleryViewModel.requestReupload = EngineHolder::requestReupload
         GalleryViewModel.enqueueLineageEvent = EngineHolder::enqueueLineageEvent
         GalleryViewModel.mediaStatusProvider = EngineHolder::getMediaStatus
         GalleryViewModel.isDownloadedCopy = EngineHolder::isDownloadedCopy
@@ -1533,7 +1534,10 @@ class GalleryViewModelTest {
         val context = contextWithMockResolver(mapOf(uri to "BYTES".toByteArray()))
         val enqueued = mutableListOf<String>()
         var nextId = 10L
-        GalleryViewModel.enqueueMedia = { _, _, _, localId, _ -> enqueued += localId; nextId++ }
+        // Each entry is "reupload:<id>" or "enqueue:<id>", in call order.
+        val calls = mutableListOf<String>()
+        GalleryViewModel.enqueueMedia = { _, _, _, localId, _ -> enqueued += localId; calls += "enqueue:$localId"; nextId++ }
+        GalleryViewModel.requestReupload = { calls += "reupload:$it" }
         val trashed = trashedItem(1L, berlinMillis(8, 11), "trashed").let {
             it.copy(primaryMediaItem = it.primaryMediaItem.copy(contentUri = uri.toString()))
         }
@@ -1559,6 +1563,17 @@ class GalleryViewModelTest {
         advanceUntilIdle()
         assertEquals(1, count)
         assertEquals(listOf(uri.toString()), enqueued)
+        // The engine is told about the confirmation before the enqueue, or
+        // the enqueue would return the completed row and send nothing.
+        assertEquals(listOf("reupload:$uri", "enqueue:$uri"), calls)
+
+        // The single-item path does the same (the item is trashed again
+        // after the next refresh).
+        calls.clear()
+        viewModel.setItemsForTesting(listOf(trashed))
+        viewModel.uploadItem(context, trashed.mediaItem, includeTrashed = true) { single = it }
+        advanceUntilIdle()
+        assertEquals(listOf("reupload:$uri", "enqueue:$uri"), calls)
     }
 
     @Test

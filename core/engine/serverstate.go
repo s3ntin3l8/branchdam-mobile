@@ -25,6 +25,10 @@ func serverStateFor(found bool, lifecycle string) string {
 		return queue.ServerStateMissing
 	case strings.EqualFold(lifecycle, "TRASHED"):
 		return queue.ServerStateTrashed
+	case strings.EqualFold(lifecycle, "MISSING"), strings.EqualFold(lifecycle, "ARCHIVED"):
+		// The node row exists but the server no longer serves the file
+		// (a scan saw it vanish) or has superseded it.
+		return queue.ServerStateMissing
 	default:
 		return queue.ServerStateLive
 	}
@@ -72,6 +76,14 @@ func (e *Engine) RefreshServerStates(ctx context.Context, limit int) (int, error
 // item the server has been asked about.
 func (e *Engine) GetServerStates() (map[string]string, error) {
 	return e.q.GetServerStates()
+}
+
+// RequestReupload records that the user confirmed uploading localID again
+// although the server trashed it. The next enqueue of localID re-queues the
+// upload and sends the bytes instead of completing it from the server's
+// trash, and the stored server state is cleared.
+func (e *Engine) RequestReupload(localID string) error {
+	return e.q.RequestReupload(localID)
 }
 
 // noteUploadLifecycle records that the server answered an upload of nodeUUID
