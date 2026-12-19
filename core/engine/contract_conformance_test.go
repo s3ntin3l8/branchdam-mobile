@@ -13,7 +13,12 @@ import (
 func TestContractEventPayloadsMatchServer(t *testing.T) {
 	cases := map[string]contracttest.Case{
 		"event_edge_attached": {DTO: &edgeAttachedPayload{}},
-		"event_node_deleted":  {DTO: &nodeDeletedPayload{}},
+		"event_node_deleted": {
+			DTO: &nodeDeletedPayload{},
+			ClientOnly: map[string]string{
+				"scope": "branchDAM#1260: sent when the user chose, absent from the pinned fixture until that lands",
+			},
+		},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) { contracttest.RoundTrip(t, name, c) })

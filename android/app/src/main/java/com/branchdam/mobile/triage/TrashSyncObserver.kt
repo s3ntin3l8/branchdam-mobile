@@ -48,10 +48,17 @@ object TrashSyncObserver {
      * with ContentUris.withAppendedId on the same collection URI), and the
      * core resolves it to the server node UUID at sync time. Items that
      * were never uploaded are dropped by the core, not sent.
+     *
+     * The event's scope follows the pairing's `deleteDefault` (a delete in
+     * another app is not asked about at that moment): `trash` sends
+     * `everywhere`, `ignore` sends `here` (the server audits it), `ask`
+     * queues the item in [pending] for the gallery banner, and an unknown
+     * value (an older server) sends no scope, as before.
      */
     fun processTrashedItems(
         context: Context,
         processed: ProcessedTrashStore,
+        pending: PendingServerTrashStore,
     ): Int {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return 0
@@ -64,12 +71,18 @@ object TrashSyncObserver {
             isOffloaded = EngineHolder::isMediaOffloaded,
             isDownloadedCopy = EngineHolder::isDownloadedCopy,
             isRemovedByServer = EngineHolder::isRemovedByServer,
-            enqueueDelete = { uri -> EngineHolder.enqueueDeleteEvent(uri).isNotEmpty() },
+            deleteDefault = EngineHolder.deleteDefault(),
+            pending = pending,
+            enqueueDelete = { uri, scope -> EngineHolder.enqueueDeleteEvent(uri, scope).isNotEmpty() },
         )
         // Prune entries that left the bin, but only from a complete view of
         // it: a collection that failed to read would otherwise look empty.
+        // A photo restored from the bin needs no "Also trash on server?"
+        // answer any more, so it leaves the pending list too.
         if (bin.complete) {
-            processed.retainOnly(bin.items.mapTo(HashSet()) { it.contentUri })
+            val inBin = bin.items.mapTo(HashSet()) { it.contentUri }
+            processed.retainOnly(inBin)
+            pending.retainOnly(inBin)
         }
         return eventsEnqueued
     }
@@ -77,7 +90,7 @@ object TrashSyncObserver {
     /**
      * The per-item decision of [processTrashedItems], with the engine
      * calls injected for unit tests. Returns the number of delete events
-     * enqueued.
+     * enqueued (items put on the [pending] list are not counted).
      *
      * An item whose delete event could not be enqueued (the engine is not
      * open yet) is NOT recorded in [processed]: it stays in the recycle
@@ -94,10 +107,14 @@ object TrashSyncObserver {
         isOffloaded: (String) -> Boolean,
         isDownloadedCopy: (String) -> Boolean = { false },
         isRemovedByServer: (String) -> Boolean = { false },
-        enqueueDelete: (String) -> Boolean,
+        deleteDefault: String = "",
+        pending: PendingServerTrashStore? = null,
+        enqueueDelete: (uri: String, scope: String) -> Boolean,
     ): Int {
         var eventsEnqueued = 0
         val handled = LinkedHashSet<String>()
+        val toAsk = ArrayList<PendingServerTrash>()
+        val asking = deleteDefault == DELETE_DEFAULT_ASK && pending != null
         try {
             for (item in items) {
                 // Skip items already handled in a previous pass (or
@@ -138,7 +155,15 @@ object TrashSyncObserver {
                     continue
                 }
 
-                if (enqueueDelete(item.contentUri)) {
+                if (asking) {
+                    // Recorded as handled in the same pass (below), after the
+                    // pending list is saved, so the question is never lost.
+                    toAsk.add(PendingServerTrash(item.contentUri, item.displayName))
+                    handled.add(item.contentUri)
+                    continue
+                }
+
+                if (enqueueDelete(item.contentUri, scopeFor(deleteDefault))) {
                     eventsEnqueued++
                     handled.add(item.contentUri)
                 }
@@ -148,10 +173,27 @@ object TrashSyncObserver {
                 // as sent although it never reached the queue.
             }
         } finally {
+            // The pending list is written before the processed set: if the
+            // process dies in between, the next pass finds the item
+            // unprocessed and re-adds it (a no-op), never loses the question.
+            if (toAsk.isNotEmpty()) pending?.addAll(toAsk)
             processed.addAll(handled)
         }
         return eventsEnqueued
     }
+
+    /** The scope a system-gallery delete is sent with under [deleteDefault]. */
+    internal fun scopeFor(deleteDefault: String): String = when (deleteDefault) {
+        DELETE_DEFAULT_TRASH -> SCOPE_EVERYWHERE
+        DELETE_DEFAULT_IGNORE -> SCOPE_HERE
+        else -> "" // an older server: no scope, the server decides as before
+    }
+
+    const val DELETE_DEFAULT_IGNORE = "ignore"
+    const val DELETE_DEFAULT_TRASH = "trash"
+    const val DELETE_DEFAULT_ASK = "ask"
+    const val SCOPE_HERE = "here"
+    const val SCOPE_EVERYWHERE = "everywhere"
 
     /**
      * Queries MediaStore for all currently trashed images and videos

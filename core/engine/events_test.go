@@ -225,6 +225,45 @@ func TestSyncEvents_NodeDeletedGoldenPayload(t *testing.T) {
 	}
 }
 
+// TestSyncEvents_NodeDeletedScope: a queued scope travels as "scope"; no
+// scope sends no field, so the server applies the pairing's default.
+func TestSyncEvents_NodeDeletedScope(t *testing.T) {
+	for _, tc := range []struct{ scope, want string }{
+		{DeleteScopeEverywhere, `{"nodeUuid":"` + parentNodeUUID + `","scope":"everywhere"}`},
+		{DeleteScopeHere, `{"nodeUuid":"` + parentNodeUUID + `","scope":"here"}`},
+		{"", `{"nodeUuid":"` + parentNodeUUID + `"}`},
+	} {
+		eng, q, srv := newEventTestEngine(t)
+		recordMedia(t, q, "content://media/external/images/media/31", parentNodeUUID)
+		payload, err := EncodeDeleteIntent(DeleteIntent{LocalID: "content://media/external/images/media/31", Scope: tc.scope})
+		if err != nil {
+			t.Fatal(err)
+		}
+		enqueueRaw(t, q, EventNodeDeleted, payload)
+		if n := syncEvents(t, eng, 10); n != 1 {
+			t.Fatalf("scope %q: sent = %d, want 1", tc.scope, n)
+		}
+		if reqs := srv.sent(); len(reqs) != 1 || reqs[0].Payload != tc.want {
+			t.Errorf("scope %q: requests = %+v, want payload %s", tc.scope, reqs, tc.want)
+		}
+	}
+}
+
+// TestSyncEvents_NodeDeletedUnknownScopeFails: a scope this client never
+// writes is not guessed at.
+func TestSyncEvents_NodeDeletedUnknownScopeFails(t *testing.T) {
+	eng, q, srv := newEventTestEngine(t)
+	recordMedia(t, q, "content://media/external/images/media/32", parentNodeUUID)
+	id := enqueueRaw(t, q, EventNodeDeleted, `{"localId":"content://media/external/images/media/32","scope":"bogus"}`)
+	syncEvents(t, eng, 10)
+	if len(srv.sent()) != 0 {
+		t.Fatalf("a delete with an unknown scope was sent")
+	}
+	if got := eventRow(t, q, id).Status; got == queue.EventSent {
+		t.Errorf("status = %s, want not SENT", got)
+	}
+}
+
 // TestSyncEvents_LegacyQueuedRows: rows queued by earlier releases keep
 // working -- the fmt-built lineage payload with "ph://" iOS identifiers
 // whose uploads were recorded under the bare identifier, and a delete that

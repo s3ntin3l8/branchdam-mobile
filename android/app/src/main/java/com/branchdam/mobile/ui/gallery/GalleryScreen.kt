@@ -62,6 +62,7 @@ import coil.decode.VideoFrameDecoder
 import coil.request.ImageRequest
 import com.branchdam.mobile.MediaAccessLevel
 import com.branchdam.mobile.R
+import com.branchdam.mobile.triage.PendingServerTrash
 import com.branchdam.mobile.ui.components.*
 import com.branchdam.mobile.ui.theme.*
 import kotlinx.coroutines.launch
@@ -102,6 +103,12 @@ fun GalleryScreen(
     val collectionsState by viewModel.collectionsState.collectAsStateWithLifecycle()
     val collectionBanner by viewModel.collectionBanner.collectAsStateWithLifecycle()
     val pendingRemovals by viewModel.pendingRemovals.collectAsStateWithLifecycle()
+    val pendingServerTrash by viewModel.pendingServerTrash.collectAsStateWithLifecycle()
+    var showServerTrashReviewRequested by rememberSaveable { mutableStateOf(false) }
+    val showServerTrashReview = showServerTrashReviewRequested && pendingServerTrash.isNotEmpty()
+    LaunchedEffect(pendingServerTrash.isEmpty()) {
+        if (pendingServerTrash.isEmpty()) showServerTrashReviewRequested = false
+    }
     var showRemovalReviewRequested by rememberSaveable { mutableStateOf(false) }
     val showRemovalReview = showRemovalReviewRequested && pendingRemovals.isNotEmpty()
     LaunchedEffect(pendingRemovals.isEmpty()) {
@@ -186,21 +193,44 @@ fun GalleryScreen(
                 )
             },
             confirmButton = {
-                Button(
-                    enabled = savedCopyCount != null,
-                    onClick = {
-                        showDeleteConfirmDialog = false
-                        viewModel.deleteSelectedItems(context) { count ->
-                            scope.launch {
-                                snackbarHostState.showSnackbar(context.resources.getQuantityString(R.plurals.gallery_deleted_snackbar, count, count))
-                            }
+                val onDeleted: (Int) -> Unit = { count ->
+                    scope.launch {
+                        snackbarHostState.showSnackbar(context.resources.getQuantityString(R.plurals.gallery_deleted_snackbar, count, count))
+                    }
+                }
+                // Only backed-up originals have a server copy to trash.
+                val saved = savedCopyCount
+                val offerServerTrash = saved != null &&
+                    saved < selectedItemIds.size &&
+                    viewModel.selectedItems().any { it.isBackedUp }
+                Column(horizontalAlignment = Alignment.End) {
+                    Button(
+                        enabled = savedCopyCount != null,
+                        onClick = {
+                            showDeleteConfirmDialog = false
+                            viewModel.deleteSelectedItems(context, alsoOnServer = false, onComplete = onDeleted)
+                        },
+                        modifier = Modifier.testTag(DELETE_PHONE_ONLY_TAG),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error
+                        )
+                    ) {
+                        Text(stringResource(R.string.gallery_delete_phone_only))
+                    }
+                    if (offerServerTrash) {
+                        Button(
+                            onClick = {
+                                showDeleteConfirmDialog = false
+                                viewModel.deleteSelectedItems(context, alsoOnServer = true, onComplete = onDeleted)
+                            },
+                            modifier = Modifier.testTag(DELETE_ALSO_SERVER_TAG),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error
+                            )
+                        ) {
+                            Text(stringResource(R.string.gallery_delete_also_server))
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error
-                    )
-                ) {
-                    Text(stringResource(R.string.common_delete))
+                    }
                 }
             },
             dismissButton = {
@@ -234,6 +264,18 @@ fun GalleryScreen(
                     showTrashedUploadDialog = false
                     viewModel.uploadSelectedItems(context, includeTrashed = false, onComplete = enqueued)
                 }) { Text(stringResource(R.string.gallery_trashed_upload_skip)) }
+            },
+        )
+    }
+
+    if (showServerTrashReview) {
+        PendingServerTrashReviewDialog(
+            items = pendingServerTrash,
+            onDismiss = { showServerTrashReviewRequested = false },
+            onApply = { trashUris, keepUris ->
+                showServerTrashReviewRequested = false
+                if (trashUris.isNotEmpty()) viewModel.answerPendingServerTrash(context, trashUris, alsoOnServer = true)
+                if (keepUris.isNotEmpty()) viewModel.answerPendingServerTrash(context, keepUris, alsoOnServer = false)
             },
         )
     }
@@ -497,6 +539,14 @@ fun GalleryScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            if (pendingServerTrash.isNotEmpty()) {
+                PendingServerTrashBanner(
+                    count = pendingServerTrash.size,
+                    onTrash = { viewModel.answerPendingServerTrash(context, pendingServerTrash.mapTo(HashSet()) { it.contentUri }, alsoOnServer = true) },
+                    onKeep = { viewModel.answerPendingServerTrash(context, pendingServerTrash.mapTo(HashSet()) { it.contentUri }, alsoOnServer = false) },
+                    onReview = { showServerTrashReviewRequested = true },
+                )
+            }
             if (pendingRemovals.isNotEmpty()) {
                 PendingRemovalsBanner(
                     count = pendingRemovals.size,
@@ -679,6 +729,114 @@ private fun CollectionChip(collection: SelectedCollection, onClear: () -> Unit) 
             )
         },
         modifier = Modifier.padding(horizontal = 12.dp),
+    )
+}
+
+/** "N photos deleted on phone. Also trash on server?" with Trash on server, Keep on server and Review. */
+@Composable
+private fun PendingServerTrashBanner(count: Int, onTrash: () -> Unit, onKeep: () -> Unit, onReview: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier.fillMaxWidth().testTag(PENDING_SERVER_TRASH_BANNER_TAG),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+            Text(
+                text = pluralStringResource(R.plurals.gallery_pending_trash_banner, count, count),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = onReview) { Text(stringResource(R.string.gallery_pending_trash_review)) }
+                TextButton(onClick = onKeep) { Text(stringResource(R.string.gallery_pending_trash_keep)) }
+                TextButton(onClick = onTrash) { Text(stringResource(R.string.gallery_pending_trash_trash)) }
+            }
+        }
+    }
+}
+
+internal const val PENDING_SERVER_TRASH_BANNER_TAG = "pending_server_trash_banner"
+internal const val DELETE_PHONE_ONLY_TAG = "delete_phone_only"
+internal const val DELETE_ALSO_SERVER_TAG = "delete_also_server"
+
+/**
+ * The review list: a thumbnail and a trash/keep choice per item. Items start
+ * undecided; [onApply] gets the URIs chosen for each scope, and undecided
+ * ones stay pending.
+ */
+@Composable
+private fun PendingServerTrashReviewDialog(
+    items: List<PendingServerTrash>,
+    onDismiss: () -> Unit,
+    onApply: (trash: Set<String>, keep: Set<String>) -> Unit,
+) {
+    val context = LocalContext.current
+    val choices = remember { mutableStateMapOf<String, Boolean>() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.gallery_pending_trash_review_title)) },
+        text = {
+            Column {
+                Text(
+                    stringResource(R.string.gallery_pending_trash_review_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                    items(items, key = { it.contentUri }) { item ->
+                        val request = remember(item.contentUri) {
+                            ImageRequest.Builder(context)
+                                .data(Uri.parse(item.contentUri))
+                                .size(160, 160)
+                                .decoderFactory(VideoFrameDecoder.Factory())
+                                .build()
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AsyncImage(
+                                model = request,
+                                contentDescription = item.displayName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(56.dp),
+                            )
+                            Text(
+                                text = item.displayName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                            )
+                            Column {
+                                FilterChip(
+                                    selected = choices[item.contentUri] == true,
+                                    onClick = { choices[item.contentUri] = true },
+                                    label = { Text(stringResource(R.string.gallery_pending_trash_item_trash)) },
+                                )
+                                FilterChip(
+                                    selected = choices[item.contentUri] == false,
+                                    onClick = { choices[item.contentUri] = false },
+                                    label = { Text(stringResource(R.string.gallery_pending_trash_item_keep)) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = choices.isNotEmpty(),
+                onClick = {
+                    onApply(
+                        choices.filterValues { it }.keys.toSet(),
+                        choices.filterValues { !it }.keys.toSet(),
+                    )
+                },
+            ) { Text(stringResource(R.string.gallery_pending_trash_apply)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.gallery_removals_cancel)) }
+        },
     )
 }
 

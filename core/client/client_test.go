@@ -1392,30 +1392,30 @@ func TestNonJSON200KeepsUnmarshalErrorOnOtherEndpoints(t *testing.T) {
 	}
 }
 
-func TestHandshakeRecordsTrashOnDeviceDeletion(t *testing.T) {
+func TestHandshakeRecordsDeleteDefault(t *testing.T) {
 	body := ""
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(body))
 	}))
 	defer srv.Close()
 	c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "a"})
-	if _, known := c.TrashOnDeviceDeletion(); known {
-		t.Fatal("known before any handshake")
+	if got := c.DeleteDefault(); got != "" {
+		t.Fatalf("known before any handshake: %q", got)
 	}
-	for _, tc := range []struct {
-		body      string
-		on, known bool
-	}{
-		{`{"ok":true,"trashOnDeviceDeletion":true}`, true, true},
-		{`{"ok":true,"trashOnDeviceDeletion":false}`, false, true},
-		{`{"ok":true}`, false, false}, // an older server: hidden again
+	for _, tc := range []struct{ body, want string }{
+		{`{"ok":true,"deleteDefault":"ask"}`, "ask"},
+		{`{"ok":true,"deleteDefault":"trash"}`, "trash"},
+		{`{"ok":true,"deleteDefault":"ignore"}`, "ignore"},
+		{`{"ok":true,"deleteDefault":"bogus"}`, ""}, // unknown value: treated as unknown
+		{`{"ok":true,"deleteDefault":"ask"}`, "ask"},
+		{`{"ok":true}`, ""}, // an older server: unknown again
 	} {
 		body = tc.body
 		if _, err := c.Handshake(context.Background(), ""); err != nil {
 			t.Fatal(err)
 		}
-		if on, known := c.TrashOnDeviceDeletion(); on != tc.on || known != tc.known {
-			t.Fatalf("%s: got (%v, %v)", tc.body, on, known)
+		if got := c.DeleteDefault(); got != tc.want {
+			t.Fatalf("%s: got %q, want %q", tc.body, got, tc.want)
 		}
 	}
 }

@@ -70,7 +70,7 @@ class GalleryRemovalsTest {
             true
         }
         GalleryViewModel.localItemExists = { _, uri -> existing(uri) }
-        GalleryViewModel.enqueueDeleteEvent = { uri -> deleteEvents += uri; "event-id" }
+        GalleryViewModel.enqueueDeleteEvent = { uri, _ -> deleteEvents += uri; "event-id" }
         val sender: IntentSender = PendingIntent.getActivity(
             app, 0, Intent("test.CONFIRM_DELETE"), PendingIntent.FLAG_IMMUTABLE,
         ).intentSender

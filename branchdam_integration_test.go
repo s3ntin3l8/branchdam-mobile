@@ -413,6 +413,33 @@ func TestEnqueueDeleteEvent_HappyPath(t *testing.T) {
 	}
 }
 
+// TestEnqueueDeleteEventWithScope: a scope is stored in the queued intent,
+// no scope stores none, and an unknown scope is INVALID_INPUT.
+func TestEnqueueDeleteEventWithScope(t *testing.T) {
+	e, _ := newTestEngineWithServer(t)
+	for _, tc := range []struct{ scope, want string }{
+		{"everywhere", `{"localId":"ph://s1","scope":"everywhere"}`},
+		{"here", `{"localId":"ph://s2","scope":"here"}`},
+		{"", `{"localId":"ph://s3"}`},
+	} {
+		id := map[string]string{"everywhere": "ph://s1", "here": "ph://s2", "": "ph://s3"}[tc.scope]
+		if _, err := e.EnqueueDeleteEventWithScope(id, tc.scope); err != nil {
+			t.Fatalf("scope %q: %v", tc.scope, err)
+		}
+		var got string
+		if err := e.queue.DB().QueryRow(`SELECT payload_json FROM event_queue ORDER BY id DESC LIMIT 1`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != tc.want {
+			t.Errorf("scope %q: payload = %s, want %s", tc.scope, got, tc.want)
+		}
+	}
+	_, err := e.EnqueueDeleteEventWithScope("ph://s4", "bogus")
+	if be, ok := err.(*Error); !ok || be.Code != CodeInvalidInput {
+		t.Fatalf("bogus scope: err = %v, want INVALID_INPUT", err)
+	}
+}
+
 // TestEnqueueDeleteEvent_PayloadTooLarge: a localID that produces a
 // payload > queue.MaxEventPayloadBytes must be rejected with
 // INVALID_INPUT (NOT DB_ERROR — the queue never saw the row, so the

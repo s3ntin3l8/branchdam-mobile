@@ -27,6 +27,9 @@ import com.branchdam.mobile.service.SyncScheduler
 import com.branchdam.mobile.triage.MediaDeleteCoordinator
 import com.branchdam.mobile.triage.MediaStoreDeleter
 import com.branchdam.mobile.triage.PendingDeleteConsent
+import com.branchdam.mobile.triage.PendingServerTrash
+import com.branchdam.mobile.triage.PendingServerTrashStore
+import com.branchdam.mobile.triage.TrashSyncObserver
 import com.branchdam.mobile.ui.settings.GalleryFolderPrefs
 import com.branchdam.mobile.lineage.MotionPhotoExtractor
 import com.branchdam.mobile.lineage.MotionPhotoIndex
@@ -217,9 +220,21 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         .map { it.noneSelected }
         .stateIn(viewModelScope, SharingStarted.Eagerly, _folderSelection.value.noneSelected)
 
+    private val pendingServerTrashStore = PendingServerTrashStore(prefs)
+
+    private val _pendingServerTrash = MutableStateFlow(pendingServerTrashStore.items())
+
+    /**
+     * Photos deleted in another app that wait for "Also trash on server?"
+     * (deleteDefault `ask`): the banner "N photos deleted on phone".
+     */
+    val pendingServerTrash: StateFlow<List<PendingServerTrash>> = _pendingServerTrash.asStateFlow()
+
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == BranchDamKeys.INCLUDED_GALLERY_FOLDERS || key == BranchDamKeys.NO_GALLERY_FOLDERS_SELECTED) {
             _folderSelection.value = GalleryFolderPrefs.read(prefs)
+        } else if (key == BranchDamKeys.TRASH_PENDING_SERVER) {
+            _pendingServerTrash.value = pendingServerTrashStore.items()
         }
     }
 
@@ -423,6 +438,40 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /**
+     * Answers "Also trash on server?" for [uris] of the pending list: each
+     * gets a delete event with scope `everywhere` ([alsoOnServer]) or `here`,
+     * then leaves the list. An item whose event could not be recorded (the
+     * engine is not open yet) stays pending. [onFinished] gets how many were
+     * answered.
+     */
+    fun answerPendingServerTrash(
+        context: Context,
+        uris: Set<String>,
+        alsoOnServer: Boolean,
+        onFinished: (Int) -> Unit = {},
+    ) {
+        val scope = deleteScope(alsoOnServer)
+        viewModelScope.launch {
+            val answered = withContext(ioDispatcher) {
+                val done = pendingServerTrashStore.items()
+                    .map { it.contentUri }
+                    .filter { it in uris && enqueueDeleteEvent(it, scope).isNotEmpty() }
+                pendingServerTrashStore.removeAll(done)
+                done
+            }
+            _pendingServerTrash.value = pendingServerTrashStore.items()
+            if (answered.isNotEmpty()) {
+                try {
+                    SyncScheduler.triggerImmediateSync(context)
+                } catch (e: Exception) {
+                    Log.w(TAG, "triggerImmediateSync failed", e)
+                }
+            }
+            onFinished(answered.size)
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         motionScanJob?.cancel()
@@ -431,6 +480,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     fun loadItems() {
         refreshPendingRemovals()
+        _pendingServerTrash.value = pendingServerTrashStore.items()
         viewModelScope.launch {
             _isLoading.value = true
             try {
@@ -1116,11 +1166,16 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         return _items.value.filter { selectedIds.contains(it.mediaItem.id) }
     }
 
-    fun deleteItem(context: Context, item: GalleryItem, onComplete: (Boolean) -> Unit) {
-        deleteGalleryItems(context, listOf(item)) { deleted -> onComplete(deleted.isNotEmpty()) }
+    /**
+     * Deletes [item] from the phone. With [alsoOnServer] the delete event
+     * carries scope `everywhere` (the server trashes the node), otherwise
+     * `here` (the server keeps it).
+     */
+    fun deleteItem(context: Context, item: GalleryItem, alsoOnServer: Boolean, onComplete: (Boolean) -> Unit) {
+        deleteGalleryItems(context, listOf(item), deleteScope(alsoOnServer)) { deleted -> onComplete(deleted.isNotEmpty()) }
     }
 
-    fun deleteSelectedItems(context: Context, onComplete: (Int) -> Unit) {
+    fun deleteSelectedItems(context: Context, alsoOnServer: Boolean, onComplete: (Int) -> Unit) {
         val selectedIds = _selectedItemIds.value
         val itemsToDelete = _items.value.filter { selectedIds.contains(it.mediaItem.id) }
         if (itemsToDelete.isEmpty()) {
@@ -1128,7 +1183,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             onComplete(0)
             return
         }
-        deleteGalleryItems(context, itemsToDelete) { deleted ->
+        deleteGalleryItems(context, itemsToDelete, deleteScope(alsoOnServer)) { deleted ->
             clearSelection()
             onComplete(deleted.size)
         }
@@ -1144,6 +1199,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private fun deleteGalleryItems(
         context: Context,
         items: List<GalleryItem>,
+        scope: String,
         onFinished: (List<GalleryItem>) -> Unit,
     ) {
         val primaryIds = items.map { it.primaryMediaItem.id }.toSet()
@@ -1177,7 +1233,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     }
                     continue
                 }
-                if (enqueueDeleteEvent(uri).isEmpty()) {
+                if (enqueueDeleteEvent(uri, scope).isEmpty()) {
                     // The file is gone from the device, but the delete event
                     // was not recorded (the engine is not open yet): the
                     // server keeps the copy. A trashed item is picked up
@@ -1226,6 +1282,10 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     companion object {
         private const val TAG = "GalleryViewModel"
 
+        /** The scope of a delete the user chose in the app: `everywhere` or `here`. */
+        internal fun deleteScope(alsoOnServer: Boolean): String =
+            if (alsoOnServer) TrashSyncObserver.SCOPE_EVERYWHERE else TrashSyncObserver.SCOPE_HERE
+
         @androidx.annotation.VisibleForTesting
         internal var ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
 
@@ -1236,7 +1296,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         internal var forgetDownloadedMedia: (String) -> Unit = EngineHolder::forgetDownloadedMedia
 
         @androidx.annotation.VisibleForTesting
-        internal var enqueueDeleteEvent: (String) -> String = EngineHolder::enqueueDeleteEvent
+        internal var enqueueDeleteEvent: (String, String) -> String = EngineHolder::enqueueDeleteEvent
 
         @androidx.annotation.VisibleForTesting
         internal var pendingRemovalsProvider: () -> List<EngineHolder.PendingRemoval> = EngineHolder::getPendingRemovals

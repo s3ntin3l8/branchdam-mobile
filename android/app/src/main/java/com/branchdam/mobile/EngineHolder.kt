@@ -247,11 +247,11 @@ object EngineHolder {
      * call failed. An empty result means "not done": the caller must not
      * treat the delete as sent.
      */
-    fun enqueueDeleteEvent(localID: String): String {
+    fun enqueueDeleteEvent(localID: String, scope: String = ""): String {
         if (!nativeAvailable.get()) return java.util.UUID.randomUUID().toString()
         if (!isInitialized) return ""
         return try {
-            queryExecutor.submit(Callable { Branchdam.bindingEnqueueDeleteEvent(localID) }).get()
+            queryExecutor.submit(Callable { Branchdam.bindingEnqueueDeleteEventWithScope(localID, scope) }).get()
         } catch (t: Throwable) {
             Log.w(TAG, "enqueueDeleteEvent failed: $t")
             ""
@@ -541,16 +541,17 @@ object EngineHolder {
     }
 
     /**
-     * The server's trashOnDeviceDeletion setting from its latest handshake
-     * (`Branchdam.bindingTrashOnDeviceDeletion`): "on", "off", or "" when
-     * unknown (no handshake yet, an older server, or the engine is closed).
+     * The pairing's deleteDefault from the latest handshake
+     * (`Branchdam.bindingDeleteDefault`): "ignore", "trash" or "ask", or ""
+     * when unknown (no handshake yet, an older server, or the engine is
+     * closed).
      */
-    fun trashOnDeviceDeletion(): String {
+    fun deleteDefault(): String {
         if (!nativeAvailable.get() || !isInitialized) return ""
         return try {
-            queryExecutor.submit(Callable { Branchdam.bindingTrashOnDeviceDeletion() }).get() ?: ""
+            queryExecutor.submit(Callable { Branchdam.bindingDeleteDefault() }).get() ?: ""
         } catch (t: Throwable) {
-            Log.w(TAG, "trashOnDeviceDeletion failed: $t")
+            Log.w(TAG, "deleteDefault failed: $t")
             ""
         }
     }

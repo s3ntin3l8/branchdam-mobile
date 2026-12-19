@@ -8,6 +8,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
 import androidx.test.core.app.ApplicationProvider
+import com.branchdam.mobile.triage.PendingServerTrash
+import com.branchdam.mobile.triage.PendingServerTrashStore
 import com.branchdam.mobile.triage.ProcessedTrashStore
 import com.branchdam.mobile.triage.TrashSyncObserver
 import com.branchdam.mobile.triage.TrashedMediaItem
@@ -120,7 +122,7 @@ class TrashSyncObserverTest {
             items = bin,
             processed = ProcessedTrashStore(prefs),
             isOffloaded = { false },
-            enqueueDelete = { enqueued += it; true },
+            enqueueDelete = { uri, _ -> enqueued += uri; true },
         )
         assertEquals(2, first)
 
@@ -129,7 +131,7 @@ class TrashSyncObserverTest {
             items = bin,
             processed = ProcessedTrashStore(prefs),
             isOffloaded = { false },
-            enqueueDelete = { enqueued += it; true },
+            enqueueDelete = { uri, _ -> enqueued += uri; true },
         )
         assertEquals("a restart must not re-send deletes for the same bin", 0, second)
         assertEquals(listOf("$images/1", "$videos/2"), enqueued)
@@ -144,7 +146,7 @@ class TrashSyncObserverTest {
             items = listOf(item),
             processed = store,
             isOffloaded = { true },
-            enqueueDelete = { error("offloaded media must not emit a delete") },
+            enqueueDelete = { _, _ -> error("offloaded media must not emit a delete") },
         )
 
         assertEquals(0, count)
@@ -163,7 +165,7 @@ class TrashSyncObserverTest {
             processed = store,
             isOffloaded = { false },
             isRemovedByServer = { it == removed.contentUri },
-            enqueueDelete = { enqueued += it; true },
+            enqueueDelete = { uri, _ -> enqueued += uri; true },
         )
 
         assertEquals(1, count)
@@ -218,7 +220,7 @@ class TrashSyncObserverTest {
             items = bin,
             processed = store,
             isOffloaded = { it == "$images/7" },
-            enqueueDelete = { true },
+            enqueueDelete = { _, _ -> true },
         )
 
         assertEquals(49, count)
@@ -240,7 +242,7 @@ class TrashSyncObserverTest {
             items = bin,
             processed = ProcessedTrashStore(counting),
             isOffloaded = { false },
-            enqueueDelete = { error("already handled: no delete may be sent") },
+            enqueueDelete = { _, _ -> error("already handled: no delete may be sent") },
         )
 
         assertEquals(0, count)
@@ -257,7 +259,7 @@ class TrashSyncObserverTest {
                 items = bin,
                 processed = ProcessedTrashStore(prefs),
                 isOffloaded = { false },
-                enqueueDelete = { uri ->
+                enqueueDelete = { uri, _ ->
                     if (uri == "$images/3") throw IllegalStateException("engine gone")
                     true
                 },
@@ -289,7 +291,7 @@ class TrashSyncObserverTest {
                 items = listOf(item),
                 processed = store,
                 isOffloaded = EngineHolder::isMediaOffloaded,
-                enqueueDelete = { uri -> EngineHolder.enqueueDeleteEvent(uri).isNotEmpty() },
+                enqueueDelete = { uri, scope -> EngineHolder.enqueueDeleteEvent(uri, scope).isNotEmpty() },
             )
 
             assertEquals(0, count)
@@ -314,7 +316,7 @@ class TrashSyncObserverTest {
                 items = listOf(item),
                 processed = store,
                 isOffloaded = EngineHolder::isMediaOffloaded,
-                enqueueDelete = { uri -> EngineHolder.enqueueDeleteEvent(uri).isNotEmpty() },
+                enqueueDelete = { uri, scope -> EngineHolder.enqueueDeleteEvent(uri, scope).isNotEmpty() },
             )
         } finally {
             // The holder is a process-wide singleton: put it back even
@@ -330,7 +332,7 @@ class TrashSyncObserverTest {
             items = listOf(item),
             processed = store,
             isOffloaded = EngineHolder::isMediaOffloaded,
-            enqueueDelete = { uri -> EngineHolder.enqueueDeleteEvent(uri).isNotEmpty() },
+            enqueueDelete = { uri, scope -> EngineHolder.enqueueDeleteEvent(uri, scope).isNotEmpty() },
         )
 
         assertEquals(1, second)
@@ -362,7 +364,7 @@ class TrashSyncObserverTest {
             processed = ProcessedTrashStore(prefs),
             isOffloaded = { false },
             isDownloadedCopy = { it == downloaded.contentUri },
-            enqueueDelete = { enqueued += it; true },
+            enqueueDelete = { uri, _ -> enqueued += uri; true },
         )
 
         assertEquals(1, count)
@@ -382,12 +384,126 @@ class TrashSyncObserverTest {
             processed = processed,
             isOffloaded = { false },
             isDownloadedCopy = { throw IllegalStateException("engine not initialized") },
-            enqueueDelete = { enqueued += it; true },
+            enqueueDelete = { uri, _ -> enqueued += uri; true },
         )
 
         assertEquals(0, count)
         assertTrue(enqueued.isEmpty())
         assertFalse("an unanswered check is retried on the next pass", item.contentUri in processed)
+    }
+
+    private fun runPass(
+        deleteDefault: String,
+        items: List<TrashedMediaItem>,
+        pending: PendingServerTrashStore,
+        sent: MutableList<Pair<String, String>>,
+    ) = TrashSyncObserver.processNewlyTrashed(
+        items = items,
+        processed = ProcessedTrashStore(prefs),
+        isOffloaded = { false },
+        deleteDefault = deleteDefault,
+        pending = pending,
+        enqueueDelete = { uri, scope -> sent += uri to scope; true },
+    )
+
+    @Test
+    fun testDeleteDefaultTrashEnqueuesEverywhere() {
+        val item = trashed(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 1)
+        val pending = PendingServerTrashStore(prefs)
+        val sent = mutableListOf<Pair<String, String>>()
+
+        assertEquals(1, runPass("trash", listOf(item), pending, sent))
+
+        assertEquals(listOf(item.contentUri to "everywhere"), sent)
+        assertTrue(pending.items().isEmpty())
+    }
+
+    @Test
+    fun testDeleteDefaultIgnoreEnqueuesHere() {
+        val item = trashed(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 1)
+        val pending = PendingServerTrashStore(prefs)
+        val sent = mutableListOf<Pair<String, String>>()
+
+        assertEquals(1, runPass("ignore", listOf(item), pending, sent))
+
+        assertEquals(listOf(item.contentUri to "here"), sent)
+        assertTrue(pending.items().isEmpty())
+    }
+
+    @Test
+    fun testUnknownDeleteDefaultKeepsTodaysBehaviourWithNoScope() {
+        val item = trashed(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 1)
+        val pending = PendingServerTrashStore(prefs)
+        val sent = mutableListOf<Pair<String, String>>()
+
+        assertEquals(1, runPass("", listOf(item), pending, sent))
+
+        assertEquals(listOf(item.contentUri to ""), sent)
+        assertTrue(pending.items().isEmpty())
+    }
+
+    @Test
+    fun testDeleteDefaultAskQueuesThePhotoInsteadOfEnqueueing() {
+        val item = trashed(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 1)
+        val sent = mutableListOf<Pair<String, String>>()
+
+        assertEquals(0, runPass("ask", listOf(item), PendingServerTrashStore(prefs), sent))
+
+        assertTrue("ask must not enqueue anything", sent.isEmpty())
+        // Persisted: a new store over the same prefs (a restart) sees it.
+        assertEquals(
+            listOf(PendingServerTrash(item.contentUri, "item_1")),
+            PendingServerTrashStore(prefs).items(),
+        )
+        // And it is not asked about again on the next pass.
+        runPass("ask", listOf(item), PendingServerTrashStore(prefs), sent)
+        assertEquals(1, PendingServerTrashStore(prefs).items().size)
+    }
+
+    @Test
+    fun testAskStillSkipsOffloadedAndDownloadedItems() {
+        val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val offloaded = trashed(images, 1)
+        val downloaded = trashed(images, 2)
+        val pending = PendingServerTrashStore(prefs)
+
+        TrashSyncObserver.processNewlyTrashed(
+            items = listOf(offloaded, downloaded),
+            processed = ProcessedTrashStore(prefs),
+            isOffloaded = { it == offloaded.contentUri },
+            isDownloadedCopy = { it == downloaded.contentUri },
+            deleteDefault = "ask",
+            pending = pending,
+            enqueueDelete = { _, _ -> error("must not enqueue") },
+        )
+
+        assertTrue(pending.items().isEmpty())
+    }
+
+    @Test
+    fun testPendingItemRestoredFromTheBinIsDropped() {
+        val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val a = trashed(images, 1)
+        val b = trashed(images, 2)
+        val pending = PendingServerTrashStore(prefs)
+        runPass("ask", listOf(a, b), pending, mutableListOf())
+        assertEquals(2, pending.items().size)
+
+        // b was restored: only a is still in the bin.
+        pending.retainOnly(setOf(a.contentUri))
+
+        assertEquals(listOf(a.contentUri), PendingServerTrashStore(prefs).items().map { it.contentUri })
+    }
+
+    @Test
+    fun testPendingStoreRemoveAllAndNameSanitising() {
+        val store = PendingServerTrashStore(prefs)
+        store.addAll(listOf(PendingServerTrash("content://a/1", "a\tb\nc.jpg"), PendingServerTrash("content://a/2", "d.jpg")))
+        assertEquals("a b c.jpg", PendingServerTrashStore(prefs).items().first().displayName)
+
+        store.removeAll(listOf("content://a/1"))
+
+        assertEquals(listOf("content://a/2"), PendingServerTrashStore(prefs).items().map { it.contentUri })
     }
 
     private fun trashCursor(vararg ids: Long): MatrixCursor {

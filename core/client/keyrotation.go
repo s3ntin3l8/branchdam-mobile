@@ -340,28 +340,22 @@ func (c *Client) adoptRotation(ctx context.Context, req HandshakeRequest, usedKe
 	return &confirm
 }
 
-// TrashOnDeviceDeletion reports the server's trashOnDeviceDeletion setting
-// from the latest handshake of this process: (on, true), or (false, false)
-// while unknown (no handshake yet, or a server that does not send it).
-func (c *Client) TrashOnDeviceDeletion() (on, known bool) {
-	switch c.trashOnDeletion.Load() {
-	case 1:
-		return false, true
-	case 2:
-		return true, true
-	}
-	return false, false
+// DeleteDefault reports the pairing's deleteDefault from the latest
+// handshake of this process: "ignore", "trash" or "ask", or "" while unknown
+// (no handshake yet, or a server that does not send it or sends a value this
+// client does not know).
+func (c *Client) DeleteDefault() string {
+	v, _ := c.deleteDefault.Load().(string)
+	return v
 }
 
-func (c *Client) recordTrashOnDeletion(v *bool) {
-	switch {
-	case v == nil:
-		c.trashOnDeletion.Store(0)
-	case *v:
-		c.trashOnDeletion.Store(2)
+func (c *Client) recordDeleteDefault(v string) {
+	switch v {
+	case "ignore", "trash", "ask":
 	default:
-		c.trashOnDeletion.Store(1)
+		v = ""
 	}
+	c.deleteDefault.Store(v)
 }
 
 // PendingRemovals reports how many removals the server holds for this device

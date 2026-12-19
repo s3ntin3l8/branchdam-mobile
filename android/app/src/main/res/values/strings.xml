@@ -53,6 +53,20 @@
     <string name="gallery_collection_until">Until %1$s</string>
     <string name="gallery_collection_upload_all">Upload all</string>
     <string name="gallery_collection_all_backed_up">Everything in this collection\'s dates is backed up</string>
+    <plurals name="gallery_pending_trash_banner">
+        <item quantity="one">%1$d photo deleted on phone. Also trash on server?</item>
+        <item quantity="other">%1$d photos deleted on phone. Also trash on server?</item>
+    </plurals>
+    <string name="gallery_pending_trash_trash">Trash on server</string>
+    <string name="gallery_pending_trash_keep">Keep on server</string>
+    <string name="gallery_pending_trash_review">Review</string>
+    <string name="gallery_pending_trash_review_title">Deleted on phone</string>
+    <string name="gallery_pending_trash_review_hint">Choose what to also trash on the server. Items you leave undecided stay in the list.</string>
+    <string name="gallery_pending_trash_item_trash">Trash on server</string>
+    <string name="gallery_pending_trash_item_keep">Keep on server</string>
+    <string name="gallery_pending_trash_apply">Apply</string>
+    <string name="gallery_delete_phone_only">Delete from phone only</string>
+    <string name="gallery_delete_also_server">Also move to server trash</string>
     <plurals name="gallery_removals_banner">
         <item quantity="one">Server trashed %1$d photo. Remove from phone?</item>
         <item quantity="other">Server trashed %1$d photos. Remove from phone?</item>
@@ -104,8 +118,11 @@
     <string name="gallery_badge_raw">RAW</string>
     <string name="gallery_badge_video">VIDEO</string>
     <string name="gallery_badge_offloaded">Offloaded</string>
-    <string name="settings_bin_on_phone_trashes">Binning a photo on this phone moves it to the server trash.</string>
-    <string name="settings_bin_on_phone_ignored">Binning a photo on this phone is ignored by the server.</string>
+    <string name="settings_delete_default">Photos deleted in other apps: %1$s</string>
+    <string name="settings_delete_default_ignore">ignored on server</string>
+    <string name="settings_delete_default_trash">moved to server trash</string>
+    <string name="settings_delete_default_ask">ask each time</string>
+    <string name="settings_delete_default_hint">Change this on the server\'s Companion page.</string>
     <string name="gallery_badge_backed_up">Backed Up</string>
     <string name="gallery_badge_trashed_on_server">Trashed on server</string>
     <string name="gallery_trashed_upload_title">Trashed on server</string>
@@ -122,14 +139,14 @@
     <string name="gallery_limited_access">branchDAM can only see the photos you selected. Others are not backed up.</string>
     <string name="gallery_select_more">Select more</string>
     <plurals name="gallery_delete_body">
-        <item quantity="one">This will permanently delete the selected item from branchDAM and your local device. This action cannot be undone.</item>
-        <item quantity="other">This will permanently delete the %1$d selected items from branchDAM and your local device. This action cannot be undone.</item>
+        <item quantity="one">This deletes the selected item from your phone. Choose whether its copy on the server also moves to the server trash.</item>
+        <item quantity="other">This deletes the %1$d selected items from your phone. Choose whether their copies on the server also move to the server trash.</item>
     </plurals>
     <plurals name="gallery_delete_body_saved_copies">
         <item quantity="one">This removes the saved copy from your phone. The original stays in branchDAM.</item>
         <item quantity="other">This removes the %1$d saved copies from your phone. The originals stay in branchDAM.</item>
     </plurals>
-    <string name="gallery_delete_body_mixed">This will permanently delete %1$d of the %2$d selected items from branchDAM and your local device. The other %3$d are saved copies: they are removed from your phone and their originals stay in branchDAM. This action cannot be undone.</string>
+    <string name="gallery_delete_body_mixed">This deletes the %2$d selected items from your phone. Choosing the server trash applies to %1$d of them; the other %3$d are saved copies, and their originals stay in branchDAM.</string>
     <plurals name="gallery_deleted_snackbar">
         <item quantity="one">Deleted %1$d item permanently</item>
         <item quantity="other">Deleted %1$d items permanently</item>
@@ -142,7 +159,7 @@
     <!-- Gallery detail -->
     <string name="gallery_detail_title">Asset Details</string>
     <string name="gallery_detail_delete_title">Delete Photo Permanently?</string>
-    <string name="gallery_detail_delete_body">This will permanently delete %1$s from branchDAM and your local device. This action cannot be undone.</string>
+    <string name="gallery_detail_delete_body">This deletes %1$s from your phone. Choose whether its copy on the server also moves to the server trash.</string>
     <string name="gallery_detail_delete_body_saved_copy">This removes the saved copy %1$s from your phone. The original stays in branchDAM.</string>
     <string name="gallery_detail_delete_item">Delete item</string>
     <string name="gallery_detail_already_backed_up">Item is backed up to branchDAM</string>

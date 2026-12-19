@@ -21,6 +21,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import com.branchdam.mobile.R
@@ -85,19 +86,42 @@ fun GalleryDetailScreen(
                 Text(if (body == null) "" else stringResource(body, galleryItem.mediaItem.displayName))
             },
             confirmButton = {
-                Button(
-                    enabled = isSavedCopy != null,
-                    onClick = {
-                        showDeleteConfirmDialog = false
-                        viewModel.deleteItem(context, galleryItem) {
-                            onNavigateBack()
+                // Only a backed-up original has a server copy to trash; a
+                // saved copy or an item that never uploaded offers just the
+                // phone action.
+                val offerServerTrash = isSavedCopy == false && galleryItem.isBackedUp
+                Column(horizontalAlignment = Alignment.End) {
+                    Button(
+                        enabled = isSavedCopy != null,
+                        onClick = {
+                            showDeleteConfirmDialog = false
+                            viewModel.deleteItem(context, galleryItem, alsoOnServer = false) {
+                                onNavigateBack()
+                            }
+                        },
+                        modifier = Modifier.testTag(DELETE_PHONE_ONLY_TAG),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error
+                        )
+                    ) {
+                        Text(stringResource(R.string.gallery_delete_phone_only))
+                    }
+                    if (offerServerTrash) {
+                        Button(
+                            onClick = {
+                                showDeleteConfirmDialog = false
+                                viewModel.deleteItem(context, galleryItem, alsoOnServer = true) {
+                                    onNavigateBack()
+                                }
+                            },
+                            modifier = Modifier.testTag(DELETE_ALSO_SERVER_TAG),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error
+                            )
+                        ) {
+                            Text(stringResource(R.string.gallery_delete_also_server))
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error
-                    )
-                ) {
-                    Text(stringResource(R.string.common_delete))
+                    }
                 }
             },
             dismissButton = {
