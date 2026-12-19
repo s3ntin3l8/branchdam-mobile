@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/url"
 	"os"
@@ -750,6 +751,13 @@ func (e *Engine) SyncBatch(opts SyncOptions) (SyncResult, error) {
 			return result, errToError(err)
 		}
 	}
+	if opts.IncludeUploads {
+		// Best effort, after the real work: a failed or cut-short refresh
+		// keeps the stored server states and never fails the cycle.
+		if _, err := e.engine.RefreshServerStates(stdCtx, 0); err != nil {
+			slog.Warn("sync: refreshing server states failed", "err", err)
+		}
+	}
 	return result, nil
 }
 
@@ -937,6 +945,31 @@ func (e *Engine) GetAllMediaStatuses() (map[string]string, error) {
 		return map[string]string{}, err
 	}
 	return e.engine.GetAllMediaStatuses()
+}
+
+// GetServerStates returns localID -> "live" | "trashed" | "missing" for every
+// item the server has been asked about (see BindingGetServerStates).
+func (e *Engine) GetServerStates() (map[string]string, error) {
+	if err := e.requireOpen(); err != nil {
+		return map[string]string{}, err
+	}
+	return e.engine.GetServerStates()
+}
+
+// RequestReupload marks localID as confirmed for upload again although the
+// server trashed it; call it before enqueueing the item (see
+// BindingRequestReupload).
+func (e *Engine) RequestReupload(localID string) error {
+	if err := e.requireOpen(); err != nil {
+		return err
+	}
+	if localID == "" {
+		return newError(CodeInvalidInput, "LocalID is required")
+	}
+	if err := e.engine.RequestReupload(localID); err != nil {
+		return errToError(err)
+	}
+	return nil
 }
 
 // CountPendingUploads returns the total number of non-completed upload tasks.

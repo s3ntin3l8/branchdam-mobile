@@ -143,6 +143,19 @@ var addedColumns = []struct{ table, name, ddl string }{
 	// the user saved from the server back onto the phone, never uploaded
 	// from it. 0 for every other row.
 	{"local_media_state", "downloaded", "INTEGER NOT NULL DEFAULT 0"},
+	// server_state is what the server last said about the row's node:
+	// 'live', 'trashed' or 'missing'; '' while never checked.
+	// server_checked_unix is when (0 = never), so a refresh takes the
+	// stalest rows first.
+	{"local_media_state", "server_state", "TEXT NOT NULL DEFAULT ''"},
+	{"local_media_state", "server_checked_unix", "INTEGER NOT NULL DEFAULT 0"},
+	// reupload_requested is set when the user confirmed "upload again" for
+	// an item trashed on the server; the next enqueue of that localID
+	// consumes it and re-queues the upload row. force_reupload marks that
+	// row, so the pre-screen sends the bytes instead of completing it from
+	// the server's trash.
+	{"local_media_state", "reupload_requested", "INTEGER NOT NULL DEFAULT 0"},
+	{"upload_queue", "force_reupload", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 // ensureColumn adds column name to table unless it already exists.

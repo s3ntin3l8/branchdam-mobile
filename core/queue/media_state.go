@@ -47,6 +47,8 @@ func (q *Queue) RecordLocalMediaWithBaseline(localID, nodeUUID, blake3Hash, life
 		created_at_unix, updated_at_unix, size_bytes, modified_unix
 	) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)
 	ON CONFLICT(local_id) DO UPDATE SET
+		server_state = CASE WHEN node_uuid = excluded.node_uuid THEN server_state ELSE '' END,
+		server_checked_unix = CASE WHEN node_uuid = excluded.node_uuid THEN server_checked_unix ELSE 0 END,
 		node_uuid = excluded.node_uuid,
 		blake3_hash = excluded.blake3_hash,
 		lifecycle_state = excluded.lifecycle_state,
@@ -165,9 +167,38 @@ func (q *Queue) UpdateLocalMediaNodeUUID(blake3Hash, nodeUUID string) error {
 	defer q.mu.Unlock()
 
 	now := nowUnix()
-	query := `UPDATE local_media_state SET node_uuid = ?, updated_at_unix = ? WHERE blake3_hash = ?`
-	_, err := q.db.Exec(query, nodeUUID, now, blake3Hash)
+	// A different node means the stored server state described another
+	// node: clear it so the item is checked afresh.
+	query := `UPDATE local_media_state SET
+		server_state = CASE WHEN node_uuid = ? THEN server_state ELSE '' END,
+		server_checked_unix = CASE WHEN node_uuid = ? THEN server_checked_unix ELSE 0 END,
+		node_uuid = ?, updated_at_unix = ? WHERE blake3_hash = ?`
+	_, err := q.db.Exec(query, nodeUUID, nodeUUID, nodeUUID, now, blake3Hash)
 	return err
+}
+
+// RequestReupload records that the user confirmed uploading localID again
+// although the server trashed it, and clears its server state. The next
+// enqueue of localID consumes the request (ConsumeReupload).
+func (q *Queue) RequestReupload(localID string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	_, err := q.db.Exec(`UPDATE local_media_state SET reupload_requested = 1, server_state = '', server_checked_unix = 0, updated_at_unix = ? WHERE local_id = ?`,
+		nowUnix(), localID)
+	return err
+}
+
+// ConsumeReupload reports whether a reupload was requested for localID and
+// clears the request.
+func (q *Queue) ConsumeReupload(localID string) (bool, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	res, err := q.db.Exec(`UPDATE local_media_state SET reupload_requested = 0 WHERE local_id = ? AND reupload_requested = 1`, localID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // GetMediaStatus returns the status of a media asset identified by localID or localPath.
@@ -571,4 +602,73 @@ func (q *Queue) ForgetDownloadedMedia(localID string) error {
 
 	_, err := q.db.Exec(`DELETE FROM local_media_state WHERE local_id = ? AND downloaded = 1`, localID)
 	return err
+}
+
+// Server states recorded in local_media_state.server_state.
+const (
+	ServerStateLive    = "live"
+	ServerStateTrashed = "trashed"
+	ServerStateMissing = "missing"
+)
+
+// ListNodesForServerRefresh returns up to limit distinct node UUIDs of
+// uploaded items (a node_uuid is set, the local copy is not a saved server
+// download), the least recently checked first. Never-checked rows come first.
+func (q *Queue) ListNodesForServerRefresh(limit int) ([]string, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+
+	rows, err := q.db.Query(`
+	SELECT node_uuid FROM local_media_state
+	WHERE node_uuid != '' AND downloaded = 0
+	GROUP BY node_uuid
+	ORDER BY MIN(server_checked_unix) ASC, node_uuid ASC
+	LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query nodes for server refresh failed: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, fmt.Errorf("read nodes for server refresh failed: %w", err)
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// SetServerStateByNode records state (one of the ServerState* values) for
+// every local row of nodeUUID and stamps the check time.
+func (q *Queue) SetServerStateByNode(nodeUUID, state string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	_, err := q.db.Exec(`UPDATE local_media_state SET server_state = ?, server_checked_unix = ? WHERE node_uuid = ?`,
+		state, nowUnix(), nodeUUID)
+	return err
+}
+
+// GetServerStates returns localID -> server_state for every row that has
+// been checked (server_state != ”).
+func (q *Queue) GetServerStates() (map[string]string, error) {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	rows, err := q.db.Query(`SELECT local_id, server_state FROM local_media_state WHERE server_state != ''`)
+	if err != nil {
+		return nil, fmt.Errorf("query server states failed: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string]string)
+	for rows.Next() {
+		var id, st string
+		if err := rows.Scan(&id, &st); err != nil {
+			return nil, fmt.Errorf("read server states failed: %w", err)
+		}
+		out[id] = st
+	}
+	return out, rows.Err()
 }

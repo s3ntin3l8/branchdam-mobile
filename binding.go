@@ -666,6 +666,41 @@ func BindingGetAllMediaStatuses() (string, error) {
 	return string(b), nil
 }
 
+// BindingGetServerStates returns a JSON-encoded map of localID -> what the
+// server last said about the item's node: "live", "trashed" or "missing".
+// An item the server has not been asked about yet is absent. The sync cycle
+// refreshes it (a limited batch per cycle), and an upload answered with a
+// trashed node sets "trashed" at once.
+func BindingGetServerStates() (string, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return "{}", err
+	}
+	defer release()
+	m, stateErr := e.GetServerStates()
+	if stateErr != nil {
+		return "{}", errToError(stateErr)
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return "{}", err
+	}
+	return string(b), nil
+}
+
+// BindingRequestReupload records that the user confirmed uploading localID
+// again although the server trashed it. Call it right before enqueueing the
+// item: that enqueue re-queues the upload and sends the bytes instead of
+// answering from the existing completed row.
+func BindingRequestReupload(localID string) error {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return err
+	}
+	defer release()
+	return e.RequestReupload(localID)
+}
+
 // BindingCountPendingUploads returns the number of pending/in-progress uploads in the queue.
 func BindingCountPendingUploads() (int64, error) {
 	e, release, err := acquireBindingEngine()
@@ -691,6 +726,20 @@ func BindingRepairDeadlineUnix() (int64, error) {
 	}
 	defer release()
 	return e.RepairDeadlineUnix()
+}
+
+// BindingTrashOnDeviceDeletion returns the server's trashOnDeviceDeletion
+// setting from the latest handshake: "on" (binning on the phone moves the
+// photo to the server trash), "off" (the server ignores it) or "" when
+// unknown (no handshake yet, or an older server). Settings shows a read-only
+// line for "on" / "off" and hides it for "".
+func BindingTrashOnDeviceDeletion() (string, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	return e.TrashOnDeviceDeletion()
 }
 
 // BindingResetFailedUploads resets all FAILED upload items back to PENDING.

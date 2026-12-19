@@ -1391,3 +1391,31 @@ func TestNonJSON200KeepsUnmarshalErrorOnOtherEndpoints(t *testing.T) {
 		t.Fatalf("err = %v, want no ClientError on other endpoints", err)
 	}
 }
+
+func TestHandshakeRecordsTrashOnDeviceDeletion(t *testing.T) {
+	body := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "a"})
+	if _, known := c.TrashOnDeviceDeletion(); known {
+		t.Fatal("known before any handshake")
+	}
+	for _, tc := range []struct {
+		body      string
+		on, known bool
+	}{
+		{`{"ok":true,"trashOnDeviceDeletion":true}`, true, true},
+		{`{"ok":true,"trashOnDeviceDeletion":false}`, false, true},
+		{`{"ok":true}`, false, false}, // an older server: hidden again
+	} {
+		body = tc.body
+		if _, err := c.Handshake(context.Background(), ""); err != nil {
+			t.Fatal(err)
+		}
+		if on, known := c.TrashOnDeviceDeletion(); on != tc.on || known != tc.known {
+			t.Fatalf("%s: got (%v, %v)", tc.body, on, known)
+		}
+	}
+}

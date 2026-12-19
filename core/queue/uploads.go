@@ -169,7 +169,7 @@ func (q *Queue) MarkUploadComplete(id int64, nodeUUID string) error {
 	defer q.mu.Unlock()
 
 	now := nowUnix()
-	query := `UPDATE upload_queue SET status = 'COMPLETED', node_uuid = ?, error_msg = '', tus_upload_url = '', updated_at_unix = ? WHERE id = ?`
+	query := `UPDATE upload_queue SET status = 'COMPLETED', node_uuid = ?, error_msg = '', tus_upload_url = '', force_reupload = 0, updated_at_unix = ? WHERE id = ?`
 	_, err := q.db.Exec(query, nodeUUID, now, id)
 	return err
 }
@@ -248,6 +248,30 @@ func (q *Queue) ResetUploadByBlake3Hash(hash string, localPath string, sizeBytes
 	query := `UPDATE upload_queue SET status = 'PENDING', retry_count = 0, last_attempt_unix = 0, error_msg = '', local_path = ?, size_bytes = ?, mtime_unix_nano = ?, updated_at_unix = ? WHERE blake3_hash = ? AND status = 'FAILED'`
 	_, err := q.db.Exec(query, localPath, sizeBytes, mtimeUnixNano, now, hash)
 	return err
+}
+
+// ForceRequeueUpload puts upload row id back to PENDING marked force_reupload
+// (a confirmed "upload again" of content the server trashed), pointing it at
+// the freshly hashed file. A row being sent right now is left alone.
+func (q *Queue) ForceRequeueUpload(id int64, localPath string, sizeBytes, mtimeUnixNano int64) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	_, err := q.db.Exec(`UPDATE upload_queue SET status = 'PENDING', retry_count = 0, last_attempt_unix = 0, error_msg = '',
+		node_uuid = '', tus_upload_url = '', force_reupload = 1, local_path = ?, size_bytes = ?, mtime_unix_nano = ?, updated_at_unix = ?
+		WHERE id = ? AND status != 'IN_PROGRESS'`, localPath, sizeBytes, mtimeUnixNano, nowUnix(), id)
+	return err
+}
+
+// IsForcedReupload reports whether upload row id was re-queued by
+// ForceRequeueUpload and has not completed since.
+func (q *Queue) IsForcedReupload(id int64) bool {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	var n int
+	if err := q.db.QueryRow(`SELECT force_reupload FROM upload_queue WHERE id = ?`, id).Scan(&n); err != nil {
+		return false
+	}
+	return n == 1
 }
 
 // UpdateUploadContent records fresh hashes, size and modification time for

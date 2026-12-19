@@ -34,6 +34,7 @@
     <string name="gallery_filter_status_failed">Failed</string>
     <string name="gallery_filter_status_backed_up">Backed up</string>
     <string name="gallery_filter_status_cloud_only">Cloud only</string>
+    <string name="gallery_filter_status_trashed_on_server">Trashed on server</string>
     <string name="gallery_filter_favorites_only">Favorites only</string>
     <string name="gallery_filter_date_section">Date</string>
     <string name="gallery_filter_date_pick">Pick a date range</string>
@@ -83,7 +84,15 @@
     <string name="gallery_badge_raw">RAW</string>
     <string name="gallery_badge_video">VIDEO</string>
     <string name="gallery_badge_offloaded">Offloaded</string>
+    <string name="settings_bin_on_phone_trashes">Binning a photo on this phone moves it to the server trash.</string>
+    <string name="settings_bin_on_phone_ignored">Binning a photo on this phone is ignored by the server.</string>
     <string name="gallery_badge_backed_up">Backed Up</string>
+    <string name="gallery_badge_trashed_on_server">Trashed on server</string>
+    <string name="gallery_trashed_upload_title">Trashed on server</string>
+    <string name="gallery_trashed_upload_message">Trashed on server — upload again?</string>
+    <string name="gallery_trashed_upload_confirm">Upload again</string>
+    <string name="gallery_trashed_upload_skip">Skip these</string>
+    <string name="gallery_detail_status_trashed_on_server">Trashed on server</string>
     <string name="gallery_badge_pending">Pending Upload</string>
     <string name="gallery_badge_failed">Upload Failed</string>
     <string name="gallery_empty_title">No media items found</string>

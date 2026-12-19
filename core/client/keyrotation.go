@@ -339,3 +339,27 @@ func (c *Client) adoptRotation(ctx context.Context, req HandshakeRequest, usedKe
 	}
 	return &confirm
 }
+
+// TrashOnDeviceDeletion reports the server's trashOnDeviceDeletion setting
+// from the latest handshake of this process: (on, true), or (false, false)
+// while unknown (no handshake yet, or a server that does not send it).
+func (c *Client) TrashOnDeviceDeletion() (on, known bool) {
+	switch c.trashOnDeletion.Load() {
+	case 1:
+		return false, true
+	case 2:
+		return true, true
+	}
+	return false, false
+}
+
+func (c *Client) recordTrashOnDeletion(v *bool) {
+	switch {
+	case v == nil:
+		c.trashOnDeletion.Store(0)
+	case *v:
+		c.trashOnDeletion.Store(2)
+	default:
+		c.trashOnDeletion.Store(1)
+	}
+}

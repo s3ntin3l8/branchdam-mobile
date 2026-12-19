@@ -115,6 +115,7 @@ fun GalleryScreen(
     }
 
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    var showTrashedUploadDialog by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val state = rememberPullToRefreshState()
@@ -195,6 +196,33 @@ fun GalleryScreen(
         )
     }
 
+    if (showTrashedUploadDialog) {
+        val enqueued: (Int) -> Unit = { count ->
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    context.resources.getQuantityString(R.plurals.gallery_enqueued_snackbar, count, count)
+                )
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showTrashedUploadDialog = false },
+            title = { Text(stringResource(R.string.gallery_trashed_upload_title)) },
+            text = { Text(stringResource(R.string.gallery_trashed_upload_message)) },
+            confirmButton = {
+                Button(onClick = {
+                    showTrashedUploadDialog = false
+                    viewModel.uploadSelectedItems(context, includeTrashed = true, onComplete = enqueued)
+                }) { Text(stringResource(R.string.gallery_trashed_upload_confirm)) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = {
+                    showTrashedUploadDialog = false
+                    viewModel.uploadSelectedItems(context, includeTrashed = false, onComplete = enqueued)
+                }) { Text(stringResource(R.string.gallery_trashed_upload_skip)) }
+            },
+        )
+    }
+
     val banner = collectionBanner
     if (showUploadAllDialog && banner != null && banner.count > 0) {
         AlertDialog(
@@ -265,9 +293,13 @@ fun GalleryScreen(
                         }
                         FilledTonalButton(
                             onClick = {
-                                viewModel.uploadSelectedItems(context) { count ->
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar(context.resources.getQuantityString(R.plurals.gallery_enqueued_snackbar, count, count))
+                                if (viewModel.selectedTrashedCount() > 0) {
+                                    showTrashedUploadDialog = true
+                                } else {
+                                    viewModel.uploadSelectedItems(context) { count ->
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(context.resources.getQuantityString(R.plurals.gallery_enqueued_snackbar, count, count))
+                                        }
                                     }
                                 }
                             },
@@ -841,6 +873,19 @@ private fun GalleryItemCard(
                 ) {
                     Text(
                         text = stringResource(R.string.gallery_badge_offloaded),
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            } else if (galleryItem.isTrashedOnServer) {
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.9f),
+                    shape = RoundedCornerShape(4.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.gallery_badge_trashed_on_server),
                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold
