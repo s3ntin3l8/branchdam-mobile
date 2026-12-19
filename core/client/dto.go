@@ -25,6 +25,10 @@ type HandshakeResponse struct {
 	// StorageLocations are the server's active Tier-3 archive and Tier-0
 	// staging locations, ordered by id. Nothing reads them yet.
 	StorageLocations []StorageLocation `json:"storageLocations"`
+	// IngestTarget is the disk an upload that names no target lands in
+	// (branchDAM#1243). nil when the server does not say (an older server,
+	// or no readable disk): that means "unknown", never "full".
+	IngestTarget *IngestTarget `json:"ingestTarget,omitempty"`
 	// DeleteDefault is this pairing's default for a delete event without a
 	// scope (branchDAM#1260): "ignore", "trash" or "ask". Empty when the
 	// server does not say (an older server).
@@ -69,6 +73,17 @@ type RemovalResult struct {
 // RemovalAck is the body of POST /api/v1/agent/removals/ack.
 type RemovalAck struct {
 	Results []RemovalResult `json:"results"`
+}
+
+// IngestTarget is HandshakeResponse.IngestTarget: the server's free space on
+// the disk uploads land in. The server caches the figures for about 30 s.
+type IngestTarget struct {
+	StorageLocationID int64 `json:"storageLocationId"`
+	// FreeBytes is the space available to the server process.
+	FreeBytes  int64 `json:"freeBytes"`
+	TotalBytes int64 `json:"totalBytes"`
+	// LowSpace is true under 10% or 20 GiB free.
+	LowSpace bool `json:"lowSpace"`
 }
 
 // StorageLocation is one entry of HandshakeResponse.StorageLocations.

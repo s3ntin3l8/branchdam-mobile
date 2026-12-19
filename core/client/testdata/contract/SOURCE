@@ -1,1 +1,1 @@
-branchdam 77db5c71cbf272d93f5e6a7d8aebb9a29bfff14c feat(agent): list collections and their capture-date ranges for a paired device
+branchdam 512b64b409e181cf27c4413160b45fcd35e44bc5 feat(api): restore on the server when the device that trashed an asset restores it

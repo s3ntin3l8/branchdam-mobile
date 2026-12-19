@@ -1,6 +1,9 @@
 package client
 
-import "errors"
+import (
+	"errors"
+	"net/http"
+)
 
 // ClientError is a structured error type for the core client. The Code
 // field is the source of truth for programmatic handling; the branchdam
@@ -64,15 +67,30 @@ const (
 	// it knows the route and has no such (listable) asset. A 404 that is not
 	// JSON means a server without the route: CodeServerUnsupported.
 	CodeNotFound = "NOT_FOUND"
+	// CodeStorageFull: the server answered 507 STORAGE_FULL, its disk or
+	// quota is full (branchDAM#1243). Retrying fails the same way until
+	// space is freed, so the engine pauses uploads without using a retry.
+	CodeStorageFull = "STORAGE_FULL"
 )
 
 // CodeForStatus returns the ClientError code for a non-2xx HTTP status:
-// CodeAuthFailed for 401 and 403, CodeNetworkError for everything else.
+// CodeAuthFailed for 401 and 403, CodeStorageFull for 507, CodeNetworkError
+// for everything else.
 func CodeForStatus(status int) string {
-	if IsAuthStatus(status) {
+	switch {
+	case IsAuthStatus(status):
 		return CodeAuthFailed
+	case status == http.StatusInsufficientStorage:
+		return CodeStorageFull
 	}
 	return CodeNetworkError
+}
+
+// IsStorageFullError reports whether err is (or wraps) a ClientError for a
+// full server disk (507 STORAGE_FULL).
+func IsStorageFullError(err error) bool {
+	var ce *ClientError
+	return errors.As(err, &ce) && ce.Code == CodeStorageFull
 }
 
 // IsAuthStatus reports whether status means the server rejected the

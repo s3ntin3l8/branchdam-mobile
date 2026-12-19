@@ -25,9 +25,8 @@ func clientContractCases() map[string]contracttest.Case {
 		},
 		"handshake_response": {
 			DTO: &HandshakeResponse{},
-			ClientOnly: map[string]string{
-				"deleteDefault":        "branchDAM#1260: read when the server sends it, absent from the pinned fixture until that lands",
-				"pendingRemovalsCount": "branchDAM#1261: read when the server sends it, absent from the pinned fixture until that lands",
+			NotModelled: map[string]string{
+				"trashOnDeviceDeletion": "informational: the app says what binning a file does from deleteDefault",
 			},
 		},
 		"events_request":      {DTO: &AgentEventRequest{}},
@@ -37,6 +36,7 @@ func clientContractCases() map[string]contracttest.Case {
 			DTO: &NodeStatusResponse{},
 			NotModelled: map[string]string{
 				"statuses[].canonicalNodeUuid": "informational alias target; reclaim keys on the queue row's own nodeUuid",
+				"statuses[].ingestFullHash":    "the hash of the bytes as ingested; reclaim compares fullHash only",
 			},
 		},
 		"telemetry_request": {
@@ -52,9 +52,22 @@ func clientContractCases() map[string]contracttest.Case {
 				"indexingStatus": "not consumed",
 			},
 			ClientOnly: map[string]string{
-				"trashed": "branchDAM#1272: found:false, trashed:true for content in the server trash; absent from the pinned fixture until that lands",
+				"trashed": "found:false, trashed:true for content in the server trash; pinned in check_content_response_trashed",
 			},
 		},
+		"check_content_response_trashed": {
+			DTO: &ContentCheckResult{},
+			NotModelled: map[string]string{
+				"possibleMatch": "the app only runs full-hash lookups, where possibleMatch equals found",
+			},
+			ClientOnly: map[string]string{
+				"filePath":       "not in the trashed answer",
+				"relativePath":   "not in the trashed answer",
+				"lifecycleState": "not in the trashed answer",
+			},
+		},
+		"removals_response":     {DTO: &RemovalList{}},
+		"removals_ack_request":  {DTO: &RemovalAck{}},
 		"imports_request":       {DTO: &ImportRunReport{}},
 		"assets_response":       {DTO: &AssetListPage{}},
 		"asset_detail_response": {DTO: &AssetDetail{}},
@@ -65,8 +78,17 @@ func clientContractCases() map[string]contracttest.Case {
 				"ok":             "never sent by the server and never read",
 				"sizeBytes":      "never sent by the server and never read",
 				"filePath":       "read only from a 409 dedup body; the server answers a duplicate with 200 DEDUPLICATED instead, so it is always empty",
-				"lifecycleState": "branchDAM#1272: the trashed node's state on a DEDUPLICATED answer (X-Lifecycle-State on tus); absent from the pinned fixture until that lands",
 				"isDedup":        "set by UploadStream from X-Dedup / status DEDUPLICATED, never decoded from the body",
+				"lifecycleState": "only on a DEDUPLICATED answer; pinned in upload_response_deduplicated",
+			},
+		},
+		"upload_response_deduplicated": {
+			DTO: &UploadResponse{},
+			ClientOnly: map[string]string{
+				"ok":        "never sent by the server and never read",
+				"sizeBytes": "never sent by the server and never read",
+				"filePath":  "read only from a 409 dedup body; the server answers a duplicate with 200 DEDUPLICATED instead, so it is always empty",
+				"isDedup":   "set by UploadStream from X-Dedup / status DEDUPLICATED, never decoded from the body",
 			},
 		},
 	}
@@ -93,6 +115,9 @@ var contractNotUsed = map[string]string{
 	"check_content_query":        "checked by TestContractCheckContentQuery",
 	"assets_query":               "checked by TestContractAssetsQuery",
 	"upload_request_headers":     "checked by TestContractUploadHeaders",
+	"event_node_restored":        "the app never sends EVENT_NODE_RESTORED",
+	"removals_query":             "ListRemovalsPage sends cursor and limit under these names",
+	"removals_ack_response":      "AckRemovals reads no response body",
 	"frame_set_paths":            "phone media is not a camera frame set; the app never reads frame_set_paths.json",
 }
 

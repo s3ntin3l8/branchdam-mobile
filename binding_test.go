@@ -419,3 +419,25 @@ func TestBindingSyncBatchAndCheckContent(t *testing.T) {
 	// Sync batch
 	_, _ = BindingSyncBatch(10, 5)
 }
+
+// BindingServerStorage reports the unknown, not-paused default before any
+// handshake, and is an error (with "{}") while the engine is closed.
+func TestBindingServerStorage(t *testing.T) {
+	if got, err := BindingServerStorage(); err == nil || got != "{}" {
+		t.Fatalf("closed engine: BindingServerStorage = %q, %v; want \"{}\" and an error", got, err)
+	}
+	dbPath := filepath.Join(t.TempDir(), "storage.db")
+	if err := BindingOpen(dbPath, "http://localhost", "", "test", "0.2.0", "localhost"); err != nil {
+		t.Fatalf("BindingOpen: %v", err)
+	}
+	defer BindingClose()
+
+	got, err := BindingServerStorage()
+	if err != nil {
+		t.Fatalf("BindingServerStorage: %v", err)
+	}
+	const want = `{"known":false,"freeBytes":0,"totalBytes":0,"lowSpace":false,"paused":false}`
+	if got != want {
+		t.Errorf("BindingServerStorage = %s, want %s", got, want)
+	}
+}
