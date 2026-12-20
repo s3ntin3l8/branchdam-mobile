@@ -245,6 +245,27 @@ class GalleryViewModelTest {
     }
 
     @Test
+    fun toggleSectionCompletesOrClearsOnlyItsSelectableItems() {
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        val offloaded = galleryItem(3L).copy(isOffloaded = true)
+        val section = listOf(galleryItem(1L), galleryItem(2L), offloaded)
+        viewModel.toggleSelection(4L)
+
+        viewModel.toggleSection(section)
+        assertEquals(setOf(1L, 2L, 4L), viewModel.selectedItemIds.value)
+
+        viewModel.toggleSection(section)
+        assertEquals(setOf(4L), viewModel.selectedItemIds.value)
+
+        viewModel.toggleSelection(2L)
+        viewModel.toggleSection(section)
+        assertEquals(setOf(1L, 2L, 4L), viewModel.selectedItemIds.value)
+
+        viewModel.toggleSection(listOf(offloaded))
+        assertEquals(setOf(1L, 2L, 4L), viewModel.selectedItemIds.value)
+    }
+
+    @Test
     fun testGetItemById() {
         val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
         val localMedia = MediaItem(

@@ -687,10 +687,13 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         _selectedItemIds.value = displayedItems.value.filter { !it.isOffloaded }.map { it.mediaItem.id }.toSet()
     }
 
-    /** Adds the selectable (not offloaded) items of one date section to the selection. */
-    fun selectSection(items: List<GalleryItem>) {
-        val ids = items.filter { !it.isOffloaded }.map { it.mediaItem.id }
-        _selectedItemIds.update { it + ids }
+    /** Toggles all selectable items of one date section together. */
+    fun toggleSection(items: List<GalleryItem>) {
+        val ids = items.mapNotNull { item -> item.mediaItem.id.takeUnless { item.isOffloaded } }.toSet()
+        if (ids.isEmpty()) return
+        _selectedItemIds.update { current ->
+            if (current.containsAll(ids)) current - ids else current + ids
+        }
     }
 
     fun clearSelection() {

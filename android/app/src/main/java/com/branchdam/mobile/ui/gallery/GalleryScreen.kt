@@ -6,6 +6,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,6 +28,8 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.RemoveCircle
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
@@ -45,11 +48,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -339,8 +348,10 @@ fun GalleryScreen(
                         }
                     },
                     actions = {
-                        val selectableCount = remember(displayedItems) { displayedItems.count { !it.isOffloaded } }
-                        val isAllSelectableSelected = selectableCount > 0 && selectedItemIds.size == selectableCount
+                        val selectableIds = remember(displayedItems) {
+                            displayedItems.filter { !it.isOffloaded }.map { it.mediaItem.id }
+                        }
+                        val isAllSelectableSelected = selectableIds.isNotEmpty() && selectedItemIds.containsAll(selectableIds)
                         IconButton(onClick = {
                             if (isAllSelectableSelected) {
                                 viewModel.clearSelection()
@@ -619,8 +630,8 @@ fun GalleryScreen(
                             GalleryEntriesGrid(
                                 entries = gridEntries,
                                 gridState = gridState,
-                                isSelectionMode = isSelectionMode,
-                                onHeaderClick = { viewModel.selectSection(it.items) },
+                                selectedIds = selectedItemIds,
+                                onHeaderClick = { viewModel.toggleSection(it.items) },
                                 modifier = Modifier.fillMaxSize(),
                             ) { galleryItem ->
                                 val isSelected = selectedItemIds.contains(galleryItem.mediaItem.id)
@@ -662,14 +673,13 @@ const val GALLERY_HEADER_TAG = "gallery_section_header"
 /**
  * The Gallery grid: each date section is a full-width header followed by its
  * items. Header keys are Strings and item keys the media Long ids, so they
- * cannot collide. In selection mode a header is clickable and selects its
- * section (via [onHeaderClick]).
+ * cannot collide. Headers toggle their section via [onHeaderClick].
  */
 @Composable
 internal fun GalleryEntriesGrid(
     entries: List<GalleryGridEntry>,
     gridState: LazyGridState,
-    isSelectionMode: Boolean,
+    selectedIds: Set<Long>,
     onHeaderClick: (GallerySection) -> Unit,
     modifier: Modifier = Modifier,
     itemContent: @Composable (GalleryItem) -> Unit,
@@ -692,8 +702,9 @@ internal fun GalleryEntriesGrid(
         ) { entry ->
             when (entry) {
                 is GalleryGridEntry.Header -> GallerySectionHeader(
-                    label = entry.section.label,
-                    onClick = if (isSelectionMode) ({ onHeaderClick(entry.section) }) else null,
+                    section = entry.section,
+                    selectedIds = selectedIds,
+                    onToggle = { onHeaderClick(entry.section) },
                 )
                 is GalleryGridEntry.Item -> itemContent(entry.item)
             }
@@ -1005,18 +1016,81 @@ private fun CollectionBannerRow(banner: CollectionBanner, onUploadAll: () -> Uni
 }
 
 @Composable
-private fun GallerySectionHeader(label: String, onClick: (() -> Unit)?) {
-    val clickLabel = stringResource(R.string.gallery_group_select_section)
-    Text(
-        text = label,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
+private fun GallerySectionHeader(
+    section: GallerySection,
+    selectedIds: Set<Long>,
+    onToggle: () -> Unit,
+) {
+    val currentToggle by rememberUpdatedState(onToggle)
+    val showCheckbox = selectedIds.isNotEmpty() && section.selectableCount > 0
+    val selection = sectionSelectionState(section, selectedIds)
+    val actionLabel = stringResource(
+        if (selection == SectionSelection.ALL) R.string.gallery_group_deselect_section
+        else R.string.gallery_group_select_section,
+    )
+    val interaction = when {
+        showCheckbox -> Modifier
+            .clickable(role = Role.Checkbox, onClickLabel = actionLabel, onClick = onToggle)
+            .semantics {
+                toggleableState = when (selection) {
+                    SectionSelection.NONE -> ToggleableState.Off
+                    SectionSelection.PARTIAL -> ToggleableState.Indeterminate
+                    SectionSelection.ALL -> ToggleableState.On
+                }
+            }
+        section.selectableCount > 0 -> Modifier
+            .semantics(mergeDescendants = true) {
+                onLongClick(label = actionLabel) {
+                    currentToggle()
+                    true
+                }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(onLongPress = { currentToggle() })
+            }
+        else -> Modifier
+    }
+    val label = if (selection != SectionSelection.NONE) {
+        val selectedCount = section.selectedCount(selectedIds)
+        pluralStringResource(
+            R.plurals.gallery_group_selected_count,
+            selectedCount,
+            section.label,
+            selectedCount,
+            section.selectableCount,
+        )
+    } else {
+        section.label
+    }
+    Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .testTag(GALLERY_HEADER_TAG)
-            .then(if (onClick != null) Modifier.clickable(onClickLabel = clickLabel, onClick = onClick) else Modifier)
+            .then(interaction)
             .padding(horizontal = 8.dp, vertical = 10.dp),
-    )
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f),
+        )
+        if (showCheckbox) {
+            Icon(
+                imageVector = when (selection) {
+                    SectionSelection.NONE -> Icons.Default.RadioButtonUnchecked
+                    SectionSelection.PARTIAL -> Icons.Default.RemoveCircle
+                    SectionSelection.ALL -> Icons.Default.CheckCircle
+                },
+                contentDescription = null,
+                tint = if (selection == SectionSelection.NONE) MaterialTheme.colorScheme.onSurfaceVariant
+                else MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
 }
 
 /** The active date filter, with a clear icon, shown above the grid. */
