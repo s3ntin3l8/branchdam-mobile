@@ -36,7 +36,6 @@ func clientContractCases() map[string]contracttest.Case {
 			DTO: &NodeStatusResponse{},
 			NotModelled: map[string]string{
 				"statuses[].canonicalNodeUuid": "informational alias target; reclaim keys on the queue row's own nodeUuid",
-				"statuses[].ingestFullHash":    "the hash of the bytes as ingested; reclaim compares fullHash only",
 			},
 		},
 		"telemetry_request": {
