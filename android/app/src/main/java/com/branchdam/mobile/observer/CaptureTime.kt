@@ -1,8 +1,6 @@
 package com.branchdam.mobile.observer
 
-import java.time.DateTimeException
-import java.time.LocalDate
-import java.time.LocalDateTime
+import io.branchdam.core.branchdam.Branchdam
 import java.time.ZoneId
 
 /**
@@ -11,28 +9,28 @@ import java.time.ZoneId
  * upload agree on one date.
  */
 object CaptureTime {
-    // IMG-20260817-WA0002.jpg, VID-20260817-WA0001.mp4 (date only -> 12:00 local).
-    private val WHATSAPP = Regex("""^(?:IMG|VID)-(\d{4})(\d{2})(\d{2})-WA\d+(?:\.[A-Za-z0-9]+)?$""")
+    /** Unix seconds for a filename in an IANA zone id, or 0 when it carries no date. */
+    fun interface FilenameParser {
+        fun parse(displayName: String, tzId: String): Long
+    }
 
-    // Screenshot_20260817-153045.png, Screenshot_20260817-153045_Chrome.png
-    private val SCREENSHOT_COMPACT =
-        Regex("""^Screenshot_(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:[_.].*)?$""")
-
-    // Screenshot_2026-08-17-15-30-45.png, Screenshot_2026-08-17-15-30-45-123_com.app.png
-    private val SCREENSHOT_DASHED =
-        Regex("""^Screenshot_(\d{4})-(\d{2})-(\d{2})-(\d{2})-(\d{2})-(\d{2})(?:-\d+)?(?:[_.].*)?$""")
+    /**
+     * The shared Go parser (`core/capturetime`, via the gomobile binding), so
+     * Android and iOS agree. JVM unit tests have no native library; there the
+     * call degrades to "no filename date" and tests can set their own parser.
+     */
+    @Volatile
+    var filenameParser: FilenameParser = FilenameParser { name, tz ->
+        try {
+            Branchdam.bindingCaptureTimeFromFilename(name, tz)
+        } catch (_: LinkageError) {
+            0L
+        }
+    }
 
     /** Unix seconds parsed from [displayName] in [zone], or null if the name carries no date. */
-    fun fromFilename(displayName: String, zone: ZoneId = ZoneId.systemDefault()): Long? {
-        WHATSAPP.matchEntire(displayName)?.let { m ->
-            val (y, mo, d) = m.destructured
-            return toUnix(zone, y, mo, d, "12", "00", "00")
-        }
-        val m = SCREENSHOT_COMPACT.matchEntire(displayName) ?: SCREENSHOT_DASHED.matchEntire(displayName)
-            ?: return null
-        val (y, mo, d, h, mi, s) = m.destructured
-        return toUnix(zone, y, mo, d, h, mi, s)
-    }
+    fun fromFilename(displayName: String, zone: ZoneId = ZoneId.systemDefault()): Long? =
+        filenameParser.parse(displayName, zone.id).takeIf { it != 0L }
 
     /**
      * Capture time in unix seconds: `DATE_TAKEN`, else the filename date, else
@@ -51,14 +49,4 @@ object CaptureTime {
         if (dateModifiedUnix > 0L) return dateModifiedUnix
         return 0L
     }
-
-    private fun toUnix(zone: ZoneId, y: String, mo: String, d: String, h: String, mi: String, s: String): Long? =
-        try {
-            // LocalDate.of validates the day against the month; LocalDateTime validates the time.
-            val date = LocalDate.of(y.toInt(), mo.toInt(), d.toInt())
-            LocalDateTime.of(date, java.time.LocalTime.of(h.toInt(), mi.toInt(), s.toInt()))
-                .atZone(zone).toEpochSecond()
-        } catch (_: DateTimeException) {
-            null
-        }
 }

@@ -1,5 +1,6 @@
 package com.branchdam.mobile
 
+import com.branchdam.mobile.observer.CaptureTime
 import android.content.ContentResolver
 import android.content.Context
 import android.content.pm.PackageManager
@@ -303,24 +304,33 @@ class UploadStagingTest {
 
     @Test
     fun aPhotoWithoutDateTakenIsEnqueuedWithItsFilenameDate() {
-        val context = mediaStoreContext(sizeBytes = 1L, modifiedUnix = 1L)
-        val item = imageItem(7L, displayName = "IMG-20260817-WA0002.jpg").copy(dateAddedUnix = 1_797_000_000L)
-        var capturedAt: Long? = null
+        // The JVM has no native core: stand in for the Go parser (tested in core/capturetime).
+        val originalParser = CaptureTime.filenameParser
+        CaptureTime.filenameParser = CaptureTime.FilenameParser { name, _ ->
+            if (name == "IMG-20260817-WA0002.jpg") 1_786_968_000L else 0L // 2026-08-17 12:00 UTC
+        }
+        try {
+            val context = mediaStoreContext(sizeBytes = 1L, modifiedUnix = 1L)
+            val item = imageItem(7L, displayName = "IMG-20260817-WA0002.jpg").copy(dateAddedUnix = 1_797_000_000L)
+            var capturedAt: Long? = null
 
-        UploadStaging.enqueue(
-            context = context,
-            item = item,
-            resolvePath = { _, _ -> UploadPath("/data/user/0/app/upload_staging/7_a.jpg", isOriginal = true) },
-            enqueueMedia = { _, _, taken, _, _ ->
-                capturedAt = taken
-                1L
-            },
-        )
+            UploadStaging.enqueue(
+                context = context,
+                item = item,
+                resolvePath = { _, _ -> UploadPath("/data/user/0/app/upload_staging/7_a.jpg", isOriginal = true) },
+                enqueueMedia = { _, _, taken, _, _ ->
+                    capturedAt = taken
+                    1L
+                },
+            )
 
-        // 12:00 local on 2026-08-17: within a day of UTC noon whatever the zone.
-        val utcNoon = java.time.LocalDateTime.of(2026, 8, 17, 12, 0).toEpochSecond(java.time.ZoneOffset.UTC)
-        assertTrue("got $capturedAt", kotlin.math.abs(capturedAt!! - utcNoon) <= 14 * 3600L)
-        assertEquals(item.captureUnix, capturedAt)
+            // 12:00 local on 2026-08-17: within a day of UTC noon whatever the zone.
+            val utcNoon = java.time.LocalDateTime.of(2026, 8, 17, 12, 0).toEpochSecond(java.time.ZoneOffset.UTC)
+            assertTrue("got $capturedAt", kotlin.math.abs(capturedAt!! - utcNoon) <= 14 * 3600L)
+            assertEquals(item.captureUnix, capturedAt)
+        } finally {
+            CaptureTime.filenameParser = originalParser
+        }
     }
 
     @Test

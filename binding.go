@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/s3ntin3l8/branchdam-mobile/core/capturetime"
 	"strings"
 	"sync"
 	"time"
@@ -936,4 +937,21 @@ func BindingIsImportSuppressed(localID string) (bool, error) {
 	}
 	defer release()
 	return e.IsImportSuppressed(localID)
+}
+
+// BindingCaptureTimeFromFilename returns the capture time in unix seconds
+// encoded in a media filename (WhatsApp IMG|VID-YYYYMMDD-WAnnnn at 12:00,
+// Screenshot_ stamps), read in the IANA zone tzID (e.g. "Europe/Berlin").
+// It needs no open engine. It returns 0 when the name carries no valid date
+// or tzID is unknown, so the shell falls back to its next date source.
+func BindingCaptureTimeFromFilename(displayName, tzID string) int64 {
+	loc, err := time.LoadLocation(tzID)
+	if err != nil || tzID == "" {
+		return 0
+	}
+	unix, ok := capturetime.FromFilename(displayName, loc)
+	if !ok {
+		return 0
+	}
+	return unix
 }

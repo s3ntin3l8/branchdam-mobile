@@ -698,6 +698,19 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         #endif
     }
 
+    /// Fallback capture time (unix seconds) parsed from a media filename by the
+    /// shared Go parser (`core/capturetime`, same one Android uses), read in the
+    /// device's current zone. Nil when the name carries no date. Needs no open
+    /// engine, so it is safe to call before `initialize`.
+    static func captureUnix(fromFilename filename: String, timeZone: TimeZone = .current) -> Int64? {
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        let unix = BranchdamBindingCaptureTimeFromFilename(filename, timeZone.identifier)
+        return unix == 0 ? nil : unix
+        #else
+        return nil
+        #endif
+    }
+
     /// The reclaim baseline the core records with an item's BLAKE3 and
     /// re-verifies before a Safe-Space reclaim deletes it (#229): the
     /// PHAsset's modificationDate as unix seconds, or its creationDate when

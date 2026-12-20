@@ -2,8 +2,10 @@ package com.branchdam.mobile
 
 import com.branchdam.mobile.observer.CaptureTime
 import com.branchdam.mobile.observer.MediaItem
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Before
 import org.junit.Test
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -14,38 +16,27 @@ class CaptureTimeTest {
     private fun at(y: Int, mo: Int, d: Int, h: Int = 12, mi: Int = 0, s: Int = 0): Long =
         LocalDateTime.of(y, mo, d, h, mi, s).atZone(zone).toEpochSecond()
 
-    @Test
-    fun parsesDatesFromKnownFilenames() {
-        val cases = mapOf(
-            "IMG-20260817-WA0002.jpg" to at(2026, 8, 17),
-            "VID-20260817-WA0001.mp4" to at(2026, 8, 17),
-            "IMG-20260817-WA0002" to at(2026, 8, 17),
-            "Screenshot_20260817-153045.png" to at(2026, 8, 17, 15, 30, 45),
-            "Screenshot_20260817-153045_Chrome.png" to at(2026, 8, 17, 15, 30, 45),
-            "Screenshot_2026-08-17-15-30-45.png" to at(2026, 8, 17, 15, 30, 45),
-            "Screenshot_2026-08-17-15-30-45-123_com.android.chrome.jpg" to at(2026, 8, 17, 15, 30, 45),
-        )
-        for ((name, expected) in cases) assertEquals(name, expected, CaptureTime.fromFilename(name, zone))
+    // The filename grammar itself is tested in Go (core/capturetime); the JVM
+    // has no native library, so these tests stand in a fake parser.
+    private val original = CaptureTime.filenameParser
+
+    @Before
+    fun stubParser() {
+        CaptureTime.filenameParser = CaptureTime.FilenameParser { name, tz ->
+            assertEquals(zone.id, tz)
+            if (name == "IMG-20260817-WA0002.jpg") at(2026, 8, 17) else 0L
+        }
+    }
+
+    @After
+    fun restoreParser() {
+        CaptureTime.filenameParser = original
     }
 
     @Test
-    fun rejectsNamesThatCarryNoUsableDate() {
-        val names = listOf(
-            "",
-            "IMG_20260817_153045.jpg", // camera-style: not one of the supported shapes
-            "PXL_20260817_153045123.jpg",
-            "IMG-20260817.jpg", // no WA suffix
-            "IMG-20260817-WA.jpg", // no sequence number
-            "IMG-20261317-WA0002.jpg", // month 13
-            "IMG-20260230-WA0002.jpg", // Feb 30
-            "VID-00000000-WA0001.mp4",
-            "Screenshot_20260817-256099.png", // time out of range
-            "Screenshot_2026-08-17.png",
-            "xIMG-20260817-WA0002.jpg",
-            "IMG-20260817-WA0002.jpg.bak.zip/evil",
-            "photo.jpg",
-        )
-        for (name in names) assertNull(name, CaptureTime.fromFilename(name, zone))
+    fun fromFilenamePassesTheZoneAndMapsZeroToNull() {
+        assertEquals(at(2026, 8, 17), CaptureTime.fromFilename("IMG-20260817-WA0002.jpg", zone))
+        assertNull(CaptureTime.fromFilename("photo.jpg", zone))
     }
 
     @Test
