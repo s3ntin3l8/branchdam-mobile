@@ -105,6 +105,8 @@ var contractNotUsed = map[string]string{
 	"rebase_response":            "the app never rebases",
 	"resolve_snapshot_request":   "DaVinci Resolve snapshots are workstation-only",
 	"resolve_snapshot_response":  "DaVinci Resolve snapshots are workstation-only",
+	"catalog_snapshot_request":   "the app never calls POST /api/v1/agent/catalog-snapshot",
+	"catalog_snapshot_response":  "the app never calls POST /api/v1/agent/catalog-snapshot",
 	"source_status_query":        "the app never calls GET /api/v1/agent/source-status",
 	"source_status_response":     "the app never calls GET /api/v1/agent/source-status",
 	"event_node_created":         "the app registers nodes by upload, not EVENT_NODE_CREATED",
