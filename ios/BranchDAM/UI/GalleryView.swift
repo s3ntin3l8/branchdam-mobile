@@ -535,16 +535,7 @@ public class GalleryViewModel: ObservableObject {
     nonisolated static func effectiveServerState(id: String, states: [String: String]) -> String {
         let ids = uploadLocalIDs(forAssetID: id)
         if ids.contains(where: { states[$0] == "trashed" }) { return "trashed" }
-        let versionPrefix = AssetResourcePlan.editVersionPrefix(assetID: id)
-        if states.contains(where: { $0.value == "trashed" && $0.key.hasPrefix(versionPrefix) }) { return "trashed" }
         return states[id] ?? ""
-    }
-
-    /// `uploadLocalIDs` plus the versioned edit renditions ("<id>/edit/<hash>")
-    /// the server has a state for.
-    nonisolated static func reuploadLocalIDs(forAssetID id: String, states: [String: String]) -> [String] {
-        let prefix = AssetResourcePlan.editVersionPrefix(assetID: id)
-        return uploadLocalIDs(forAssetID: id) + states.keys.filter { $0.hasPrefix(prefix) }.sorted()
     }
 
     /// Selected items that upload without asking.
@@ -576,11 +567,10 @@ public class GalleryViewModel: ObservableObject {
             // Tell the core first, so the enqueue re-queues the completed row
             // and sends the bytes instead of answering from it.
             if !trashedAssetIDs.isEmpty {
-                let states = await BranchDamCoreBridge.shared.getServerStatesAsync()
-                let ids = trashedAssetIDs.flatMap { Self.reuploadLocalIDs(forAssetID: $0, states: states) }
+                let ids = trashedAssetIDs.flatMap { Self.uploadLocalIDs(forAssetID: $0) }
                 await BranchDamCoreBridge.shared.requestReuploadAsync(localIDs: ids)
             }
-            let enqueuedCount = await AppleCameraRollImportNotifier.shared.importAssets(requests, forceReupload: !trashedAssetIDs.isEmpty)
+            let enqueuedCount = await AppleCameraRollImportNotifier.shared.importAssets(requests, forceReupload: Set(trashedAssetIDs))
 
             if enqueuedCount > 0 {
                 BackgroundSyncManager.shared.triggerImmediateSync()

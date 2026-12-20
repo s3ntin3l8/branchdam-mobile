@@ -516,13 +516,13 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
     /// Imports [items] a chunk at a time; [completion] (on `queue`) gets
     /// how many of them are in the upload queue afterwards (newly queued
     /// or already there). Call on `queue`.
-    private func importItems(_ items: [PendingImportItem], force: Bool = false, completion: @escaping @Sendable (Int) -> Void) {
+    private func importItems(_ items: [PendingImportItem], force: Set<String> = [], completion: @escaping @Sendable (Int) -> Void) {
         importChunk(items[...], force: force, queuedSoFar: 0, completion: completion)
     }
 
     private func importChunk(
         _ remaining: ArraySlice<PendingImportItem>,
-        force: Bool,
+        force: Set<String>,
         queuedSoFar: Int,
         completion: @escaping @Sendable (Int) -> Void
     ) {
@@ -536,7 +536,7 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
         let counter = QueuedCounter()
         for item in chunk {
             group.enter()
-            importItem(item, force: force) { result in
+            importItem(item, force: force.contains(item.localId)) { result in
                 if result != .failed { counter.increment() }
                 group.leave()
             }
@@ -609,8 +609,9 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
     /// stage-then-queue path as the import notification (never a "ph://"
     /// path the engine can't read). Returns how many are in the upload
     /// queue afterwards, newly or already (a FAILED upload counts once it
-    /// has been re-queued).
-    public func importAssets(_ items: [PendingImportItem], forceReupload: Bool = false) async -> Int {
+    /// has been re-queued). `forceReupload` names the assets (by local ID)
+    /// whose completed rows are re-staged and re-queued; others are untouched.
+    public func importAssets(_ items: [PendingImportItem], forceReupload: Set<String> = []) async -> Int {
         await withCheckedContinuation { continuation in
             queue.async {
                 self.importItems(items, force: forceReupload) { queued in

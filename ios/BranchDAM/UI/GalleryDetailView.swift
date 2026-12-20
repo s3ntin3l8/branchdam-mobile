@@ -330,15 +330,14 @@ public struct GalleryDetailView: View {
             // Tell the core first, so the enqueue re-queues the completed row
             // and sends the bytes instead of answering from it.
             if reupload {
-                let states = await BranchDamCoreBridge.shared.getServerStatesAsync()
                 await BranchDamCoreBridge.shared.requestReuploadAsync(
-                    localIDs: GalleryViewModel.reuploadLocalIDs(forAssetID: localID, states: states))
+                    localIDs: GalleryViewModel.uploadLocalIDs(forAssetID: localID))
             }
             // The asset is staged to a real file before it is queued (the
             // engine can't read a "ph://" path), off the main actor.
             let queued = await AppleCameraRollImportNotifier.shared.importAssets([
                 PendingImportItem(localId: localID, filename: filename, capturedAtUnix: unix, createdAtUnix: 0)
-            ], forceReupload: reupload)
+            ], forceReupload: reupload ? [localID] : [])
 
             BackgroundSyncManager.shared.triggerImmediateSync()
 

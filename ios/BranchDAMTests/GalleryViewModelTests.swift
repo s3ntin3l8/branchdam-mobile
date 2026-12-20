@@ -183,13 +183,9 @@ final class GalleryViewModelTests: XCTestCase {
                        ["a", "a/pairedVideo", "a/alternatePhoto", "a/edit"])
     }
 
-    func testVersionedEditRenditionsCountForTrashedAndReupload() {
-        let hash = String(repeating: "a", count: 64)
-        let states = ["a/edit/\(hash)": "trashed", "ab/edit/\(hash)": "trashed"]
-        XCTAssertEqual(GalleryViewModel.effectiveServerState(id: "a", states: states), "trashed")
-        XCTAssertEqual(GalleryViewModel.effectiveServerState(id: "b", states: states), "")
-        XCTAssertEqual(GalleryViewModel.reuploadLocalIDs(forAssetID: "a", states: states),
-                       GalleryViewModel.uploadLocalIDs(forAssetID: "a") + ["a/edit/\(hash)"])
+    func testHistoricalVersionedEditRowsDoNotDecideTheAssetState() {
+        let states = ["a/edit/\(String(repeating: "a", count: 64))": "trashed"]
+        XCTAssertEqual(GalleryViewModel.effectiveServerState(id: "a", states: states), "")
     }
 
     func testServerStatesCacheKeepsLastGoodMapOnFailure() {
