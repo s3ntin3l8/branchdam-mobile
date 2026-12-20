@@ -109,6 +109,13 @@
 "No Matching Media" = "No Matching Media";
 "No photos or videos match the filters." = "No photos or videos match the filters.";
 "Backup failed" = "Backup failed";
+"Day" = "Day";
+"Month" = "Month";
+"Group by" = "Group by";
+"Today" = "Today";
+"Yesterday" = "Yesterday";
+"Unknown date" = "Unknown date";
+"Date scrubber" = "Date scrubber";
 
 /* Gallery detail */
 "Asset Details" = "Asset Details";
