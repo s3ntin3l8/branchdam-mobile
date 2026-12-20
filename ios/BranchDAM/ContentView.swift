@@ -50,8 +50,8 @@ public struct ContentView: View {
     @State private var selectedTab: Int
     @State private var limitedBannerDismissed = false
 
-    public init(initialTab: Int = AppTab.lineage.rawValue) {
-        _selectedTab = State(initialValue: initialTab)
+    public init(initialTab: AppTab = .lineage) {
+        _selectedTab = State(initialValue: initialTab.rawValue)
     }
 
     public var body: some View {
