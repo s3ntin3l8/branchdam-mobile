@@ -117,7 +117,8 @@ final class ImportNotificationDelegateTests: XCTestCase {
 
         XCTAssertTrue(routed)
         waitForRunningTime(for: [finished], timeout: 15.0)
-        waitForRunningTime(for: [switched], timeout: 0.2)
+        // Inverted expectations are not supported by waitForRunningTime(for:).
+        wait(for: [switched], timeout: 0.2)
         XCTAssertNil(nav.pendingTab)
     }
 
