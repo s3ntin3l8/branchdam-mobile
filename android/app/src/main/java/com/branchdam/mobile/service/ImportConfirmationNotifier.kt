@@ -10,6 +10,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.branchdam.mobile.BranchDamKeys
 import com.branchdam.mobile.EngineHolder
+import com.branchdam.mobile.MainActivity
 import com.branchdam.mobile.PendingImport
 import com.branchdam.mobile.R
 import com.branchdam.mobile.observer.LineageEnqueuer
@@ -17,6 +18,7 @@ import com.branchdam.mobile.observer.MediaItem
 import com.branchdam.mobile.observer.UploadEnqueuer
 import com.branchdam.mobile.observer.UploadStaging
 import com.branchdam.mobile.receiver.ImportConfirmationReceiver
+import com.branchdam.mobile.ui.navigation.Screen
 
 /**
  * The "new photos detected" confirmation flow for when auto-import is off.
@@ -123,6 +125,12 @@ object ImportConfirmationNotifier {
 
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
+        val contentPending = PendingIntent.getActivity(
+            context,
+            NOTIFICATION_ID,
+            MainActivity.openRouteIntent(context, Screen.Sync.route),
+            flags,
+        )
         val importPending = PendingIntent.getBroadcast(context, 101, actionIntent(ACTION_IMPORT_NOW), flags)
         val laterPending = PendingIntent.getBroadcast(context, 102, actionIntent(ACTION_LATER), flags)
         val skipPending = PendingIntent.getBroadcast(context, 103, actionIntent(ACTION_SKIP), flags)
@@ -136,6 +144,7 @@ object ImportConfirmationNotifier {
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
+            .setContentIntent(contentPending)
             .addAction(
                 android.R.drawable.ic_menu_upload,
                 context.getString(R.string.import_notification_import_now),

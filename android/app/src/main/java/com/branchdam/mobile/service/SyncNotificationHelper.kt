@@ -4,12 +4,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.branchdam.mobile.MainActivity
 import com.branchdam.mobile.R
+import com.branchdam.mobile.ui.navigation.Screen
 
 object SyncNotificationHelper {
 
@@ -43,9 +43,7 @@ object SyncNotificationHelper {
     fun buildNotification(context: Context): android.app.Notification {
         ensureChannel(context)
 
-        val contentIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
+        val contentIntent = MainActivity.openRouteIntent(context, Screen.Sync.route)
         val pending = PendingIntent.getActivity(
             context,
             NOTIFICATION_ID,
@@ -88,9 +86,7 @@ object SyncNotificationHelper {
                 )
             )
         }
-        val contentIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
+        val contentIntent = MainActivity.openRouteIntent(context, Screen.Connection.route)
         val pending = PendingIntent.getActivity(
             context,
             REPAIR_NOTIFICATION_ID,

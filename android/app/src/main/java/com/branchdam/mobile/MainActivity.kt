@@ -1,5 +1,7 @@
 package com.branchdam.mobile
 
+import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -29,8 +31,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.view.WindowCompat
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.branchdam.mobile.otg.OtgIngestManager
 import com.branchdam.mobile.otg.OtgState
 import com.branchdam.mobile.ui.OtgCardAccessDialog
@@ -93,13 +97,73 @@ internal fun DrivePermissionFlow(
     }
 }
 
+internal val ALLOWED_OPEN_ROUTES: Set<String> = setOf(
+    Screen.Sync.route,
+    Screen.Connection.route,
+)
+
+internal fun allowedOpenRoute(route: String?): String? =
+    route?.takeIf { it in ALLOWED_OPEN_ROUTES }
+
+internal fun navigateFromTopLevel(navController: NavHostController, route: String) {
+    navController.navigate(route) {
+        popUpTo(navController.graph.startDestinationId) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
+internal fun takeOpenRouteExtra(source: Intent?): String? {
+    val route = source?.getStringExtra(MainActivity.EXTRA_OPEN_ROUTE) ?: return null
+    source.removeExtra(MainActivity.EXTRA_OPEN_ROUTE)
+    return allowedOpenRoute(route)
+}
+
+internal fun handleOpenRoute(
+    route: String?,
+    isOnboardingCompleted: Boolean,
+    navigate: (String) -> Unit,
+): Boolean {
+    if (!isOnboardingCompleted) return false
+    val target = allowedOpenRoute(route) ?: return false
+    navigate(target)
+    return true
+}
+
 class MainActivity : ComponentActivity() {
+
+    companion object {
+        const val EXTRA_OPEN_ROUTE = "com.branchdam.mobile.extra.OPEN_ROUTE"
+
+        fun openRouteIntent(context: Context, route: String): Intent =
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_OPEN_ROUTE, route)
+            }
+    }
+
+    private val pendingRoute = MutableStateFlow<String?>(null)
+
+    private fun consumeOpenRoute(source: Intent?) {
+        val route = takeOpenRouteExtra(source) ?: return
+        pendingRoute.value = route
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeOpenRoute(intent)
+    }
 
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+
+        consumeOpenRoute(intent)
 
         val otgManager = OtgIngestManager.getInstance(this)
 
@@ -206,6 +270,7 @@ class MainActivity : ComponentActivity() {
                 val navController = rememberNavController()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = navBackStackEntry?.destination?.route
+                val routeToOpen by pendingRoute.collectAsState()
 
                 Surface(modifier = Modifier.fillMaxSize()) {
                     NavigationSuiteScaffold(
@@ -215,11 +280,7 @@ class MainActivity : ComponentActivity() {
                             if (route == Screen.Settings.route) {
                                 settingsViewModel.triggerNavigationReset()
                             }
-                            navController.navigate(route) {
-                                popUpTo(navController.graph.startDestinationId) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
+                            navigateFromTopLevel(navController, route)
                         }
                     ) {
                         AppNavGraph(
@@ -235,6 +296,16 @@ class MainActivity : ComponentActivity() {
                             },
                             onboardingAccess = onboardingAccess(mediaAccess, permissionBatch),
                             onRequestPermissions = permissionFlow::start
+                        )
+                    }
+
+                    LaunchedEffect(routeToOpen, isOnboardingCompleted) {
+                        val route = routeToOpen ?: return@LaunchedEffect
+                        pendingRoute.value = null
+                        handleOpenRoute(
+                            route = route,
+                            isOnboardingCompleted = isOnboardingCompleted,
+                            navigate = { target -> navigateFromTopLevel(navController, target) },
                         )
                     }
 
