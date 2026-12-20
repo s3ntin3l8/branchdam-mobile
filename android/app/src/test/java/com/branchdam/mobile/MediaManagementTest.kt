@@ -1,5 +1,6 @@
 package com.branchdam.mobile
 
+import android.content.Context
 import android.content.SharedPreferences
 import com.branchdam.mobile.triage.MediaManagement
 import org.junit.Assert.assertEquals
@@ -21,12 +22,13 @@ class MediaManagementTest {
 
     @Test
     fun canManageIsFalseBelowApi31WithoutCallingChecker() {
+        val context: Context = mock()
         var called = false
-        val result30 = MediaManagement.canManageFor(sdkInt = 30) {
+        val result30 = MediaManagement.canManage(context = context, sdkInt = 30) {
             called = true
             true
         }
-        val result28 = MediaManagement.canManageFor(sdkInt = 28) {
+        val result28 = MediaManagement.canManage(context = context, sdkInt = 28) {
             called = true
             true
         }
@@ -38,9 +40,10 @@ class MediaManagementTest {
 
     @Test
     fun canManageDelegatesToCheckerOnApi31AndAbove() {
-        assertTrue(MediaManagement.canManageFor(sdkInt = 31) { true })
-        assertFalse(MediaManagement.canManageFor(sdkInt = 31) { false })
-        assertTrue(MediaManagement.canManageFor(sdkInt = 35) { true })
+        val context: Context = mock()
+        assertTrue(MediaManagement.canManage(context = context, sdkInt = 31) { true })
+        assertFalse(MediaManagement.canManage(context = context, sdkInt = 31) { false })
+        assertTrue(MediaManagement.canManage(context = context, sdkInt = 35) { true })
     }
 
     @Test
