@@ -198,7 +198,8 @@ object UploadStaging {
      *
      * All operations are synchronized so concurrent staging tasks cannot oversubscribe
      * the budget. Use [tryReserve] before starting a copy and [releaseReservation] if
-     * the copy fails.
+     * the copy or enqueue fails. Once [tryReserve] returns true the bytes are already
+     * counted, so callers must not call [recordStaged] as well or they double-count.
      */
     internal class PassBudget(
         private val context: Context,

@@ -290,19 +290,36 @@ internal object MediaIntakeScanner {
         passBudget: UploadStaging.PassBudget?,
     ): NewMediaIntake.Outcome {
         if (autoImport) {
-            val hasRoom = hasStagingBudget?.invoke(item) ?: passBudget?.hasRoom(item.sizeBytes) ?: true
-            if (!hasRoom) {
-                return NewMediaIntake.Outcome.BUDGET_EXHAUSTED
+            val reservedBytes = if (hasStagingBudget != null) {
+                if (!hasStagingBudget(item)) {
+                    return NewMediaIntake.Outcome.BUDGET_EXHAUSTED
+                }
+                null
+            } else if (passBudget != null) {
+                if (!passBudget.tryReserve(item.sizeBytes)) {
+                    return NewMediaIntake.Outcome.BUDGET_EXHAUSTED
+                }
+                item.sizeBytes
+            } else {
+                null
             }
-            val queueId = enqueue(item)
+            val queueId = try {
+                enqueue(item)
+            } catch (e: Throwable) {
+                if (reservedBytes != null) {
+                    passBudget?.releaseReservation(reservedBytes)
+                }
+                throw e
+            }
             if (queueId > 0L) {
-                if (item.sizeBytes > 0L) {
-                    passBudget?.recordStaged(item.sizeBytes)
-                } else {
+                if (reservedBytes != null && reservedBytes <= 0L) {
                     // Some providers report SIZE=0; re-measure actual staged bytes so the cap holds.
                     passBudget?.refreshAndCheckRoom(0L)
                 }
                 return NewMediaIntake.Outcome.ENQUEUED
+            }
+            if (reservedBytes != null) {
+                passBudget?.releaseReservation(reservedBytes)
             }
             val stillHasRoom = hasStagingBudget?.invoke(item)
                 ?: passBudget?.refreshAndCheckRoom(item.sizeBytes)

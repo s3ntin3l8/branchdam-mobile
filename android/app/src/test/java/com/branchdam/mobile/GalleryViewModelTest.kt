@@ -2095,18 +2095,22 @@ class GalleryViewModelTest {
                 true
             }
 
-            val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+            val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+            val store = androidx.lifecycle.ViewModelStore()
+            val provider = androidx.lifecycle.ViewModelProvider(
+                store,
+                androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.getInstance(app),
+            )
+            val viewModel = provider[GalleryViewModel::class.java]
             val items = listOf(galleryItem(1L), galleryItem(2L))
             viewModel.setItemsForTesting(items)
             items.forEach { viewModel.toggleSelection(it.mediaItem.id) }
 
             var callbackCount = -1
-            viewModel.uploadSelectedItems(ApplicationProvider.getApplicationContext()) { callbackCount = it }
+            viewModel.uploadSelectedItems(app) { callbackCount = it }
             runCurrent()
 
-            val clearMethod = androidx.lifecycle.ViewModel::class.java.getDeclaredMethod("onCleared")
-            clearMethod.isAccessible = true
-            clearMethod.invoke(viewModel)
+            store.clear()
 
             gate.complete(Unit)
             advanceUntilIdle()

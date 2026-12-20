@@ -37,7 +37,6 @@ import com.branchdam.mobile.lineage.MotionPhotoIndex
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -455,18 +454,29 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
      */
     val pendingRemovals: StateFlow<List<PendingRemovalItem>> = _pendingRemovals.asStateFlow()
 
+    private val uploadBatchLock = Any()
+    private var activeUploadBatchId = 0L
+
     private val _uploadBatchProgress = MutableStateFlow<UploadBatchProgress?>(null)
     val uploadBatchProgress: StateFlow<UploadBatchProgress?> = _uploadBatchProgress.asStateFlow()
 
     /** Dismisses a completed upload batch progress message so it is not replayed. */
     fun clearUploadBatchProgress() {
-        _uploadBatchProgress.value = null
+        synchronized(uploadBatchLock) {
+            if (_uploadBatchProgress.value?.isDone == true) {
+                _uploadBatchProgress.value = null
+            }
+        }
+    }
+
+    private val fallbackUploadScope: CoroutineScope by lazy {
+        CoroutineScope(SupervisorJob() + ioDispatcher)
     }
 
     private val uploadScope: CoroutineScope
         get() = appScope
             ?: (getApplication<Application>() as? BranchDamApplication)?.appScope
-            ?: CoroutineScope(SupervisorJob() + ioDispatcher)
+            ?: fallbackUploadScope
 
     init {
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
@@ -795,25 +805,28 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 } else item
             }
         }
-        _uploadBatchProgress.value = UploadBatchProgress(
-            completed = 0,
-            total = total,
-            succeeded = 0,
-            failed = 0,
-            isDone = false,
-        )
+        val batchId = synchronized(uploadBatchLock) {
+            val id = ++activeUploadBatchId
+            _uploadBatchProgress.value = UploadBatchProgress(
+                completed = 0,
+                total = total,
+                succeeded = 0,
+                failed = 0,
+                isDone = false,
+            )
+            id
+        }
 
         uploadScope.launch(ioDispatcher) {
-            val gate = Semaphore(UPLOAD_ENQUEUE_CONCURRENCY)
-            val completed = AtomicInteger(0)
-            val succeeded = AtomicInteger(0)
-            val failed = AtomicInteger(0)
+            var completed = 0
+            var succeeded = 0
+            var failed = 0
             val firstSyncTriggered = AtomicBoolean(false)
 
             coroutineScope {
                 itemsToUpload.map { item ->
                     async {
-                        gate.withPermit {
+                        uploadEnqueueGate.withPermit {
                             val reupload = reuploadTrashed && item.isTrashedOnServer
                             val ok = try {
                                 enqueueItemSuspending?.invoke(appContext, item, reupload)
@@ -826,12 +839,10 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                             }
 
                             if (ok) {
-                                succeeded.incrementAndGet()
                                 if (firstSyncTriggered.compareAndSet(false, true)) {
                                     triggerImmediateSync(appContext)
                                 }
                             } else {
-                                failed.incrementAndGet()
                                 val prevStatus = previousStatuses[item.mediaItem.id] ?: item.backupStatus
                                 _items.update { list ->
                                     list.map { cur ->
@@ -842,31 +853,43 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                                 }
                             }
 
-                            val doneCount = completed.incrementAndGet()
-                            _uploadBatchProgress.value = UploadBatchProgress(
-                                completed = doneCount,
-                                total = total,
-                                succeeded = succeeded.get(),
-                                failed = failed.get(),
-                                isDone = false,
-                            )
+                            synchronized(uploadBatchLock) {
+                                if (ok) {
+                                    succeeded++
+                                } else {
+                                    failed++
+                                }
+                                completed++
+                                if (batchId == activeUploadBatchId) {
+                                    _uploadBatchProgress.value = UploadBatchProgress(
+                                        completed = completed,
+                                        total = total,
+                                        succeeded = succeeded,
+                                        failed = failed,
+                                        isDone = false,
+                                    )
+                                }
+                            }
                         }
                     }
                 }.awaitAll()
             }
 
-            val successCount = succeeded.get()
-            val failCount = failed.get()
+            val (successCount, failCount) = synchronized(uploadBatchLock) { succeeded to failed }
             if (successCount > 0) {
                 triggerImmediateSync(appContext)
             }
-            _uploadBatchProgress.value = UploadBatchProgress(
-                completed = total,
-                total = total,
-                succeeded = successCount,
-                failed = failCount,
-                isDone = true,
-            )
+            synchronized(uploadBatchLock) {
+                if (batchId == activeUploadBatchId) {
+                    _uploadBatchProgress.value = UploadBatchProgress(
+                        completed = total,
+                        total = total,
+                        succeeded = successCount,
+                        failed = failCount,
+                        isDone = true,
+                    )
+                }
+            }
             withContext(Dispatchers.Main) {
                 onComplete(successCount)
             }
@@ -1432,6 +1455,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         private const val MOTION_SCAN_CONCURRENCY = 2
         private const val MOTION_PUBLISH_BATCH = 96
         private const val UPLOAD_ENQUEUE_CONCURRENCY = 3
+        private val uploadEnqueueGate = Semaphore(UPLOAD_ENQUEUE_CONCURRENCY)
 
         @androidx.annotation.VisibleForTesting
         internal var appScope: CoroutineScope? = null
