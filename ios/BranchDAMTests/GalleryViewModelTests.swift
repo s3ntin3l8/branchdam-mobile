@@ -62,10 +62,11 @@ final class GalleryViewModelTests: XCTestCase {
 
     private func item(_ id: String, status: String = "NOT_ENQUEUED", lineage: String = "Unpaired",
                       isRaw: Bool = false, isVideo: Bool = false, isFavorite: Bool = false,
-                      isLivePhoto: Bool = false, date: Date? = nil) -> GalleryItem {
+                      isLivePhoto: Bool = false, date: Date? = nil, serverState: String = "") -> GalleryItem {
         GalleryItem(id: id, asset: PHAsset(), lineageStatus: lineage, isRaw: isRaw,
                     isOffloaded: status == "OFFLOADED", backupStatus: status,
-                    isVideo: isVideo, isFavorite: isFavorite, isLivePhoto: isLivePhoto, creationDate: date)
+                    isVideo: isVideo, isFavorite: isFavorite, isLivePhoto: isLivePhoto, creationDate: date,
+                    serverState: serverState)
     }
 
     private var filterFixture: [GalleryItem] {
@@ -127,6 +128,59 @@ final class GalleryViewModelTests: XCTestCase {
 
     func testBackedUpFilter() {
         XCTAssertEqual(filtered(GalleryFilters(statuses: [.backedUp])), ["favorite", "jpeg"])
+    }
+
+    // MARK: - Trashed on server
+
+    func testUploadedThenTrashedShowsTrashedInsteadOfBackedUp() {
+        let trashed = item("t", status: "COMPLETED", serverState: "trashed")
+        XCTAssertTrue(trashed.isTrashedOnServer)
+        XCTAssertFalse(trashed.isBackedUp)
+        let live = item("l", status: "COMPLETED", serverState: "live")
+        XCTAssertFalse(live.isTrashedOnServer)
+        XCTAssertTrue(live.isBackedUp)
+        // Never asked: reads as backed up, as before.
+        XCTAssertTrue(item("u", status: "COMPLETED").isBackedUp)
+        // An item that is not uploaded is never "trashed on server".
+        XCTAssertFalse(item("n", status: "NOT_ENQUEUED", serverState: "trashed").isTrashedOnServer)
+    }
+
+    func testTrashedItemsMatchTheirOwnFilterNotBackedUp() {
+        let items = [item("t", status: "COMPLETED", serverState: "trashed"),
+                     item("b", status: "COMPLETED", serverState: "live")]
+        var backedUp = GalleryFilters()
+        backedUp.statuses = [.backedUp]
+        XCTAssertEqual(GalleryViewModel.applyFilters(items, backedUp).map(\.id), ["b"])
+        var trashed = GalleryFilters()
+        trashed.statuses = [.trashedOnServer]
+        XCTAssertEqual(GalleryViewModel.applyFilters(items, trashed).map(\.id), ["t"])
+    }
+
+    func testUploadSkipsTrashedItemsUnlessConfirmed() {
+        let items = [item("new"), item("done", status: "COMPLETED", serverState: "live"),
+                     item("trashed", status: "COMPLETED", serverState: "trashed")]
+        XCTAssertEqual(GalleryViewModel.uploadTargets(items, includeTrashed: false).map(\.id), ["new"])
+        XCTAssertEqual(GalleryViewModel.uploadTargets(items, includeTrashed: true).map(\.id), ["new", "trashed"])
+    }
+
+    func testRestoredItemIsBackedUpAgainAndNotOffered() {
+        let before = item("a", status: "COMPLETED", serverState: "trashed")
+        let restored = item("a", status: "COMPLETED", serverState: "live")
+        XCTAssertNotEqual(before, restored)
+        XCTAssertTrue(restored.isBackedUp)
+        XCTAssertFalse(restored.isTrashedOnServer)
+        XCTAssertTrue(GalleryViewModel.uploadTargets([restored], includeTrashed: true).isEmpty)
+    }
+
+    func testEffectiveServerStateReadsCompanionsAndMissingAsUnknown() {
+        XCTAssertEqual(GalleryViewModel.effectiveServerState(id: "a", states: ["a": "live"]), "live")
+        XCTAssertEqual(GalleryViewModel.effectiveServerState(id: "a", states: ["a": "live", "a/alternatePhoto": "trashed"]), "trashed")
+        XCTAssertEqual(GalleryViewModel.effectiveServerState(id: "a", states: [:]), "")
+    }
+
+    func testReuploadCoversTheAssetAndItsCompanions() {
+        XCTAssertEqual(GalleryViewModel.uploadLocalIDs(forAssetID: "a"),
+                       ["a", "a/pairedVideo", "a/alternatePhoto", "a/edit"])
     }
 
     func testCloudOnlyFilter() {

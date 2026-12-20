@@ -16,11 +16,17 @@ public struct GalleryItem: Identifiable, Hashable, Equatable, Sendable {
     public let isLivePhoto: Bool
     public let creationDate: Date?
 
-    public var isBackedUp: Bool { backupStatus == "COMPLETED" || isOffloaded }
+    /// What the server last said about the item's node: "live", "trashed",
+    /// "missing", or "" when it was never asked (or the state could not be read).
+    public let serverState: String
+
+    /// Uploaded, then trashed in branchDAM: it no longer reads as backed up.
+    public var isTrashedOnServer: Bool { serverState == "trashed" && backupStatus == "COMPLETED" }
+    public var isBackedUp: Bool { (backupStatus == "COMPLETED" && !isTrashedOnServer) || isOffloaded }
     fileprivate var hasResourceMetadata: Bool { !lineageStatus.isEmpty }
     public var isPendingUpload: Bool { backupStatus == "PENDING" || backupStatus == "IN_PROGRESS" }
 
-    public init(id: String, asset: PHAsset, lineageStatus: String, isRaw: Bool, isOffloaded: Bool, backupStatus: String, derivativeLocalId: String? = nil, isVideo: Bool, isFavorite: Bool, isLivePhoto: Bool, creationDate: Date?) {
+    public init(id: String, asset: PHAsset, lineageStatus: String, isRaw: Bool, isOffloaded: Bool, backupStatus: String, derivativeLocalId: String? = nil, isVideo: Bool, isFavorite: Bool, isLivePhoto: Bool, creationDate: Date?, serverState: String = "") {
         self.id = id
         self.asset = asset
         self.lineageStatus = lineageStatus
@@ -32,10 +38,11 @@ public struct GalleryItem: Identifiable, Hashable, Equatable, Sendable {
         self.isFavorite = isFavorite
         self.isLivePhoto = isLivePhoto
         self.creationDate = creationDate
+        self.serverState = serverState
     }
 
     public static func == (lhs: GalleryItem, rhs: GalleryItem) -> Bool {
-        lhs.id == rhs.id && lhs.lineageStatus == rhs.lineageStatus && lhs.isOffloaded == rhs.isOffloaded && lhs.backupStatus == rhs.backupStatus && lhs.derivativeLocalId == rhs.derivativeLocalId && lhs.isVideo == rhs.isVideo && lhs.isFavorite == rhs.isFavorite && lhs.isLivePhoto == rhs.isLivePhoto && lhs.creationDate == rhs.creationDate
+        lhs.id == rhs.id && lhs.lineageStatus == rhs.lineageStatus && lhs.isOffloaded == rhs.isOffloaded && lhs.backupStatus == rhs.backupStatus && lhs.derivativeLocalId == rhs.derivativeLocalId && lhs.isVideo == rhs.isVideo && lhs.isFavorite == rhs.isFavorite && lhs.isLivePhoto == rhs.isLivePhoto && lhs.creationDate == rhs.creationDate && lhs.serverState == rhs.serverState
     }
 
     public func hash(into hasher: inout Hasher) {
@@ -67,7 +74,7 @@ public enum GalleryMediaTypeFilter: String, CaseIterable, Sendable {
 }
 
 public enum GalleryBackupStatusFilter: String, CaseIterable, Sendable {
-    case notBackedUp, uploading, failed, backedUp, cloudOnly
+    case notBackedUp, uploading, failed, backedUp, trashedOnServer, cloudOnly
 
     var title: LocalizedStringKey {
         switch self {
@@ -75,6 +82,7 @@ public enum GalleryBackupStatusFilter: String, CaseIterable, Sendable {
         case .uploading: return "Uploading"
         case .failed: return "Failed"
         case .backedUp: return "Backed up"
+        case .trashedOnServer: return "Trashed on server"
         case .cloudOnly: return "Cloud only"
         }
     }
@@ -86,7 +94,8 @@ public enum GalleryBackupStatusFilter: String, CaseIterable, Sendable {
         case .notBackedUp: return item.backupStatus == "NOT_ENQUEUED"
         case .uploading: return item.isPendingUpload
         case .failed: return item.backupStatus == "FAILED"
-        case .backedUp: return item.backupStatus == "COMPLETED"
+        case .backedUp: return item.backupStatus == "COMPLETED" && !item.isTrashedOnServer
+        case .trashedOnServer: return item.isTrashedOnServer
         case .cloudOnly: return item.backupStatus == "OFFLOADED"
         }
     }
@@ -501,15 +510,46 @@ public class GalleryViewModel: ObservableObject {
         selectedIds.removeAll()
     }
 
-    private var eligibleUploadItems: [GalleryItem] {
-        selectedItems.filter { $0.hasResourceMetadata && !$0.isBackedUp }
+    /// The items an upload of `items` queues. An item trashed on the server
+    /// is left out unless `includeTrashed`: the user answered "Trashed on
+    /// server — upload again?" with yes.
+    nonisolated static func uploadTargets(_ items: [GalleryItem], includeTrashed: Bool) -> [GalleryItem] {
+        items.filter { item in
+            guard item.hasResourceMetadata else { return false }
+            return item.isTrashedOnServer ? includeTrashed : !item.isBackedUp
+        }
     }
 
-    fileprivate var eligibleUploadCount: Int { eligibleUploadItems.count }
+    /// The local IDs one gallery item may be queued under: the asset itself
+    /// and the companions it can have. A companion that was never queued is
+    /// unknown to the core, which ignores it.
+    nonisolated static func uploadLocalIDs(forAssetID id: String) -> [String] {
+        [id,
+         AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id),
+         AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: id),
+         AppleCameraRollImportNotifier.editLocalID(stillLocalID: id)]
+    }
 
-    public func batchUpload() {
-        let targets = eligibleUploadItems
+    /// What the server said about an asset: "trashed" when it or a companion
+    /// is, else the asset's own state ("" when unknown).
+    nonisolated static func effectiveServerState(id: String, states: [String: String]) -> String {
+        let ids = uploadLocalIDs(forAssetID: id)
+        if ids.contains(where: { states[$0] == "trashed" }) { return "trashed" }
+        return states[id] ?? ""
+    }
+
+    /// Selected items that upload without asking.
+    fileprivate var eligibleUploadCount: Int { Self.uploadTargets(selectedItems, includeTrashed: false).count }
+
+    /// Selected items the server trashed (upload asks first).
+    var selectedTrashedCount: Int { selectedItems.filter(\.isTrashedOnServer).count }
+
+    /// Uploads the selection. Items trashed on the server are skipped unless
+    /// `includeTrashed`; the caller asks the user first.
+    public func batchUpload(includeTrashed: Bool = false) {
+        let targets = Self.uploadTargets(selectedItems, includeTrashed: includeTrashed)
         guard !targets.isEmpty else { return }
+        let reuploadIDs = targets.filter(\.isTrashedOnServer).flatMap { Self.uploadLocalIDs(forAssetID: $0.id) }
         let requests: [PendingImportItem] = targets.map { item in
             let resources = PHAssetResource.assetResources(for: item.asset)
             let primary = resources.first(where: { $0.type == .photo || $0.type == .video || $0.type == .alternatePhoto }) ?? resources.first
@@ -524,6 +564,11 @@ public class GalleryViewModel: ObservableObject {
         // Each asset is staged to a real file before it is queued (the
         // engine can't read a "ph://" path), off the main actor.
         Task {
+            // Tell the core first, so the enqueue re-queues the completed row
+            // and sends the bytes instead of answering from it.
+            if !reuploadIDs.isEmpty {
+                await BranchDamCoreBridge.shared.requestReuploadAsync(localIDs: reuploadIDs)
+            }
             let enqueuedCount = await AppleCameraRollImportNotifier.shared.importAssets(requests)
 
             if enqueuedCount > 0 {
@@ -733,6 +778,7 @@ public class GalleryViewModel: ObservableObject {
 
         guard !Task.isCancelled else { return }
         let statuses = BranchDamCoreBridge.shared.getAllMediaStatuses()
+        let serverStates = BranchDamCoreBridge.shared.getServerStates()
         var refined: [GalleryItem] = []
         for start in stride(from: 0, to: assets.count, by: batchSize) {
             let range = start..<min(start + batchSize, assets.count)
@@ -758,7 +804,8 @@ public class GalleryViewModel: ObservableObject {
                     isRaw: meta.isRaw, isOffloaded: backupStatus == "OFFLOADED", backupStatus: backupStatus,
                     isVideo: meta.isVideo, isFavorite: assets[index].isFavorite,
                     isLivePhoto: assets[index].mediaSubtypes.contains(.photoLive),
-                    creationDate: assets[index].creationDate
+                    creationDate: assets[index].creationDate,
+                    serverState: effectiveServerState(id: meta.id, states: serverStates)
                 )
             }
             refined.append(contentsOf: batch)
@@ -775,7 +822,7 @@ public class GalleryViewModel: ObservableObject {
                                    isRaw: item.isRaw, isOffloaded: item.isOffloaded,
                                    backupStatus: item.backupStatus, derivativeLocalId: annotation.derivativeLocalId,
                                    isVideo: item.isVideo, isFavorite: item.isFavorite, isLivePhoto: item.isLivePhoto,
-                                   creationDate: item.creationDate)
+                                   creationDate: item.creationDate, serverState: item.serverState)
             }
             await publish(.refine(0..<refined.count, paired))
         }
@@ -868,6 +915,7 @@ private struct AssetThumbnailView: View {
 public struct GalleryView: View {
     @StateObject private var viewModel = GalleryViewModel()
     @State private var isShowingFilters = false
+    @State private var showTrashedUploadPrompt = false
 
     public init() {}
 
@@ -881,10 +929,15 @@ public struct GalleryView: View {
                 galleryContent
 
                 if viewModel.isSelectionMode && !viewModel.selectedItems.isEmpty {
-                    let eligibleUploadCount = viewModel.eligibleUploadCount
+                    let trashedCount = viewModel.selectedTrashedCount
+                    let eligibleUploadCount = viewModel.eligibleUploadCount + trashedCount
                     HStack(spacing: 16) {
                         Button {
-                            viewModel.batchUpload()
+                            if trashedCount > 0 {
+                                showTrashedUploadPrompt = true
+                            } else {
+                                viewModel.batchUpload()
+                            }
                         } label: {
                             Label("Upload (\(eligibleUploadCount))", systemImage: "icloud.and.arrow.up.fill")
                                 .font(.subheadline.bold())
@@ -981,6 +1034,14 @@ public struct GalleryView: View {
             }
             .task {
                 await viewModel.load()
+            }
+            .confirmationDialog("Trashed on server — upload again?",
+                                isPresented: $showTrashedUploadPrompt, titleVisibility: .visible) {
+                Button("Upload again") { viewModel.batchUpload(includeTrashed: true) }
+                if viewModel.eligibleUploadCount > 0 {
+                    Button("Skip these") { viewModel.batchUpload(includeTrashed: false) }
+                }
+                Button("Cancel", role: .cancel) {}
             }
         }
     }
@@ -1097,6 +1158,12 @@ public struct GalleryView: View {
                             .foregroundColor(viewModel.selectedIds.contains(item.id) ? .accentColor : .white.opacity(0.8))
                             .font(.system(size: 18))
                             .padding(4)
+                    } else if item.isTrashedOnServer {
+                        Image(systemName: "trash.circle.fill")
+                            .foregroundColor(.orange)
+                            .font(.system(size: 14))
+                            .padding(4)
+                            .accessibilityLabel("Trashed on server")
                     } else if item.isBackedUp {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundColor(.green)

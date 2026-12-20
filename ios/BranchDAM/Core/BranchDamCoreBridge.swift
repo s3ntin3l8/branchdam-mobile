@@ -1040,6 +1040,83 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         #endif
     }
 
+    /// What the server last said about each uploaded item's node, by local
+    /// ID: "live", "trashed" or "missing" (`bindingGetServerStates`, refreshed
+    /// during each sync). An item the server was never asked about is absent.
+    /// nil when the engine is not open or the call fails, so a failure never
+    /// reads as "trashed" -- and never as "restored" either.
+    public func loadServerStates() -> [String: String]? {
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        guard isInitialized else { return nil }
+        var map: [String: String]?
+        queryQueue.sync {
+            do {
+                let jsonStr = try Self.callBindingString { BranchdamBindingGetServerStates($0) }
+                if let data = jsonStr.data(using: .utf8) {
+                    do {
+                        map = try JSONDecoder().decode([String: String].self, from: data)
+                    } catch {
+                        NSLog("getServerStates: decode failed: %@", String(describing: error))
+                    }
+                }
+            } catch {
+                NSLog("getServerStates failed: %@", String(describing: error))
+            }
+        }
+        return map
+        #else
+        return nil
+        #endif
+    }
+
+    public func getServerStates() -> [String: String] {
+        loadServerStates() ?? [:]
+    }
+
+    /// The pairing's default for a delete made outside the app, from the
+    /// latest handshake (`bindingDeleteDefault`): "ignore", "trash" or "ask";
+    /// "" when unknown (no handshake yet, an older server, engine not open).
+    /// Replaces `trashOnDeviceDeletion`, which the core no longer exposes.
+    public func deleteDefault() -> String {
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        guard isInitialized else { return "" }
+        var value = ""
+        queryQueue.sync {
+            do {
+                value = try Self.callBindingString { BranchdamBindingDeleteDefault($0) }
+            } catch {
+                NSLog("deleteDefault failed: %@", String(describing: error))
+            }
+        }
+        return value
+        #else
+        return ""
+        #endif
+    }
+
+    /// Records the user's confirmed "upload again" for an item the server
+    /// trashed (`bindingRequestReupload`). Call it right before enqueueing the
+    /// same local ID: that enqueue then re-queues the upload and sends the
+    /// bytes. Unknown IDs are a no-op in the core. False when it failed.
+    @discardableResult
+    public func requestReupload(localID: String) -> Bool {
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        guard isInitialized else { return false }
+        var success = false
+        queryQueue.sync {
+            do {
+                try Self.callBinding { BranchdamBindingRequestReupload(localID, $0) }
+                success = true
+            } catch {
+                NSLog("requestReupload failed: %@", String(describing: error))
+            }
+        }
+        return success
+        #else
+        return false
+        #endif
+    }
+
     public func countPendingUploads() -> Int64? {
         #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return nil }
@@ -1281,6 +1358,18 @@ public class BranchDamCoreBridge: @unchecked Sendable {
 
     public func getAllMediaStatusesAsync() async -> [String: String] {
         await offMainActor { self.getAllMediaStatuses() }
+    }
+
+    public func getServerStatesAsync() async -> [String: String] {
+        await offMainActor { self.getServerStates() }
+    }
+
+    public func deleteDefaultAsync() async -> String {
+        await offMainActor { self.deleteDefault() }
+    }
+
+    public func requestReuploadAsync(localIDs: [String]) async {
+        await offMainActor { for id in localIDs { self.requestReupload(localID: id) } }
     }
 
     public func repairDeadlineUnixAsync() async -> Int64? {

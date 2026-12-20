@@ -90,6 +90,10 @@
 "Uploading" = "Uploading";
 "Failed" = "Failed";
 "Backed up" = "Backed up";
+"Trashed on server" = "Trashed on server";
+"Trashed on server — upload again?" = "Trashed on server — upload again?";
+"Upload again" = "Upload again";
+"Skip these" = "Skip these";
 "Cloud only" = "Cloud only";
 "Favorites only" = "Favorites only";
 "RAW+JPEG pairs only" = "RAW+JPEG pairs only";
@@ -264,6 +268,11 @@
 
 /* Settings: re-pair prompt for an undeliverable key rotation (QrPairingView, #218); %@ is a medium-style date */
 "Re-pair this device before %@" = "Re-pair this device before %@";
+"Photos deleted in other apps: %@" = "Photos deleted in other apps: %@";
+"moved to server trash" = "moved to server trash";
+"ignored on server" = "ignored on server";
+"ask each time" = "ask each time";
+"Change this on the server's Companion page." = "Change this on the server's Companion page.";
 "The server rotated the API key of this device but cannot deliver the new key. Pair again with a new QR code before then, or syncing stops." = "The server rotated the API key of this device but cannot deliver the new key. Pair again with a new QR code before then, or syncing stops.";
 
 /* Camera roll access banner (PhotoAuthorizationBanner) */
