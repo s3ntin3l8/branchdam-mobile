@@ -429,6 +429,16 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private val _selectedItemIds = MutableStateFlow<Set<Long>>(emptySet())
     val selectedItemIds: StateFlow<Set<Long>> = _selectedItemIds.asStateFlow()
 
+    // Declared before init because loadItems() -> refreshPendingRemovals() can
+    // resume on the main dispatcher before later properties are initialized.
+    private val _pendingRemovals = MutableStateFlow<List<PendingRemovalItem>>(emptyList())
+
+    /**
+     * Photos the server trashed "everywhere" that the user has not decided
+     * on: the banner "Server trashed N photos. Remove from phone?".
+     */
+    val pendingRemovals: StateFlow<List<PendingRemovalItem>> = _pendingRemovals.asStateFlow()
+
     init {
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
         loadItems()
@@ -1062,14 +1072,6 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     fun onDeleteConsentLaunched(id: Long) = deleteCoordinator.onConsentLaunched(id)
 
     fun onDeleteConsentResult(approved: Boolean) = deleteCoordinator.onConsentResult(approved)
-
-    private val _pendingRemovals = MutableStateFlow<List<PendingRemovalItem>>(emptyList())
-
-    /**
-     * Photos the server trashed "everywhere" that the user has not decided
-     * on: the banner "Server trashed N photos. Remove from phone?".
-     */
-    val pendingRemovals: StateFlow<List<PendingRemovalItem>> = _pendingRemovals.asStateFlow()
 
     /**
      * Reloads [pendingRemovals] from the core. A removal whose local file is
