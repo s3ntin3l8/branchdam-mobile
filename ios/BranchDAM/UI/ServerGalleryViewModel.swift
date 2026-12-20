@@ -1,4 +1,5 @@
 import Foundation
+import Photos
 
 /// What the Server Gallery needs from the engine: the server's asset list.
 /// `BranchDamCoreBridge` implements it; tests use a fake.
@@ -60,6 +61,347 @@ final class ServerAssetDetailViewModel: ObservableObject {
             return String(localized: "Device not authorised — re-pair it in Settings")
         default:
             return String(localized: "Couldn't load more details from the server.")
+        }
+    }
+}
+
+/// What saving a server-only asset to the iPhone needs from the engine.
+/// `BranchDamCoreBridge` implements it; tests use a fake.
+protocol ServerAssetSaving: Sendable {
+    func downloadServerAsset(nodeUuid: String, expectedBlake3: String, destPath: String) async throws
+    func cancelServerDownload()
+    func serverDownloadProgress() -> ServerDownloadProgress?
+    func recordDownloadedMedia(
+        localID: String,
+        nodeUuid: String,
+        blake3: String,
+        sizeBytes: Int64,
+        modifiedUnix: Int64
+    ) throws
+    @discardableResult func deletePendingImport(localID: String) -> Bool
+}
+
+extension BranchDamCoreBridge: ServerAssetSaving {}
+
+/// PhotoKit operations used when saving a server-only asset to the iPhone.
+/// Tests inject fakes so the download -> create -> record(0) -> record(baseline)
+/// flow runs without a real photo library.
+struct ServerAssetPhotoSaver: Sendable {
+    static let albumName = "branchDAM"
+
+    var authorizationStatus: @Sendable () -> PHAuthorizationStatus
+    var createAsset: @Sendable (
+        _ fileURL: URL,
+        _ resourceType: PHAssetResourceType,
+        _ originalFilename: String,
+        _ creationDate: Date?,
+        _ completion: @escaping @Sendable (Result<String, Error>) -> Void
+    ) -> Void
+    var fetchModifiedUnix: @Sendable (_ localID: String) -> Int64
+
+    static let live = ServerAssetPhotoSaver(
+        authorizationStatus: {
+            PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        },
+        createAsset: { fileURL, resourceType, originalFilename, creationDate, completion in
+            var createdLocalID: String?
+            PHPhotoLibrary.shared().performChanges({
+                let request = PHAssetCreationRequest.forAsset()
+                let options = PHAssetResourceCreationOptions()
+                if !originalFilename.isEmpty {
+                    options.originalFilename = originalFilename
+                }
+                request.addResource(with: resourceType, fileURL: fileURL, options: options)
+                if let creationDate {
+                    request.creationDate = creationDate
+                }
+                guard let placeholder = request.placeholderForCreatedAsset else { return }
+                createdLocalID = placeholder.localIdentifier
+
+                let fetchOptions = PHFetchOptions()
+                fetchOptions.predicate = NSPredicate(format: "title = %@", ServerAssetPhotoSaver.albumName)
+                if let existingAlbum = PHAssetCollection.fetchAssetCollections(
+                    with: .album, subtype: .any, options: fetchOptions
+                ).firstObject {
+                    PHAssetCollectionChangeRequest(for: existingAlbum)?
+                        .addAssets([placeholder] as NSArray)
+                } else {
+                    let albumRequest = PHAssetCollectionChangeRequest
+                        .creationRequestForAssetCollection(withTitle: ServerAssetPhotoSaver.albumName)
+                    albumRequest.addAssets([placeholder] as NSArray)
+                }
+            }, completionHandler: { success, error in
+                if success, let localID = createdLocalID, !localID.isEmpty {
+                    completion(.success(localID))
+                } else {
+                    completion(.failure(error ?? NSError(
+                        domain: "Branchdam",
+                        code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: "Failed to create Photos asset"]
+                    )))
+                }
+            })
+        },
+        fetchModifiedUnix: { localID in
+            BranchDamCoreBridge.photoLibraryFileState(localID: localID).modifiedUnix
+        }
+    )
+}
+
+/// State machine for downloading a server-only / cloud-only asset and saving
+/// it into the iPhone's Photos library under the "branchDAM" album.
+@MainActor
+final class ServerAssetSaveViewModel: ObservableObject {
+    enum State: Equatable {
+        case idle
+        case downloading(bytes: Int64, total: Int64)
+        case saving
+        case saved(localID: String)
+        case cancelled
+        case failed(String)
+    }
+
+    @Published private(set) var state: State = .idle
+    @Published var showCellularConfirm = false
+    /// Non-nil when Photos `.readWrite` access is missing; the view shows
+    /// `PhotoAuthorizationBanner` for this status.
+    @Published private(set) var permissionPromptStatus: PHAuthorizationStatus?
+
+    private let saving: ServerAssetSaving
+    private let photoSaver: ServerAssetPhotoSaver
+    private let cacheDirectory: URL?
+    private let isOnCellular: @Sendable () -> Bool
+    private let allowMobileData: @Sendable () -> Bool
+    private(set) var saveTask: Task<Void, Never>?
+
+    init(
+        saving: ServerAssetSaving = BranchDamCoreBridge.shared,
+        photoSaver: ServerAssetPhotoSaver = .live,
+        cacheDirectory: URL? = nil,
+        isOnCellular: @escaping @Sendable () -> Bool = { BackgroundSyncManager.shared.isOnCellular },
+        allowMobileData: @escaping @Sendable () -> Bool = { BackgroundSyncManager.shared.syncOnMobileData }
+    ) {
+        self.saving = saving
+        self.photoSaver = photoSaver
+        self.cacheDirectory = cacheDirectory
+        self.isOnCellular = isOnCellular
+        self.allowMobileData = allowMobileData
+    }
+
+    static func canSave(item: ServerAssetItem) -> Bool {
+        guard !item.nodeUuid.isEmpty else { return false }
+        return item.storageStatus == .serverOnly || item.storageStatus == .cloudOnly
+    }
+
+    static func resourceType(for mimeType: String) -> PHAssetResourceType {
+        mimeType.lowercased().hasPrefix("video/") ? .video : .photo
+    }
+
+    static func downloadCacheURL(nodeUuid: String, baseDirectory: URL? = nil) -> URL? {
+        guard UUID(uuidString: nodeUuid) != nil else { return nil }
+        let root = baseDirectory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("server_downloads", isDirectory: true)
+        return root.appendingPathComponent(nodeUuid)
+    }
+
+    func requestSave(item: ServerAssetItem) {
+        let status = photoSaver.authorizationStatus()
+        guard status == .authorized || status == .limited else {
+            permissionPromptStatus = status
+            return
+        }
+        permissionPromptStatus = nil
+        if isOnCellular() && !allowMobileData() {
+            showCellularConfirm = true
+            return
+        }
+        startSave(item: item)
+    }
+
+    func confirmCellularSave(item: ServerAssetItem) {
+        showCellularConfirm = false
+        startSave(item: item)
+    }
+
+    func dismissPermissionPrompt() {
+        permissionPromptStatus = nil
+    }
+
+    func handleAuthorizationChanged(_ status: PHAuthorizationStatus) {
+        if status == .authorized || status == .limited {
+            permissionPromptStatus = nil
+        } else {
+            permissionPromptStatus = status
+        }
+    }
+
+    func cancel() {
+        saving.cancelServerDownload()
+        saveTask?.cancel()
+        saveTask = nil
+        state = .cancelled
+    }
+
+    func startSave(item: ServerAssetItem) {
+        saveTask?.cancel()
+        guard let destURL = Self.downloadCacheURL(nodeUuid: item.nodeUuid, baseDirectory: cacheDirectory) else {
+            state = .failed(String(localized: "Couldn't save this asset to your iPhone."))
+            return
+        }
+        let expectedBlake3 = item.blake3Hash
+        let nodeUuid = item.nodeUuid
+        let filename = item.filename
+        let resourceType = Self.resourceType(for: item.mimeType)
+        let creationDate: Date? = item.capturedAtUnix > 0
+            ? Date(timeIntervalSince1970: TimeInterval(item.capturedAtUnix))
+            : nil
+        let saving = self.saving
+        let photoSaver = self.photoSaver
+
+        state = .downloading(bytes: 0, total: item.sizeBytes)
+        saveTask = Task { [weak self] in
+            let dir = destURL.deletingLastPathComponent()
+            do {
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            } catch {
+                self?.state = .failed(Self.message(for: error))
+                return
+            }
+
+            let progressTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    if let progress = saving.serverDownloadProgress(),
+                       progress.nodeUuid == nodeUuid {
+                        self?.state = .downloading(bytes: progress.bytes, total: progress.total)
+                    }
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                }
+            }
+            defer { progressTask.cancel() }
+
+            if !Self.isDownloadedFilePresent(at: destURL) {
+                do {
+                    try await saving.downloadServerAsset(
+                        nodeUuid: nodeUuid,
+                        expectedBlake3: expectedBlake3,
+                        destPath: destURL.path
+                    )
+                } catch {
+                    progressTask.cancel()
+                    if Task.isCancelled || coreErrorCode(error.localizedDescription) == CoreErrorCodes.contextCanceled {
+                        self?.state = .cancelled
+                    } else {
+                        self?.state = .failed(Self.message(for: error))
+                    }
+                    return
+                }
+            }
+            progressTask.cancel()
+            guard !Task.isCancelled else {
+                self?.state = .cancelled
+                return
+            }
+
+            self?.state = .saving
+            let localID: String
+            do {
+                localID = try await withCheckedThrowingContinuation { continuation in
+                    photoSaver.createAsset(destURL, resourceType, filename, creationDate) { result in
+                        continuation.resume(with: result)
+                    }
+                }
+            } catch {
+                // Keep the cache file for retry and record nothing in queue.db.
+                self?.state = .failed(Self.message(for: error))
+                return
+            }
+
+            do {
+                try await Self.recordSavedAsset(
+                    localID: localID,
+                    nodeUuid: nodeUuid,
+                    blake3: expectedBlake3,
+                    saving: saving,
+                    photoSaver: photoSaver
+                )
+            } catch {
+                // Keep the cache file if recording failed.
+                self?.state = .failed(Self.message(for: error))
+                return
+            }
+
+            try? FileManager.default.removeItem(at: destURL)
+            self?.state = .saved(localID: localID)
+        }
+    }
+
+    private static func isDownloadedFilePresent(at url: URL) -> Bool {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let type = attrs[.type] as? FileAttributeType,
+              type == .typeRegular,
+              let size = attrs[.size] as? Int64 else {
+            return false
+        }
+        return size > 0
+    }
+
+    /// Runs the blocking core calls off the main actor:
+    /// 1. Record `(size: 0, modifiedUnix: 0)` so the asset is marked `COMPLETED`.
+    /// 2. Delete any `pending_import` row staged by `PhotoKitObserver` before
+    ///    the `performChanges` completion fired.
+    /// 3. Fetch the new `PHAsset`'s `modificationDate ?? creationDate` and
+    ///    record again with size 0 and that baseline.
+    private static func recordSavedAsset(
+        localID: String,
+        nodeUuid: String,
+        blake3: String,
+        saving: ServerAssetSaving,
+        photoSaver: ServerAssetPhotoSaver
+    ) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    try saving.recordDownloadedMedia(
+                        localID: localID,
+                        nodeUuid: nodeUuid,
+                        blake3: blake3,
+                        sizeBytes: 0,
+                        modifiedUnix: 0
+                    )
+                    _ = saving.deletePendingImport(localID: localID)
+                    let modifiedUnix = photoSaver.fetchModifiedUnix(localID)
+                    try saving.recordDownloadedMedia(
+                        localID: localID,
+                        nodeUuid: nodeUuid,
+                        blake3: blake3,
+                        sizeBytes: 0,
+                        modifiedUnix: modifiedUnix
+                    )
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private static func message(for error: Error) -> String {
+        if error is ServerAssetsEngineNotReady {
+            return String(localized: "branchDAM is not ready yet. Try again in a moment.")
+        }
+        switch coreErrorCode(error.localizedDescription) {
+        case CoreErrorCodes.authFailed:
+            return String(localized: "Device not authorised — re-pair it in Settings")
+        case CoreErrorCodes.serverUnsupported:
+            return String(localized: "Update the branchDAM server to download assets.")
+        case CoreErrorCodes.contextCanceled:
+            return String(localized: "Download cancelled.")
+        case "NOT_FOUND":
+            return String(localized: "This asset was not found on the server.")
+        case "HASH_MISMATCH":
+            return String(localized: "The downloaded file did not match the server checksum.")
+        default:
+            return String(localized: "Couldn't save this asset to your iPhone.")
         }
     }
 }

@@ -1,3 +1,4 @@
+import Photos
 import XCTest
 @testable import BranchDAM
 
@@ -250,5 +251,288 @@ final class ServerGalleryViewModelTests: XCTestCase {
         XCTAssertFalse(model.truncated)
         await refresh(model)
         XCTAssertTrue(model.truncated)
+    }
+}
+
+// MARK: - Save to iPhone
+
+private final class FakeServerAssetSaving: ServerAssetSaving, @unchecked Sendable {
+    private let lock = NSLock()
+    var events = [String]()
+    var pendingImports = Set<String>()
+    var downloadError: Error?
+    var recordError: Error?
+    var cancelCalled = false
+    var downloadCalls = 0
+    var progress: ServerDownloadProgress?
+    var onDownload: (@Sendable (String) throws -> Void)?
+
+    func snapshotEvents() -> [String] { lock.withLock { events } }
+    func hasPendingImport(_ id: String) -> Bool { lock.withLock { pendingImports.contains(id) } }
+    func didCancel() -> Bool { lock.withLock { cancelCalled } }
+    func totalDownloads() -> Int { lock.withLock { downloadCalls } }
+
+    func downloadServerAsset(nodeUuid: String, expectedBlake3: String, destPath: String) async throws {
+        let (err, handler) = lock.withLock {
+            downloadCalls += 1
+            events.append("download:\(nodeUuid)")
+            return (downloadError, onDownload)
+        }
+        if let err { throw err }
+        if let handler {
+            try handler(destPath)
+        } else {
+            try Data("test-bytes".utf8).write(to: URL(fileURLWithPath: destPath))
+        }
+    }
+
+    func cancelServerDownload() {
+        lock.withLock {
+            cancelCalled = true
+            events.append("cancel")
+        }
+    }
+
+    func serverDownloadProgress() -> ServerDownloadProgress? {
+        lock.withLock { progress }
+    }
+
+    func recordDownloadedMedia(
+        localID: String,
+        nodeUuid: String,
+        blake3: String,
+        sizeBytes: Int64,
+        modifiedUnix: Int64
+    ) throws {
+        let err = lock.withLock {
+            events.append("record:\(localID):\(sizeBytes):\(modifiedUnix)")
+            return recordError
+        }
+        if let err { throw err }
+    }
+
+    @discardableResult
+    func deletePendingImport(localID: String) -> Bool {
+        lock.withLock {
+            events.append("deletePending:\(localID)")
+            return pendingImports.remove(localID) != nil
+        }
+    }
+}
+
+@MainActor
+final class ServerAssetSaveViewModelTests: XCTestCase {
+    private var cacheDir: URL!
+
+    override func setUp() async throws {
+        cacheDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ServerAssetSaveTests-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: cacheDir)
+    }
+
+    private func makeItem(
+        nodeUuid: String = "11111111-1111-4111-8111-111111111111",
+        mimeType: String = "image/jpeg",
+        serverOnly: Bool = true,
+        isOffloaded: Bool = true
+    ) -> ServerAssetItem {
+        ServerAssetItem(
+            localId: serverOnly ? "" : "existing-id",
+            nodeUuid: nodeUuid,
+            blake3Hash: String(repeating: "a", count: 64),
+            filename: "IMG_0001.JPG",
+            sizeBytes: 10,
+            capturedAtUnix: 1_700_000_000,
+            isOffloaded: isOffloaded,
+            lifecycleState: "ACTIVE",
+            mimeType: mimeType,
+            serverOnly: serverOnly
+        )
+    }
+
+    func testCanSaveOnlyForServerOnlyAndCloudOnly() {
+        XCTAssertTrue(ServerAssetSaveViewModel.canSave(item: makeItem(serverOnly: true, isOffloaded: true)))
+        XCTAssertTrue(ServerAssetSaveViewModel.canSave(item: makeItem(serverOnly: false, isOffloaded: true)))
+        XCTAssertFalse(ServerAssetSaveViewModel.canSave(item: makeItem(serverOnly: false, isOffloaded: false)))
+        XCTAssertFalse(ServerAssetSaveViewModel.canSave(item: ServerAssetItem(nodeUuid: "", serverOnly: true)))
+        XCTAssertFalse(ServerAssetSaveViewModel.canSave(item: ServerAssetItem(localId: "L1", nodeUuid: "n")))
+    }
+
+    func testOrderIsDownloadCreateRecordZeroDeletePendingRecordBaseline() async {
+        let item = makeItem()
+        let fake = FakeServerAssetSaving()
+        let createdID = "NEW-ASSET-ID/L0/001"
+        let baselineUnix: Int64 = 1_700_000_123
+        let eventLock = NSLock()
+        let sharedEvents = fake
+
+        let photoSaver = ServerAssetPhotoSaver(
+            authorizationStatus: { .authorized },
+            createAsset: { fileURL, resourceType, originalFilename, creationDate, completion in
+                XCTAssertEqual(resourceType, .photo)
+                XCTAssertEqual(originalFilename, "IMG_0001.JPG")
+                XCTAssertEqual(creationDate, Date(timeIntervalSince1970: 1_700_000_000))
+                XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+                eventLock.withLock {
+                    // Simulate PhotoKit change observer firing before completion.
+                    sharedEvents.pendingImports.insert(createdID)
+                    sharedEvents.events.append("create:\(createdID)")
+                }
+                completion(.success(createdID))
+            },
+            fetchModifiedUnix: { localID in
+                XCTAssertEqual(localID, createdID)
+                return baselineUnix
+            }
+        )
+
+        let viewModel = ServerAssetSaveViewModel(
+            saving: fake,
+            photoSaver: photoSaver,
+            cacheDirectory: cacheDir,
+            isOnCellular: { false },
+            allowMobileData: { false }
+        )
+
+        viewModel.requestSave(item: item)
+        await viewModel.saveTask?.value
+
+        XCTAssertEqual(viewModel.state, .saved(localID: createdID))
+        XCTAssertEqual(fake.snapshotEvents(), [
+            "download:\(item.nodeUuid)",
+            "create:\(createdID)",
+            "record:\(createdID):0:0",
+            "deletePending:\(createdID)",
+            "record:\(createdID):0:\(baselineUnix)",
+        ])
+        XCTAssertFalse(fake.hasPendingImport(createdID))
+        let cacheURL = ServerAssetSaveViewModel.downloadCacheURL(nodeUuid: item.nodeUuid, baseDirectory: cacheDir)!
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cacheURL.path))
+    }
+
+    func testFailedPerformChangesRecordsNothingAndKeepsCacheFile() async {
+        final class Flag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = true
+            func get() -> Bool { lock.withLock { value } }
+            func set(_ newValue: Bool) { lock.withLock { value = newValue } }
+        }
+        let item = makeItem()
+        let fake = FakeServerAssetSaving()
+        let failCreate = Flag()
+
+        let photoSaver = ServerAssetPhotoSaver(
+            authorizationStatus: { .limited },
+            createAsset: { _, _, _, _, completion in
+                if failCreate.get() {
+                    completion(.failure(NSError(domain: "PHPhotosErrorDomain", code: -1)))
+                } else {
+                    completion(.success("RETRIED-ID"))
+                }
+            },
+            fetchModifiedUnix: { _ in 1_700_000_500 }
+        )
+
+        let viewModel = ServerAssetSaveViewModel(
+            saving: fake,
+            photoSaver: photoSaver,
+            cacheDirectory: cacheDir,
+            isOnCellular: { false },
+            allowMobileData: { false }
+        )
+
+        viewModel.requestSave(item: item)
+        await viewModel.saveTask?.value
+
+        if case .failed = viewModel.state {
+            // expected
+        } else {
+            XCTFail("Expected .failed state, got \(viewModel.state)")
+        }
+        XCTAssertEqual(fake.snapshotEvents(), ["download:\(item.nodeUuid)"])
+        let cacheURL = ServerAssetSaveViewModel.downloadCacheURL(nodeUuid: item.nodeUuid, baseDirectory: cacheDir)!
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cacheURL.path))
+
+        // Retry reuses the kept cache file without re-downloading.
+        failCreate.set(false)
+        viewModel.requestSave(item: item)
+        await viewModel.saveTask?.value
+
+        XCTAssertEqual(viewModel.state, .saved(localID: "RETRIED-ID"))
+        XCTAssertEqual(fake.totalDownloads(), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cacheURL.path))
+    }
+
+    func testCellularConfirmationRequiredWhenMobileDataOff() async {
+        let item = makeItem()
+        let fake = FakeServerAssetSaving()
+        let photoSaver = ServerAssetPhotoSaver(
+            authorizationStatus: { .authorized },
+            createAsset: { _, _, _, _, completion in completion(.success("ID-1")) },
+            fetchModifiedUnix: { _ in 1_700_000_000 }
+        )
+
+        let viewModel = ServerAssetSaveViewModel(
+            saving: fake,
+            photoSaver: photoSaver,
+            cacheDirectory: cacheDir,
+            isOnCellular: { true },
+            allowMobileData: { false }
+        )
+
+        viewModel.requestSave(item: item)
+        XCTAssertTrue(viewModel.showCellularConfirm)
+        XCTAssertEqual(fake.totalDownloads(), 0)
+
+        viewModel.confirmCellularSave(item: item)
+        await viewModel.saveTask?.value
+        XCTAssertFalse(viewModel.showCellularConfirm)
+        XCTAssertEqual(fake.totalDownloads(), 1)
+        XCTAssertEqual(viewModel.state, .saved(localID: "ID-1"))
+    }
+
+    func testDeniedAuthorizationShowsPermissionPromptAndSkipsDownload() {
+        let item = makeItem()
+        let fake = FakeServerAssetSaving()
+        let photoSaver = ServerAssetPhotoSaver(
+            authorizationStatus: { .denied },
+            createAsset: { _, _, _, _, completion in completion(.success("ID-1")) },
+            fetchModifiedUnix: { _ in 0 }
+        )
+
+        let viewModel = ServerAssetSaveViewModel(
+            saving: fake,
+            photoSaver: photoSaver,
+            cacheDirectory: cacheDir,
+            isOnCellular: { false },
+            allowMobileData: { false }
+        )
+
+        viewModel.requestSave(item: item)
+        XCTAssertEqual(viewModel.permissionPromptStatus, .denied)
+        XCTAssertEqual(fake.totalDownloads(), 0)
+        XCTAssertEqual(viewModel.state, .idle)
+    }
+
+    func testCancelCallsCoreCancelAndSetsCancelledState() {
+        let fake = FakeServerAssetSaving()
+        let photoSaver = ServerAssetPhotoSaver(
+            authorizationStatus: { .authorized },
+            createAsset: { _, _, _, _, completion in completion(.success("ID-1")) },
+            fetchModifiedUnix: { _ in 0 }
+        )
+        let viewModel = ServerAssetSaveViewModel(
+            saving: fake,
+            photoSaver: photoSaver,
+            cacheDirectory: cacheDir,
+            isOnCellular: { false },
+            allowMobileData: { false }
+        )
+        viewModel.cancel()
+        XCTAssertTrue(fake.didCancel())
+        XCTAssertEqual(viewModel.state, .cancelled)
     }
 }

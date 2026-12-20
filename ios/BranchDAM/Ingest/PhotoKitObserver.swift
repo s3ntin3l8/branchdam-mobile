@@ -391,17 +391,35 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     /// stays skipped. An unreadable status fails the asset, so the cursor
     /// stays below it and a later scan offers it again.
     private func persistIntent(_ asset: DiscoveredAsset) -> CameraRollIntake.Outcome {
+        Self.persistDiscoveredAsset(
+            asset,
+            bulk: queuedStatuses,
+            single: notifier.uploadStatus(localID:),
+            stage: notifier.stagePendingAsset
+        )
+    }
+
+    /// Pure discovery decision for one asset: skips any asset whose core
+    /// status is already queued (`PENDING`, `IN_PROGRESS`, `COMPLETED`,
+    /// `OFFLOADED`) so neither uploaded originals nor downloaded copies are
+    /// staged into `pending_import`.
+    static func persistDiscoveredAsset(
+        _ asset: DiscoveredAsset,
+        bulk: [String: String]?,
+        single: (String) -> String?,
+        stage: (DiscoveredAsset) -> PendingImportStageResult
+    ) -> CameraRollIntake.Outcome {
         guard let status = CameraRollIntake.uploadStatus(
             localID: asset.localIdentifier,
-            bulk: queuedStatuses,
-            single: notifier.uploadStatus(localID:)
+            bulk: bulk,
+            single: single
         ) else {
             return .failed
         }
         if UploadStatus.isQueued(status) {
             return .alreadyDecided
         }
-        switch notifier.stagePendingAsset(asset) {
+        switch stage(asset) {
         case .staged: return .persisted
         case .suppressed: return .alreadyDecided
         case .failed: return .failed
