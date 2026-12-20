@@ -21,6 +21,7 @@ public final class ImportNotificationDelegate: NSObject, UNUserNotificationCente
 
     private let handler: Handler
     private let completionDeadline: TimeInterval
+    private let navigationRequest: AppNavigationRequest
 
     /// How long a response may hold the system's completion handler. iOS
     /// gives an action response only a short background window, and an
@@ -31,8 +32,13 @@ public final class ImportNotificationDelegate: NSObject, UNUserNotificationCente
 
     /// - Parameter handler: applies a routed action and calls `done` when
     ///   finished; defaults to `AppleCameraRollImportNotifier.shared`.
-    public init(handler: Handler? = nil, completionDeadline: TimeInterval = ImportNotificationDelegate.defaultCompletionDeadline) {
+    public init(
+        handler: Handler? = nil,
+        completionDeadline: TimeInterval = ImportNotificationDelegate.defaultCompletionDeadline,
+        navigationRequest: AppNavigationRequest = .shared
+    ) {
         self.completionDeadline = completionDeadline
+        self.navigationRequest = navigationRequest
         self.handler = handler ?? { action, stagedBefore, done in
             AppleCameraRollImportNotifier.shared.handleAction(action, stagedBeforeUnix: stagedBefore) { _ in
                 done()
@@ -58,9 +64,12 @@ public final class ImportNotificationDelegate: NSObject, UNUserNotificationCente
         return .max
     }
 
-    /// Routes one response. Returns false (and does not call [completion])
-    /// when it is not an import action. [completion] runs once: when the
-    /// handler finishes or at [completionDeadline], whichever is first.
+    /// Routes one response. Tapping the import notification body records a
+    /// pending Sync tab request, posts `.branchdamSwitchToSync` on the main
+    /// queue, and calls [completion] once. Returns false (and does not call
+    /// [completion]) when it is neither an import action nor a tap on the
+    /// import notification body. For import actions, [completion] runs once:
+    /// when the handler finishes or at [completionDeadline], whichever is first.
     @discardableResult
     public func handle(
         categoryIdentifier: String,
@@ -68,6 +77,16 @@ public final class ImportNotificationDelegate: NSObject, UNUserNotificationCente
         userInfo: [AnyHashable: Any],
         completion: @escaping @Sendable () -> Void
     ) -> Bool {
+        if categoryIdentifier == AppleCameraRollImportNotifier.categoryIdentifier,
+           actionIdentifier == UNNotificationDefaultActionIdentifier {
+            navigationRequest.pendingTab = .sync
+            let once = CompletionBox(completion)
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .branchdamSwitchToSync, object: nil)
+                once.call()
+            }
+            return true
+        }
         guard let action = Self.route(categoryIdentifier: categoryIdentifier, actionIdentifier: actionIdentifier) else {
             return false
         }

@@ -50,20 +50,85 @@ final class ImportNotificationDelegateTests: XCTestCase {
 
     func testUnroutedResponseDoesNotReachTheHandler() {
         let received = Received()
-        let delegate = ImportNotificationDelegate { action, stagedBefore, done in
-            received.set(action, stagedBefore)
-            done()
-        }
+        let nav = AppNavigationRequest()
+        let delegate = ImportNotificationDelegate(
+            handler: { action, stagedBefore, done in
+                received.set(action, stagedBefore)
+                done()
+            },
+            navigationRequest: nav
+        )
 
         let routed = delegate.handle(
             categoryIdentifier: category,
-            actionIdentifier: "com.apple.UNNotificationDefaultActionIdentifier",
+            actionIdentifier: UNNotificationDismissActionIdentifier,
             userInfo: [:],
             completion: {}
         )
 
         XCTAssertFalse(routed)
         XCTAssertNil(received.action)
+        XCTAssertNil(nav.pendingTab)
+    }
+
+    func testTappingNotificationBodySwitchesToSyncAndCallsCompletionOnce() {
+        let received = Received()
+        let nav = AppNavigationRequest()
+        let delegate = ImportNotificationDelegate(
+            handler: { action, stagedBefore, done in
+                received.set(action, stagedBefore)
+                done()
+            },
+            navigationRequest: nav
+        )
+        let posted = expectation(forNotification: .branchdamSwitchToSync, object: nil)
+        let finished = expectation(description: "completion called once")
+        finished.assertForOverFulfill = true
+
+        let routed = delegate.handle(
+            categoryIdentifier: category,
+            actionIdentifier: UNNotificationDefaultActionIdentifier,
+            userInfo: [:],
+            completion: { finished.fulfill() }
+        )
+
+        XCTAssertTrue(routed)
+        XCTAssertEqual(nav.pendingTab, .sync)
+        waitForRunningTime(for: [posted, finished], timeout: 15.0)
+        XCTAssertNil(received.action)
+    }
+
+    func testImportActionDoesNotSwitchTabs() {
+        let nav = AppNavigationRequest()
+        let delegate = ImportNotificationDelegate(
+            handler: { _, _, done in done() },
+            navigationRequest: nav
+        )
+        let switched = expectation(forNotification: .branchdamSwitchToSync, object: nil)
+        switched.isInverted = true
+        let finished = expectation(description: "completion called")
+
+        let routed = delegate.handle(
+            categoryIdentifier: category,
+            actionIdentifier: AppleCameraRollImportNotifier.actionImportNow,
+            userInfo: [:],
+            completion: { finished.fulfill() }
+        )
+
+        XCTAssertTrue(routed)
+        waitForRunningTime(for: [finished], timeout: 15.0)
+        waitForRunningTime(for: [switched], timeout: 0.2)
+        XCTAssertNil(nav.pendingTab)
+    }
+
+    func testPendingTabIsConsumedExactlyOnce() {
+        let nav = AppNavigationRequest()
+        XCTAssertNil(nav.consumePendingTab())
+
+        nav.pendingTab = .sync
+        XCTAssertEqual(nav.consumePendingTab(), .sync)
+        XCTAssertNil(nav.consumePendingTab())
+        XCTAssertNil(nav.pendingTab)
     }
 
     func testCompletionIsReleasedAtTheDeadlineWhileTheImportRuns() {
