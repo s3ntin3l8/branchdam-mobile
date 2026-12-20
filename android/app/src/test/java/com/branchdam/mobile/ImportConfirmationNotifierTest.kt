@@ -1,5 +1,6 @@
 package com.branchdam.mobile
 
+import com.branchdam.mobile.observer.CaptureTime
 import com.branchdam.mobile.observer.MediaItem
 import com.branchdam.mobile.service.ImportConfirmationNotifier
 import com.branchdam.mobile.service.toMediaItem
@@ -46,36 +47,45 @@ class ImportConfirmationNotifierTest {
 
     @Test
     fun testStagingRecordsTheResolvedCaptureTimeForPhotosWithoutDateTaken() {
-        // A name the filename parser does not match, so only DATE_ADDED can supply the date.
-        val noExif = MediaItem(
-            id = 7L,
-            contentUri = "content://media/external/images/media/7",
-            filePath = "/Download/photo.jpg",
-            displayName = "photo.jpg",
-            mimeType = "image/jpeg",
-            sizeBytes = 10L,
-            dateTakenUnix = 0L,
-            dateAddedUnix = 1_800_000_000L,
-            isRaw = false,
-        )
-        // A filename date wins over DATE_ADDED.
-        val whatsApp = noExif.copy(
-            id = 8L,
-            contentUri = "content://media/external/images/media/8",
-            filePath = "/Download/IMG-20260817-WA0002.jpg",
-            displayName = "IMG-20260817-WA0002.jpg",
-        )
-        ImportConfirmationNotifier.stagePendingItem(noExif)
-        ImportConfirmationNotifier.stagePendingItem(whatsApp)
+        // The JVM has no native core: stand in for the Go parser (tested in core/capturetime).
+        val originalParser = CaptureTime.filenameParser
+        CaptureTime.filenameParser = CaptureTime.FilenameParser { name, _ ->
+            if (name == "IMG-20260817-WA0002.jpg") 1_786_968_000L else 0L // 2026-08-17 12:00 UTC
+        }
+        try {
+            // A name the filename parser does not match, so only DATE_ADDED can supply the date.
+            val noExif = MediaItem(
+                id = 7L,
+                contentUri = "content://media/external/images/media/7",
+                filePath = "/Download/photo.jpg",
+                displayName = "photo.jpg",
+                mimeType = "image/jpeg",
+                sizeBytes = 10L,
+                dateTakenUnix = 0L,
+                dateAddedUnix = 1_800_000_000L,
+                isRaw = false,
+            )
+            // A filename date wins over DATE_ADDED.
+            val whatsApp = noExif.copy(
+                id = 8L,
+                contentUri = "content://media/external/images/media/8",
+                filePath = "/Download/IMG-20260817-WA0002.jpg",
+                displayName = "IMG-20260817-WA0002.jpg",
+            )
+            ImportConfirmationNotifier.stagePendingItem(noExif)
+            ImportConfirmationNotifier.stagePendingItem(whatsApp)
 
-        val byId = ImportConfirmationNotifier.getPendingItems().associateBy { it.localId }
-        val staged = byId.getValue(noExif.contentUri)
-        assertEquals(1_800_000_000L, staged.capturedAtUnix)
-        assertEquals(1_800_000_000L, staged.toMediaItem().captureUnix)
-        val stagedWa = byId.getValue(whatsApp.contentUri)
-        assertEquals(whatsApp.captureUnix, stagedWa.capturedAtUnix)
-        assertTrue(stagedWa.capturedAtUnix != 1_800_000_000L)
-        assertEquals(whatsApp.captureUnix, stagedWa.toMediaItem().captureUnix)
+            val byId = ImportConfirmationNotifier.getPendingItems().associateBy { it.localId }
+            val staged = byId.getValue(noExif.contentUri)
+            assertEquals(1_800_000_000L, staged.capturedAtUnix)
+            assertEquals(1_800_000_000L, staged.toMediaItem().captureUnix)
+            val stagedWa = byId.getValue(whatsApp.contentUri)
+            assertEquals(whatsApp.captureUnix, stagedWa.capturedAtUnix)
+            assertTrue(stagedWa.capturedAtUnix != 1_800_000_000L)
+            assertEquals(whatsApp.captureUnix, stagedWa.toMediaItem().captureUnix)
+        } finally {
+            CaptureTime.filenameParser = originalParser
+        }
     }
 
     @Test

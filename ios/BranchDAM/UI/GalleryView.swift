@@ -554,7 +554,8 @@ public class GalleryViewModel: ObservableObject {
             let resources = PHAssetResource.assetResources(for: item.asset)
             let primary = resources.first(where: { $0.type == .photo || $0.type == .video || $0.type == .alternatePhoto }) ?? resources.first
             let filename = primary?.originalFilename ?? "IMG_\(item.id.prefix(8)).JPG"
-            let unix = Int64(item.asset.creationDate?.timeIntervalSince1970 ?? 0)
+            // PhotoKit's date wins; the filename date is only the fallback (#514).
+            let unix = BranchDamCoreBridge.captureUnix(creationDate: item.asset.creationDate, filename: filename)
             return PendingImportItem(localId: item.id, filename: filename, capturedAtUnix: unix, createdAtUnix: 0)
         }
 
