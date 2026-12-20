@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"sync"
 	"time"
@@ -18,19 +19,17 @@ const (
 	// importReportInterval is the least time between two running reports.
 	importReportInterval = 3 * time.Second
 	// importReportTimeout bounds one report request. Running reports are sent
-	// in the background, so a dead server never delays an upload; the final
-	// report is the only one the batch waits for, so it adds at most this much
-	// to the batch's return.
+	// in the background. The batch waits for terminal reports at finish.
 	importReportTimeout = 3 * time.Second
 )
 
 // importRun reports one SyncUploads batch to the server as an import run
-// (PUT /api/v1/agent/imports/{runId}). Reporting is best effort: a failed
-// report is logged and dropped, and never fails or waits on an upload. At
-// most one request is in flight; a running report that would overlap it is
-// skipped, since the next one carries the full state anyway.
+// (PUT /api/v1/agent/imports/{runId}). Reporting is best effort and never
+// fails an upload. At most one request is in flight; a running report that
+// would overlap it is skipped, since the next one carries the full state.
 type importRun struct {
 	c        *client.Client
+	q        *queue.Queue
 	runID    string
 	interval time.Duration
 	// ctx covers the running reports; finish cancels it so a hung one cannot
@@ -42,6 +41,7 @@ type importRun struct {
 	rep      client.ImportRunReport
 	lastSent time.Time
 	inflight bool
+	blocked  bool // the previous run still needs to be closed
 	wg       sync.WaitGroup
 }
 
@@ -65,6 +65,7 @@ func (e *Engine) startImportRun(items []*queue.UploadItem) *importRun {
 		ctx:      ctx,
 		cancel:   cancel,
 		c:        e.c,
+		q:        e.q,
 		runID:    uuid.NewString(),
 		interval: interval,
 		rep: client.ImportRunReport{
@@ -78,15 +79,38 @@ func (e *Engine) startImportRun(items []*queue.UploadItem) *importRun {
 		},
 	}
 	r.mu.Lock()
-	r.sendLocked(now)
+	r.sendLocked(now, true)
 	r.mu.Unlock()
 	return r
 }
 
+// recoverImportRun closes the saved run before the batch starts reporting
+// a new one. If closure fails, the saved run takes precedence while the
+// new batch's uploads proceed.
+func (r *importRun) recoverImportRun() bool {
+	runID, data, err := r.q.PendingImportRun(r.c.BaseURL(), r.c.AgentID())
+	if err != nil {
+		slog.Warn("engine: reading pending import run failed", "err", err)
+		return false
+	}
+	if runID == "" {
+		return true
+	}
+	var rep client.ImportRunReport
+	if err := json.Unmarshal(data, &rep); err != nil {
+		slog.Warn("engine: decoding pending import report failed", "runId", runID, "err", err)
+		return false
+	}
+	rep.State = client.ImportRunFailed
+	clearImportProgress(&rep)
+	previous := &importRun{c: r.c, q: r.q, runID: runID}
+	return previous.putFinal(rep)
+}
+
 // sendLocked starts a background request with a snapshot of the report.
 // The caller holds r.mu.
-func (r *importRun) sendLocked(now time.Time) {
-	if r.inflight {
+func (r *importRun) sendLocked(now time.Time, recoverPrevious bool) {
+	if r.inflight || r.blocked {
 		return
 	}
 	r.inflight = true
@@ -95,25 +119,58 @@ func (r *importRun) sendLocked(now time.Time) {
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
-		r.put(r.ctx, snap)
+		canReport := !recoverPrevious || r.recoverImportRun()
+		if canReport && r.ctx.Err() == nil && r.save(snap) {
+			r.put(r.ctx, snap)
+		}
 		r.mu.Lock()
+		r.blocked = !canReport
 		r.inflight = false
 		r.mu.Unlock()
 	}()
 }
 
-func (r *importRun) put(parent context.Context, rep client.ImportRunReport) {
+func (r *importRun) save(rep client.ImportRunReport) bool {
+	data, err := json.Marshal(rep)
+	if err == nil {
+		err = r.q.SaveImportRun(r.c.BaseURL(), r.c.AgentID(), r.runID, data)
+	}
+	if err != nil {
+		slog.Warn("engine: saving import report failed", "runId", r.runID, "err", err)
+	}
+	return err == nil
+}
+
+func (r *importRun) put(parent context.Context, rep client.ImportRunReport) bool {
 	ctx, cancel := context.WithTimeout(parent, importReportTimeout)
 	defer cancel()
-	if err := r.c.PutImportRun(ctx, r.runID, rep); err != nil && parent.Err() == nil {
-		slog.Warn("engine: reporting import run failed", "runId", r.runID, "state", rep.State, "err", err)
+	err := r.c.PutImportRun(ctx, r.runID, rep)
+	if err != nil {
+		if parent.Err() == nil {
+			slog.Warn("engine: reporting import run failed", "runId", r.runID, "state", rep.State, "err", err)
+		}
 	}
+	return err == nil
+}
+
+func (r *importRun) putFinal(rep client.ImportRunReport) bool {
+	// Try the terminal PUT even if saving the latest snapshot fails. Any
+	// earlier snapshot stays available for recovery until acknowledgement.
+	r.save(rep)
+	if !r.put(context.Background(), rep) {
+		return false
+	}
+	if err := r.q.ClearImportRun(r.runID); err != nil {
+		slog.Warn("engine: clearing acknowledged import report failed", "runId", r.runID, "err", err)
+		return false
+	}
+	return true
 }
 
 // maybeSendLocked sends a running report if the interval has passed.
 func (r *importRun) maybeSendLocked() {
 	if now := time.Now(); now.Sub(r.lastSent) >= r.interval {
-		r.sendLocked(now)
+		r.sendLocked(now, false)
 	}
 }
 
@@ -163,17 +220,19 @@ func (r *importRun) end(item *queue.UploadItem, outcome uploadOutcome) {
 		return
 	}
 	r.rep.FilesQueued = r.rep.FilesTotal - r.rep.FilesDone - r.rep.FilesFailed
-	r.rep.CurrentFile = ""
-	r.rep.CurrentPhase = ""
-	r.rep.CurrentBytesDone = 0
-	r.rep.CurrentBytesTotal = 0
+	clearImportProgress(&r.rep)
 	r.maybeSendLocked()
 }
 
-// finish sends the final report. A running report still in flight is
-// cancelled first (the final one supersedes it), so the whole call is bounded
-// by one importReportTimeout. failed marks the run as
-// failed; otherwise it is finished (per-file failures are in filesFailed).
+func clearImportProgress(rep *client.ImportRunReport) {
+	rep.CurrentFile = ""
+	rep.CurrentPhase = ""
+	rep.CurrentBytesDone = 0
+	rep.CurrentBytesTotal = 0
+}
+
+// finish cancels any in-flight running report and waits for recovery before
+// sending the final report. Per-file failures are recorded in filesFailed.
 func (r *importRun) finish(failed bool) {
 	if r == nil {
 		return
@@ -181,18 +240,19 @@ func (r *importRun) finish(failed bool) {
 	r.cancel()
 	r.wg.Wait()
 	r.mu.Lock()
+	if r.blocked {
+		r.mu.Unlock()
+		return
+	}
 	r.rep.State = client.ImportRunFinished
 	if failed {
 		r.rep.State = client.ImportRunFailed
 	}
-	r.rep.CurrentFile = ""
-	r.rep.CurrentPhase = ""
-	r.rep.CurrentBytesDone = 0
-	r.rep.CurrentBytesTotal = 0
+	clearImportProgress(&r.rep)
 	r.rep.FilesQueued = r.rep.FilesTotal - r.rep.FilesDone - r.rep.FilesFailed
 	snap := r.rep
 	r.mu.Unlock()
-	r.put(context.Background(), snap)
+	r.putFinal(snap)
 }
 
 // allFailed reports whether files were attempted and none got through.

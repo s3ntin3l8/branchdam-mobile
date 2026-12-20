@@ -367,9 +367,7 @@ const (
 // ImportRunReport is the body of PUT /api/v1/agent/imports/{runId}, which
 // puts one upload batch on branchDAM's Ingest jobs page. Source is a label
 // here ("Phone gallery"), not a path. The whole report is sent every time,
-// so a lost running report is repaired by the next one. A lost final report is
-// not: each batch has its own runId, so the server keeps that run as running
-// until it expires.
+// so the next report for the same runId can recover a lost update.
 type ImportRunReport struct {
 	Source            string `json:"source"`
 	State             string `json:"state"`

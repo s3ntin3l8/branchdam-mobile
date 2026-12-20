@@ -141,6 +141,11 @@ func (c *Client) AgentID() string {
 	return c.agentID
 }
 
+// BaseURL identifies the server this client reports to.
+func (c *Client) BaseURL() string {
+	return c.baseURL
+}
+
 func (c *Client) Version() string {
 	if c.clientVersion != "" {
 		return c.clientVersion
