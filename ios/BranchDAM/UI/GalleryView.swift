@@ -535,7 +535,16 @@ public class GalleryViewModel: ObservableObject {
     nonisolated static func effectiveServerState(id: String, states: [String: String]) -> String {
         let ids = uploadLocalIDs(forAssetID: id)
         if ids.contains(where: { states[$0] == "trashed" }) { return "trashed" }
+        let versionPrefix = AssetResourcePlan.editVersionPrefix(assetID: id)
+        if states.contains(where: { $0.value == "trashed" && $0.key.hasPrefix(versionPrefix) }) { return "trashed" }
         return states[id] ?? ""
+    }
+
+    /// `uploadLocalIDs` plus the versioned edit renditions ("<id>/edit/<hash>")
+    /// the server has a state for.
+    nonisolated static func reuploadLocalIDs(forAssetID id: String, states: [String: String]) -> [String] {
+        let prefix = AssetResourcePlan.editVersionPrefix(assetID: id)
+        return uploadLocalIDs(forAssetID: id) + states.keys.filter { $0.hasPrefix(prefix) }.sorted()
     }
 
     /// Selected items that upload without asking.
@@ -549,7 +558,7 @@ public class GalleryViewModel: ObservableObject {
     public func batchUpload(includeTrashed: Bool = false) {
         let targets = Self.uploadTargets(selectedItems, includeTrashed: includeTrashed)
         guard !targets.isEmpty else { return }
-        let reuploadIDs = targets.filter(\.isTrashedOnServer).flatMap { Self.uploadLocalIDs(forAssetID: $0.id) }
+        let trashedAssetIDs = targets.filter(\.isTrashedOnServer).map(\.id)
         let requests: [PendingImportItem] = targets.map { item in
             let resources = PHAssetResource.assetResources(for: item.asset)
             let primary = resources.first(where: { $0.type == .photo || $0.type == .video || $0.type == .alternatePhoto }) ?? resources.first
@@ -566,10 +575,12 @@ public class GalleryViewModel: ObservableObject {
         Task {
             // Tell the core first, so the enqueue re-queues the completed row
             // and sends the bytes instead of answering from it.
-            if !reuploadIDs.isEmpty {
-                await BranchDamCoreBridge.shared.requestReuploadAsync(localIDs: reuploadIDs)
+            if !trashedAssetIDs.isEmpty {
+                let states = await BranchDamCoreBridge.shared.getServerStatesAsync()
+                let ids = trashedAssetIDs.flatMap { Self.reuploadLocalIDs(forAssetID: $0, states: states) }
+                await BranchDamCoreBridge.shared.requestReuploadAsync(localIDs: ids)
             }
-            let enqueuedCount = await AppleCameraRollImportNotifier.shared.importAssets(requests)
+            let enqueuedCount = await AppleCameraRollImportNotifier.shared.importAssets(requests, forceReupload: !trashedAssetIDs.isEmpty)
 
             if enqueuedCount > 0 {
                 BackgroundSyncManager.shared.triggerImmediateSync()
@@ -778,7 +789,8 @@ public class GalleryViewModel: ObservableObject {
 
         guard !Task.isCancelled else { return }
         let statuses = BranchDamCoreBridge.shared.getAllMediaStatuses()
-        let serverStates = BranchDamCoreBridge.shared.getServerStates()
+        // A failed read keeps the last good map: it must not read as "restored".
+        let serverStates = ServerStatesCache.resolve(BranchDamCoreBridge.shared.loadServerStates())
         var refined: [GalleryItem] = []
         for start in stride(from: 0, to: assets.count, by: batchSize) {
             let range = start..<min(start + batchSize, assets.count)
@@ -1302,5 +1314,21 @@ private struct GalleryFilterSheet: View {
             }
         }
         .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+
+/// The last server-state map the core returned, so a failed read (engine
+/// closed, DB error) leaves the Trashed badges as they were.
+enum ServerStatesCache {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var last: [String: String] = [:]
+
+    /// `fresh` when the read succeeded (and remembers it), else the last good map.
+    static func resolve(_ fresh: [String: String]?) -> [String: String] {
+        lock.lock()
+        defer { lock.unlock() }
+        if let fresh { last = fresh }
+        return last
     }
 }

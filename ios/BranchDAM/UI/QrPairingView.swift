@@ -135,7 +135,7 @@ public struct QrPairingView: View {
                 }
             }
             .navigationTitle("Settings")
-            .task { await refreshRepairDeadline() }
+            .onAppear { Task { await refreshRepairDeadline() } }
         }
         .sheet(isPresented: $showShareSheet) {
             ShareSheet(items: [AppleSyncLogger.shared.logFileURL])

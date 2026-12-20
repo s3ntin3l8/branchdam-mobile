@@ -183,6 +183,21 @@ final class GalleryViewModelTests: XCTestCase {
                        ["a", "a/pairedVideo", "a/alternatePhoto", "a/edit"])
     }
 
+    func testVersionedEditRenditionsCountForTrashedAndReupload() {
+        let hash = String(repeating: "a", count: 64)
+        let states = ["a/edit/\(hash)": "trashed", "ab/edit/\(hash)": "trashed"]
+        XCTAssertEqual(GalleryViewModel.effectiveServerState(id: "a", states: states), "trashed")
+        XCTAssertEqual(GalleryViewModel.effectiveServerState(id: "b", states: states), "")
+        XCTAssertEqual(GalleryViewModel.reuploadLocalIDs(forAssetID: "a", states: states),
+                       GalleryViewModel.uploadLocalIDs(forAssetID: "a") + ["a/edit/\(hash)"])
+    }
+
+    func testServerStatesCacheKeepsLastGoodMapOnFailure() {
+        _ = ServerStatesCache.resolve(["a": "trashed"])
+        XCTAssertEqual(ServerStatesCache.resolve(nil), ["a": "trashed"])
+        XCTAssertEqual(ServerStatesCache.resolve([:]), [:])
+    }
+
     func testCloudOnlyFilter() {
         XCTAssertEqual(filtered(GalleryFilters(statuses: [.cloudOnly])), ["paired"])
     }
