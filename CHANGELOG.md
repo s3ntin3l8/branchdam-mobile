@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.7.23](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.22...branchdam-mobile-v0.7.23) (2026-12-20)
+
+
+### Features
+
+* **android:** ask phone-only or also-on-server when deleting, and follow the device default for system gallery deletes ([afcc270](https://github.com/s3ntin3l8/branchdam-mobile/commit/afcc2703d2058399aaff193d2313cd206979be50))
+* **android:** ask to remove photos the server trashed everywhere ([88e1fda](https://github.com/s3ntin3l8/branchdam-mobile/commit/88e1fdadfac47c6f880e754bd534c1ba215d6433))
+* **android:** free up space by oldest, largest videos, or the RAW of RAW+JPEG pairs ([0da94e6](https://github.com/s3ntin3l8/branchdam-mobile/commit/0da94e6aeb477a4b4d85d008bab81c408433f2f8))
+* **android:** show what Safe Space would free, grouped and selectable ([8fc3e60](https://github.com/s3ntin3l8/branchdam-mobile/commit/8fc3e60ba1d695ee420d07860ca196771e74ccf8))
+* **core:** close import runs whose final report was lost ([2b71bfb](https://github.com/s3ntin3l8/branchdam-mobile/commit/2b71bfbf9baa2e85776a9a7c6ea0fcacc284be06))
+* **core:** mark photos trashed on the server and stop re-uploading them ([1af918b](https://github.com/s3ntin3l8/branchdam-mobile/commit/1af918b0c3356b48e7282eed5f2df9dbb3ab10fc))
+* **core:** pause uploads when the server is full and show its free space ([5218b7f](https://github.com/s3ntin3l8/branchdam-mobile/commit/5218b7f23f10c51f0ddf5d82b1c47226b5bdfb4c))
+* **core:** report each upload batch as an import run on Ingest jobs ([a40f1b2](https://github.com/s3ntin3l8/branchdam-mobile/commit/a40f1b2616e3aea9e05e0e44f7f7bf31a89ed151))
+* **core:** send phone telemetry for Storage health ([ec5deb3](https://github.com/s3ntin3l8/branchdam-mobile/commit/ec5deb332a14951c23ffdbf6abaf8d20e4601a68))
+* **core:** share the filename capture-date parser with iOS ([60e067b](https://github.com/s3ntin3l8/branchdam-mobile/commit/60e067b345b62f8f6c8af6717f7f91bc2af42611))
+* **ios:** add a Gallery filter sheet for media type, backup status, favorites and pairs ([3bc9a41](https://github.com/s3ntin3l8/branchdam-mobile/commit/3bc9a4128d1e28eafe1d486dffdf93c411fc679f))
+* **ios:** filter the Gallery by album ([ebbf9cc](https://github.com/s3ntin3l8/branchdam-mobile/commit/ebbf9cc7b2edc3ecdc34f36ea2e8644833c54cba))
+* **ios:** filter the Gallery by date range ([c56101f](https://github.com/s3ntin3l8/branchdam-mobile/commit/c56101f35a4c4b1198aa5f7ae036cf1ca075ac71))
+* **ios:** load server thumbnails in the Server Gallery ([f792952](https://github.com/s3ntin3l8/branchdam-mobile/commit/f792952fcd564a6b3fc4b451f4ef3008f54ee646))
+* **ios:** show "Trashed on server" and skip trashed items in uploads ([f82cdfd](https://github.com/s3ntin3l8/branchdam-mobile/commit/f82cdfd654f781291e7486a6033e9b7728a47c37))
+* **ios:** show a server asset's camera, dimensions and tags ([d58eda6](https://github.com/s3ntin3l8/branchdam-mobile/commit/d58eda609a7dfdd97e25622c4741a1bd9ea2feac))
+* **ios:** show server-only assets, type, verification and tier in the Server Gallery ([387957c](https://github.com/s3ntin3l8/branchdam-mobile/commit/387957c77922227a2b882a98813a33271eb6b01f))
+
+
+### Bug Fixes
+
+* **android:** apply the Gallery folder filter to "Upload missing" ([bd38848](https://github.com/s3ntin3l8/branchdam-mobile/commit/bd38848376910d74804bbe70ab34a212781769a5))
+* **android:** make the mobile-data and charging sync settings do what they say ([8b7d280](https://github.com/s3ntin3l8/branchdam-mobile/commit/8b7d280962e8ab70bbc1a92f21bbf54ba00f8866))
+* **android:** send a fallback capture time for photos without DATE_TAKEN ([58454d9](https://github.com/s3ntin3l8/branchdam-mobile/commit/58454d96fb8bec3282593f216dc62ed68dd2de59))
+
 ## [0.7.22](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.21...branchdam-mobile-v0.7.22) (2026-12-18)
 
 
