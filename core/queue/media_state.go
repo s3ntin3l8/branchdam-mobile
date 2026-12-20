@@ -186,21 +186,21 @@ func (q *Queue) RequestReupload(localID string) error {
 	// A legacy "<id>/edit" request also covers the versioned "<id>/edit/<hash>"
 	// rows: an edit recorded only under a versioned row has no legacy row, and
 	// the re-staged edit is enqueued under the legacy id.
-	_, err := q.db.Exec(`UPDATE local_media_state SET reupload_requested = 1, server_state = '', server_checked_unix = 0, updated_at_unix = ? WHERE local_id = ? OR `+versionedEditMatch,
-		nowUnix(), localID, localID+"/", localID+"/", editPrefixArg(localID), editPrefixArg(localID))
+	where, args := reuploadWhere(localID)
+	_, err := q.db.Exec(`UPDATE local_media_state SET reupload_requested = 1, server_state = '', server_checked_unix = 0, updated_at_unix = ? WHERE `+where,
+		append([]any{nowUnix()}, args...)...)
 	return err
 }
 
-// versionedEditMatch matches "<legacy>/<hash>" rows when the localID is a
-// legacy "<id>/edit" (the args are prefix, prefix, then the "/edit" test).
-const versionedEditMatch = `(substr(local_id, 1, length(?)) = ? AND ? = 1 AND ? = 1)`
-
-// editPrefixArg returns 1 when localID is a legacy "<id>/edit" id.
-func editPrefixArg(localID string) int {
+// reuploadWhere returns the WHERE clause (and args) selecting localID's row,
+// plus its "<localID>/<hash>" rows when localID is a legacy "<id>/edit" id.
+// Ordinary ids keep the exact primary-key lookup; the versioned rows are a
+// primary-key range ("/" is followed by "0"), so neither path scans the table.
+func reuploadWhere(localID string) (string, []any) {
 	if strings.HasSuffix(localID, "/edit") {
-		return 1
+		return `(local_id = ? OR (local_id > ? AND local_id < ?))`, []any{localID, localID + "/", localID + "0"}
 	}
-	return 0
+	return `local_id = ?`, []any{localID}
 }
 
 // ConsumeReupload reports whether a reupload was requested for localID and
@@ -208,8 +208,8 @@ func editPrefixArg(localID string) int {
 func (q *Queue) ConsumeReupload(localID string) (bool, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	res, err := q.db.Exec(`UPDATE local_media_state SET reupload_requested = 0 WHERE (local_id = ? OR `+versionedEditMatch+`) AND reupload_requested = 1`,
-		localID, localID+"/", localID+"/", editPrefixArg(localID), editPrefixArg(localID))
+	where, args := reuploadWhere(localID)
+	res, err := q.db.Exec(`UPDATE local_media_state SET reupload_requested = 0 WHERE `+where+` AND reupload_requested = 1`, args...)
 	if err != nil {
 		return false, err
 	}
