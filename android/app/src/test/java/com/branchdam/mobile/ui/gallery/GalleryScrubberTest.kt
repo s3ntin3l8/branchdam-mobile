@@ -6,11 +6,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
@@ -25,6 +28,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -40,6 +44,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h640dp")
@@ -183,5 +188,83 @@ class GalleryScrubberTest {
             "expected near the end, was ${state.firstVisibleItemIndex} of ${all.size}",
             state.firstVisibleItemIndex > all.size * 3 / 4,
         )
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun draggingScrubberShowsSingleLineBubbleAndMeetsMinTouchTargetWidth() {
+        val items = (0 until 6).flatMap { m ->
+            val at = ZonedDateTime.of(2026, 8, 15, 12, 0, 0, 0, zone).minusMonths(m.toLong())
+            (0 until 15).map { n ->
+                val id = (m * 15 + n + 1).toLong()
+                GalleryItem(
+                    MediaItem(
+                        id = id, contentUri = "content://media/$id", filePath = "/p/$id",
+                        displayName = "IMG_$id.jpg", mimeType = "image/jpeg", sizeBytes = 1L,
+                        dateTakenUnix = at.toEpochSecond(), isRaw = false,
+                    )
+                )
+            }
+        }
+        val all = buildGridEntries(
+            items, GallerySortProperty.DATE, GalleryGrouping.DAY, zone,
+            LocalDate.of(2026, 8, 15), GalleryGroupLabels(), Locale.US,
+        )
+        var labelLargeLineHeight = 0.dp
+        lateinit var state: LazyGridState
+        composeRule.setContent {
+            val density = LocalDensity.current
+            labelLargeLineHeight = with(density) { MaterialTheme.typography.labelLarge.lineHeight.toDp() }
+            state = rememberLazyGridState()
+            Box(Modifier.fillMaxWidth().height(600.dp)) {
+                GalleryEntriesGrid(
+                    entries = all,
+                    gridState = state,
+                    selectedIds = emptySet(),
+                    onHeaderClick = {},
+                    modifier = Modifier.fillMaxWidth().height(600.dp),
+                ) { item ->
+                    Box(Modifier.height(80.dp).testTag("item_${item.mediaItem.id}")) { Text("x") }
+                }
+                GalleryDateScrubber(
+                    gridState = state,
+                    entries = all,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    autoHide = false,
+                )
+            }
+        }
+
+        val scrubber = composeRule.onNodeWithTag(GALLERY_SCRUBBER_TAG)
+        scrubber.assertIsDisplayed()
+        val scrubberBounds = scrubber.getUnclippedBoundsInRoot()
+        val scrubberWidth = scrubberBounds.right - scrubberBounds.left
+        assertTrue(
+            "expected scrubber width >= 48.dp, was $scrubberWidth",
+            scrubberWidth >= 48.dp,
+        )
+
+        scrubber.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 100f))
+        }
+        composeRule.waitForIdle()
+
+        val expectedBubble = all[state.firstVisibleItemIndex].bubble!!
+        val bubbleNode = composeRule.onNodeWithText(expectedBubble)
+        bubbleNode.assertIsDisplayed()
+        val bubbleBounds = bubbleNode.getUnclippedBoundsInRoot()
+        val bubbleWidth = bubbleBounds.right - bubbleBounds.left
+        val bubbleHeight = bubbleBounds.bottom - bubbleBounds.top
+        assertTrue(
+            "expected bubble '$expectedBubble' height < 2 * $labelLargeLineHeight, was $bubbleHeight",
+            bubbleHeight < labelLargeLineHeight * 2,
+        )
+        assertTrue(
+            "expected bubble '$expectedBubble' width > 36.dp, was $bubbleWidth",
+            bubbleWidth > 36.dp,
+        )
+
+        scrubber.performTouchInput { up() }
     }
 }

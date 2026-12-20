@@ -1,6 +1,7 @@
 package com.branchdam.mobile.ui.gallery
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -11,8 +12,12 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.UnfoldMore
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -21,11 +26,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -44,6 +51,17 @@ import kotlin.math.roundToInt
 const val GALLERY_SCRUBBER_TAG = "gallery_date_scrubber"
 
 private const val HIDE_DELAY_MS = 1_500L
+private val SCRUBBER_STRIP_WIDTH = 48.dp
+private val THUMB_WIDTH = 32.dp
+private val THUMB_HEIGHT = 56.dp
+private val THUMB_DRAG_SCALE = 1.1f
+private val BUBBLE_GAP = 8.dp
+private val THUMB_SHAPE = RoundedCornerShape(
+    topStart = THUMB_HEIGHT / 2,
+    bottomStart = THUMB_HEIGHT / 2,
+    topEnd = 0.dp,
+    bottomEnd = 0.dp,
+)
 
 /**
  * Draggable fast scroller on the right edge of the Gallery grid. Dragging maps
@@ -93,10 +111,14 @@ fun GalleryDateScrubber(
     ) {
         val density = LocalDensity.current
         var heightPx by remember { mutableStateOf(0) }
+        var bubbleHeightPx by remember { mutableStateOf(0) }
+        val thumbScale by animateFloatAsState(
+            targetValue = if (dragging) THUMB_DRAG_SCALE else 1f,
+        )
         Box(
             modifier = Modifier
                 .fillMaxHeight()
-                .width(36.dp)
+                .width(SCRUBBER_STRIP_WIDTH)
                 .testTag(GALLERY_SCRUBBER_TAG)
                 .semantics {
                     contentDescription = description
@@ -147,20 +169,47 @@ fun GalleryDateScrubber(
                         .background(MaterialTheme.colorScheme.onSurfaceVariant),
                 )
             }
-            val thumbY = if (lastIndex == 0) 0f else (heightPx - with(density) { 48.dp.toPx() }) * shownIndex / lastIndex.toFloat()
+            val thumbHeightPx = with(density) { THUMB_HEIGHT.toPx() }
+            val thumbY = if (lastIndex == 0) {
+                0f
+            } else {
+                (heightPx - thumbHeightPx).coerceAtLeast(0f) * shownIndex / lastIndex.toFloat()
+            }
             Box(
-                Modifier
+                modifier = Modifier
                     .align(Alignment.TopEnd)
                     .offset { IntOffset(0, thumbY.roundToInt().coerceAtLeast(0)) }
-                    .padding(end = 2.dp)
-                    .size(width = 8.dp, height = 48.dp)
-                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)),
-            )
+                    .size(width = THUMB_WIDTH, height = THUMB_HEIGHT)
+                    .graphicsLayer {
+                        scaleX = thumbScale
+                        scaleY = thumbScale
+                        transformOrigin = TransformOrigin(1f, 0.5f)
+                    }
+                    .background(MaterialTheme.colorScheme.primaryContainer, THUMB_SHAPE),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.UnfoldMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
             if (dragging && bubble != null) {
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset { IntOffset(with(density) { (-48).dp.roundToPx() }, thumbY.roundToInt().coerceAtLeast(0)) },
+                        .offset {
+                            val rightGapPx = with(density) {
+                                (THUMB_WIDTH * thumbScale + BUBBLE_GAP).roundToPx()
+                            }
+                            val bubbleTopPx = (thumbY + thumbHeightPx / 2f - bubbleHeightPx / 2f)
+                                .roundToInt()
+                                .coerceIn(0, (heightPx - bubbleHeightPx).coerceAtLeast(0))
+                            IntOffset(-rightGapPx, bubbleTopPx)
+                        }
+                        .wrapContentWidth(align = Alignment.End, unbounded = true)
+                        .onSizeChanged { bubbleHeightPx = it.height },
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.inverseSurface,
                     contentColor = MaterialTheme.colorScheme.inverseOnSurface,
@@ -168,6 +217,8 @@ fun GalleryDateScrubber(
                     Text(
                         text = bubble,
                         style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     )
                 }
