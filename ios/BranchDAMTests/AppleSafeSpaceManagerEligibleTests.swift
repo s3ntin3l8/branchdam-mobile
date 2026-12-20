@@ -214,4 +214,22 @@ final class AppleSafeSpaceManagerEligibleTests: XCTestCase {
         XCTAssertEqual(sent.sorted(), all.map(\.localId).sorted())
         XCTAssertEqual(FreeUpSelection.totalBytes(all), 5 * Self.gb)
     }
+
+    func testAmountsBuildModesAndNeverTrapOnNonsense() {
+        XCTAssertEqual(FreeUpKind.mode(kind: .oldest, target: .gigabytes, amount: "2"), .oldestByBytes(2 * Self.gb))
+        XCTAssertEqual(FreeUpKind.mode(kind: .oldest, target: .gigabytes, amount: "1,5"), .oldestByBytes(Int64(1.5 * Double(Self.gb))))
+        XCTAssertEqual(FreeUpKind.mode(kind: .oldest, target: .months, amount: "6"), .olderThanMonths(6))
+        XCTAssertEqual(FreeUpKind.mode(kind: .largestVideos, target: .count, amount: "3"), .largestVideosByCount(3))
+        XCTAssertEqual(FreeUpKind.mode(kind: .everything, target: .gigabytes, amount: "x"), .everything)
+        XCTAssertEqual(FreeUpKind.mode(kind: .rawPairs, target: .gigabytes, amount: ""), .rawOfPairs)
+        for kindTarget in [(FreeUpKind.oldest, FreeUpTarget.gigabytes), (.oldest, .months),
+                           (.largestVideos, .gigabytes), (.largestVideos, .count)] {
+            for bad in ["", "0", "-3", "abc", "nan", "inf"] {
+                XCTAssertNil(FreeUpKind.mode(kind: kindTarget.0, target: kindTarget.1, amount: bad), "\(bad)")
+            }
+            // Huge numbers are clamped, not a crash.
+            XCTAssertNotNil(FreeUpKind.mode(kind: kindTarget.0, target: kindTarget.1, amount: "9999999999"))
+            XCTAssertNotNil(FreeUpKind.mode(kind: kindTarget.0, target: kindTarget.1, amount: String(repeating: "9", count: 30)))
+        }
+    }
 }

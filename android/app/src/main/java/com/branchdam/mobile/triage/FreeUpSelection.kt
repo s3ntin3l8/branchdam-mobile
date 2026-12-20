@@ -42,7 +42,6 @@ sealed interface FreeUpMode {
 data class FreeUpPreview(val items: List<MediaItem>) {
     val count: Int get() = items.size
     val bytes: Long get() = items.sumOf { it.sizeBytes }
-    val videoCount: Int get() = items.count { it.isVideo }
     val oldestMillis: Long? get() = items.map { it.sortDateMillis }.filter { it > 0L }.minOrNull()
     val newestMillis: Long? get() = items.map { it.sortDateMillis }.filter { it > 0L }.maxOrNull()
 }

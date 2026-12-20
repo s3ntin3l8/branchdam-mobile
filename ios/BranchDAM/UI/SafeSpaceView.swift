@@ -3,8 +3,6 @@ import SwiftUI
 
 @MainActor
 public struct SafeSpaceView: View {
-    @State private var reclaimableMB: Int = 0
-    @State private var verifiedCount: Int = 0
     @State private var isReclaimed = false
     @State private var isProcessing = false
     @State private var candidateList: [SafeSpaceCandidate] = []
@@ -14,6 +12,8 @@ public struct SafeSpaceView: View {
     @State private var largestTarget: FreeUpTarget = .gigabytes
     @State private var amount: String = "5"
     @State private var rawIdsWithJpeg: Set<String> = []
+    /// The selection for the picked mode, recomputed only when an input changes (not on every render).
+    @State private var preview: [SafeSpaceCandidate] = []
 
     @AppStorage(BranchDamKeys.serverUrl.rawValue) private var serverUrl = ""
     @AppStorage(BranchDamKeys.pairedServerUrl.rawValue) private var pairedServerUrl = ""
@@ -24,9 +24,12 @@ public struct SafeSpaceView: View {
     private var target: FreeUpTarget { kind == .oldest ? oldestTarget : largestTarget }
 
     /// What the picked mode would free. "Free Up" sends exactly this list to the reclaim gate.
-    private var preview: [SafeSpaceCandidate] {
-        guard let mode = FreeUpKind.mode(kind: kind, target: target, amount: amount) else { return [] }
-        return FreeUpSelection.select(mode: mode, from: candidateList, rawIdsWithJpeg: rawIdsWithJpeg)
+    private func updatePreview() {
+        guard let mode = FreeUpKind.mode(kind: kind, target: target, amount: amount) else {
+            preview = []
+            return
+        }
+        preview = FreeUpSelection.select(mode: mode, from: candidateList, rawIdsWithJpeg: rawIdsWithJpeg)
     }
 
     private var previewMB: Int { Int(FreeUpSelection.totalBytes(preview) / (1024 * 1024)) }
@@ -100,6 +103,16 @@ public struct SafeSpaceView: View {
             }
             .navigationTitle("Safe Space")
             .onAppear { loadCandidates() }
+            .onChange(of: candidateList) { _, _ in updatePreview() }
+            .onChange(of: rawIdsWithJpeg) { _, _ in updatePreview() }
+            .onChange(of: kind) { _, _ in updatePreview() }
+            .onChange(of: oldestTarget) { _, _ in updatePreview() }
+            .onChange(of: largestTarget) { _, _ in updatePreview() }
+            .onChange(of: amount) { _, new in
+                // Same cap as Android: more digits is never a sensible amount.
+                if new.count > FreeUpKind.maxAmountLength { amount = String(new.prefix(FreeUpKind.maxAmountLength)) }
+                updatePreview()
+            }
         }
     }
 
@@ -226,12 +239,10 @@ public struct SafeSpaceView: View {
 
     private func loadCandidates() {
         Task {
-            let (foundCandidates, verifiedNum, resultMB) = await Task.detached(priority: .userInitiated) {
+            let (foundCandidates, _, _) = await Task.detached(priority: .userInitiated) {
                 Self.fetchCandidates()
             }.value
             self.candidateList = foundCandidates
-            self.verifiedCount = verifiedNum
-            self.reclaimableMB = resultMB
         }
     }
 
@@ -246,6 +257,13 @@ public struct SafeSpaceView: View {
             }
         }
         return out
+    }
+
+    /// PhotoKit's undocumented `fileSize` key. KVC on a missing key raises an uncatchable
+    /// NSUnknownKeyException, so ask first and let the caller fall back to the pixel estimate.
+    nonisolated private static func reportedFileSize(_ resource: PHAssetResource) -> Int64? {
+        guard resource.responds(to: NSSelectorFromString("fileSize")) else { return nil }
+        return (resource.value(forKey: "fileSize") as? NSNumber)?.int64Value
     }
 
     struct MockCandidateAsset: Sendable {
@@ -335,13 +353,15 @@ public struct SafeSpaceView: View {
                 let hasEdit = AssetResourcePlan.editIndex(of: types) != nil
                 // The real file size when PhotoKit reports it (the largest-videos mode needs it),
                 // else a pixel-count estimate.
-                let reported = resources.first.flatMap { $0.value(forKey: "fileSize") as? Int64 }
+                let primary = AssetResourcePlan.primaryIndex(of: types).flatMap { resources.indices.contains($0) ? resources[$0] : nil }
+                    ?? resources.first
+                let reported = primary.flatMap { Self.reportedFileSize($0) }
                 let estimatedSize = reported ?? Int64(asset.pixelWidth * asset.pixelHeight * 3 / 4)
                 processAsset(MockCandidateAsset(
                     id: id, estimatedSize: estimatedSize,
                     hasPairedVideo: hasPairedVideo, hasAlternatePhoto: hasAlternatePhoto, hasEdit: hasEdit,
                     creationDate: asset.creationDate, isVideo: asset.mediaType == .video,
-                    duration: asset.duration, filename: resources.first?.originalFilename ?? ""
+                    duration: asset.duration, filename: primary?.originalFilename ?? ""
                 ))
             }
         }
@@ -354,10 +374,16 @@ public struct SafeSpaceView: View {
 enum FreeUpKind: Hashable {
     case everything, oldest, largestVideos, rawPairs
 
+    /// Digits accepted in the Amount field (as on Android).
+    static let maxAmountLength = 8
+    /// Upper bound for a parsed amount; 1e6 GB is ~1e15 bytes, far inside Int64.
+    static let maxAmount: Double = 1_000_000
+
     /// The mode the picker describes, or nil while the amount is not a positive number.
     static func mode(kind: FreeUpKind, target: FreeUpTarget, amount: String) -> FreeUpMode? {
         let parsed = Double(amount.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "."))
-        let number: Double? = parsed.flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
+        // Clamped so the Int/Int64 conversions below can never trap on a huge typed number.
+        let number: Double? = parsed.flatMap { $0 > 0 && $0.isFinite ? min($0, FreeUpKind.maxAmount) : nil }
         let bytes = number.map { Int64($0 * 1024 * 1024 * 1024) }
         switch kind {
         case .everything: return .everything
