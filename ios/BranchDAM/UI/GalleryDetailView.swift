@@ -322,7 +322,7 @@ public struct GalleryDetailView: View {
             $0.type == .photo || $0.type == .video || $0.type == .alternatePhoto
         }) ?? resources.first
         let filename = primary?.originalFilename ?? "IMG_\(item.id.prefix(8)).JPG"
-        let unix = Int64(item.asset.creationDate?.timeIntervalSince1970 ?? 0)
+        let unix = BranchDamCoreBridge.captureUnix(creationDate: item.asset.creationDate, filename: filename)
 
         let localID = item.id
 

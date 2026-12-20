@@ -278,7 +278,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
                       (current.modificationDate ?? current.creationDate) == modifiedAt else { return false }
                 let queued = bridge.enqueueMedia(
                     localPath: path, filename: filename,
-                    capturedAtUnix: Int64(asset.creationDate?.timeIntervalSince1970 ?? 0),
+                    capturedAtUnix: BranchDamCoreBridge.captureUnix(creationDate: asset.creationDate, filename: filename),
                     localID: localID, modifiedUnix: modifiedUnix
                 )
                 // Also check the mapping: the upload row and local state are

@@ -711,6 +711,13 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         #endif
     }
 
+    /// Capture time (unix seconds) for an asset: PhotoKit's creationDate wins,
+    /// else the filename date, else 0. One choice for every enqueue site.
+    static func captureUnix(creationDate: Date?, filename: String, timeZone: TimeZone = .current) -> Int64 {
+        if let creationDate { return Int64(creationDate.timeIntervalSince1970) }
+        return captureUnix(fromFilename: filename, timeZone: timeZone) ?? 0
+    }
+
     /// The reclaim baseline the core records with an item's BLAKE3 and
     /// re-verifies before a Safe-Space reclaim deletes it (#229): the
     /// PHAsset's modificationDate as unix seconds, or its creationDate when

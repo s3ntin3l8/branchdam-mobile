@@ -945,8 +945,8 @@ func BindingIsImportSuppressed(localID string) (bool, error) {
 // It needs no open engine. It returns 0 when the name carries no valid date
 // or tzID is unknown, so the shell falls back to its next date source.
 func BindingCaptureTimeFromFilename(displayName, tzID string) int64 {
-	loc, err := time.LoadLocation(tzID)
-	if err != nil || tzID == "" {
+	loc, ok := captureLocation(tzID)
+	if !ok {
 		return 0
 	}
 	unix, ok := capturetime.FromFilename(displayName, loc)
@@ -954,4 +954,58 @@ func BindingCaptureTimeFromFilename(displayName, tzID string) int64 {
 		return 0
 	}
 	return unix
+}
+
+// captureLocation resolves an IANA zone id, or an offset-style id such as
+// "GMT+02:00", "UTC-0530" or "GMT+5" (what Android and iOS report for a
+// manual-offset zone) into a fixed zone.
+func captureLocation(tzID string) (*time.Location, bool) {
+	if tzID == "" {
+		return nil, false
+	}
+	if loc, err := time.LoadLocation(tzID); err == nil {
+		return loc, true
+	}
+	rest := tzID
+	switch {
+	case strings.HasPrefix(rest, "GMT"), strings.HasPrefix(rest, "UTC"):
+		rest = rest[3:]
+	default:
+		return nil, false
+	}
+	if len(rest) < 2 || (rest[0] != '+' && rest[0] != '-') {
+		return nil, false
+	}
+	sign := 1
+	if rest[0] == '-' {
+		sign = -1
+	}
+	digits := strings.Replace(rest[1:], ":", "", 1)
+	var h, m int
+	switch len(digits) {
+	case 1, 2:
+		h = atoiDigits(digits)
+	case 3:
+		h, m = atoiDigits(digits[:1]), atoiDigits(digits[1:])
+	case 4:
+		h, m = atoiDigits(digits[:2]), atoiDigits(digits[2:])
+	default:
+		return nil, false
+	}
+	if h < 0 || m < 0 || h > 18 || m > 59 {
+		return nil, false
+	}
+	return time.FixedZone(tzID, sign*(h*3600+m*60)), true
+}
+
+// atoiDigits parses a string of ASCII digits, or returns -1.
+func atoiDigits(s string) int {
+	n := 0
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return -1
+		}
+		n = n*10 + int(r-'0')
+	}
+	return n
 }

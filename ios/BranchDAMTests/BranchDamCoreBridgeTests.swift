@@ -21,6 +21,24 @@ final class BranchDamCoreBridgeTests: XCTestCase {
         super.tearDown()
     }
 
+    func testCaptureUnixFromFilenameMapsZeroToNilAndHonoursZone() throws {
+        let berlin = try XCTUnwrap(TimeZone(identifier: "Europe/Berlin"))
+        XCTAssertNil(BranchDamCoreBridge.captureUnix(fromFilename: "photo.jpg", timeZone: berlin))
+        guard let unix = BranchDamCoreBridge.captureUnix(fromFilename: "IMG-20260817-WA0002.jpg", timeZone: berlin) else {
+            throw XCTSkip("Go core not linked in this build")
+        }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = berlin
+        let expected = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 8, day: 17, hour: 12)))
+        XCTAssertEqual(unix, Int64(expected.timeIntervalSince1970))
+    }
+
+    func testCaptureUnixPrefersCreationDate() {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(BranchDamCoreBridge.captureUnix(creationDate: date, filename: "IMG-20260817-WA0002.jpg"), 1_700_000_000)
+        XCTAssertEqual(BranchDamCoreBridge.captureUnix(creationDate: nil, filename: "photo.jpg"), 0)
+    }
+
     func testBridgeInitialization() {
         let bridge = BranchDamCoreBridge.shared
         let success = bridge.initialize(

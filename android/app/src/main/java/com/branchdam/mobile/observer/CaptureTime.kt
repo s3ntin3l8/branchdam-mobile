@@ -1,6 +1,7 @@
 package com.branchdam.mobile.observer
 
 import io.branchdam.core.branchdam.Branchdam
+import androidx.annotation.VisibleForTesting
 import java.time.ZoneId
 
 /**
@@ -20,7 +21,8 @@ object CaptureTime {
      * call degrades to "no filename date" and tests can set their own parser.
      */
     @Volatile
-    var filenameParser: FilenameParser = FilenameParser { name, tz ->
+    @VisibleForTesting
+    internal var filenameParser: FilenameParser = FilenameParser { name, tz ->
         try {
             Branchdam.bindingCaptureTimeFromFilename(name, tz)
         } catch (_: LinkageError) {
