@@ -95,23 +95,34 @@ class NavigationSuiteScaffoldTest {
             }
         }
 
+        // Navigation chrome is visible on the tab route.
+        composeRule.onNodeWithText("Gallery").assertIsDisplayed()
+        composeRule.onNodeWithText("Lineage").assertIsDisplayed()
+
         // Scroll to item 120 and increment the rememberSaveable counter.
         composeRule.onNodeWithText("Scroll to 120").performClick()
         composeRule.onNodeWithText("Count: 0").performClick()
         composeRule.onNodeWithText("Count: 1").performClick()
         composeRule.waitForIdle()
         assertEquals(120, firstVisibleItemIndex)
+        composeRule.onNodeWithText("Item 120").assertIsDisplayed()
+        composeRule.onNodeWithText("Item 0").assertDoesNotExist()
         composeRule.onNodeWithText("Count: 2").assertIsDisplayed()
 
         // Navigate to a detail route outside bottomNavRoutes, then pop back.
         composeRule.onNodeWithText("Open detail").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Detail screen").assertIsDisplayed()
+        composeRule.onNodeWithText("Gallery").assertDoesNotExist()
+        composeRule.onNodeWithText("Lineage").assertDoesNotExist()
 
         composeRule.runOnIdle { navController.popBackStack() }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithText("Gallery").assertIsDisplayed()
         assertEquals(120, firstVisibleItemIndex)
+        composeRule.onNodeWithText("Item 120").assertIsDisplayed()
+        composeRule.onNodeWithText("Item 0").assertDoesNotExist()
         composeRule.onNodeWithText("Count: 2").assertIsDisplayed()
     }
 
