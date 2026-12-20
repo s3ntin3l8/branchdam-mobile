@@ -27,10 +27,18 @@ import com.branchdam.mobile.ui.gallery.GalleryMediaType
 import com.branchdam.mobile.ui.gallery.GalleryViewModel
 import com.branchdam.mobile.ui.gallery.formatDateTaken
 import com.branchdam.mobile.ui.gallery.formatFileSize
+import com.branchdam.mobile.service.SyncScheduler
+import com.branchdam.mobile.ui.gallery.UploadBatchProgress
 import com.branchdam.mobile.ui.settings.GalleryFolderPrefs
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -88,6 +96,9 @@ class GalleryViewModelTest {
         GalleryViewModel.isDownloadedCopy = EngineHolder::isDownloadedCopy
         GalleryViewModel.enqueueDeleteEvent = EngineHolder::enqueueDeleteEvent
         GalleryViewModel.forgetDownloadedMedia = EngineHolder::forgetDownloadedMedia
+        GalleryViewModel.appScope = null
+        GalleryViewModel.triggerImmediateSync = SyncScheduler::triggerImmediateSync
+        GalleryViewModel.enqueueItemSuspending = null
         EngineHolder.mockMediaStatusMap.clear()
     }
 
@@ -1253,6 +1264,7 @@ class GalleryViewModelTest {
         }
         val spyContext = org.mockito.Mockito.spy(app)
         whenever(spyContext.contentResolver).thenReturn(resolver)
+        whenever(spyContext.applicationContext).thenReturn(spyContext)
         return spyContext
     }
 
@@ -1904,5 +1916,206 @@ class GalleryViewModelTest {
         assertEquals("Aug 10", fmt(days(d(8, 10), d(8, 10))))
         assertEquals("from Aug 10, 2026", fmt(collection(to = "").toDateRange()!!))
         assertEquals("until Aug 24, 2026", fmt(collection(from = "").toDateRange()!!))
+    }
+
+    @Test
+    fun testUploadSelectedItems_clearsSelectionAndMarksPendingBeforeEnqueueCompletes() = runTest(testDispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val injectedScope = CoroutineScope(SupervisorJob() + testDispatcher)
+        try {
+            GalleryViewModel.appScope = injectedScope
+            GalleryViewModel.triggerImmediateSync = {}
+            GalleryViewModel.enqueueItemSuspending = { _, _, _ ->
+                gate.await()
+                true
+            }
+
+            val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+            val items = listOf(galleryItem(1L), galleryItem(2L))
+            viewModel.setItemsForTesting(items)
+            viewModel.toggleSelection(1L)
+            viewModel.toggleSelection(2L)
+
+            var callbackCount = -1
+            viewModel.uploadSelectedItems(ApplicationProvider.getApplicationContext()) { callbackCount = it }
+
+            assertTrue("selection must clear immediately", viewModel.selectedItemIds.value.isEmpty())
+            assertTrue("items must be marked PENDING immediately", viewModel.items.value.all { it.backupStatus == "PENDING" })
+            assertEquals(
+                UploadBatchProgress(completed = 0, total = 2, succeeded = 0, failed = 0, isDone = false),
+                viewModel.uploadBatchProgress.value,
+            )
+
+            runCurrent()
+            assertEquals("callback must wait until batch finishes", -1, callbackCount)
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(2, callbackCount)
+            assertEquals(
+                UploadBatchProgress(completed = 2, total = 2, succeeded = 2, failed = 0, isDone = true),
+                viewModel.uploadBatchProgress.value,
+            )
+        } finally {
+            injectedScope.cancel()
+        }
+    }
+
+    @Test
+    fun testUploadSelectedItems_capsConcurrencyAtThree() = runTest(testDispatcher) {
+        val inFlight = AtomicInteger(0)
+        val peak = AtomicInteger(0)
+        val gates = (1L..8L).associateWith { CompletableDeferred<Unit>() }
+        val injectedScope = CoroutineScope(SupervisorJob() + testDispatcher)
+        try {
+            GalleryViewModel.appScope = injectedScope
+            GalleryViewModel.triggerImmediateSync = {}
+            GalleryViewModel.enqueueItemSuspending = { _, item, _ ->
+                val cur = inFlight.incrementAndGet()
+                peak.updateAndGet { prev -> maxOf(prev, cur) }
+                try {
+                    gates.getValue(item.mediaItem.id).await()
+                    true
+                } finally {
+                    inFlight.decrementAndGet()
+                }
+            }
+
+            val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+            val items = (1L..8L).map { galleryItem(it) }
+            viewModel.setItemsForTesting(items)
+            items.forEach { viewModel.toggleSelection(it.mediaItem.id) }
+
+            var callbackCount = -1
+            viewModel.uploadSelectedItems(ApplicationProvider.getApplicationContext()) { callbackCount = it }
+            runCurrent()
+
+            assertEquals("at most 3 enqueues may be in flight at once", 3, peak.get())
+            assertEquals(3, inFlight.get())
+
+            gates.values.forEach { it.complete(Unit) }
+            advanceUntilIdle()
+
+            assertEquals(3, peak.get())
+            assertEquals(8, callbackCount)
+        } finally {
+            injectedScope.cancel()
+        }
+    }
+
+    @Test
+    fun testUploadSelectedItems_failedItemRestoresPreviousStatusAndCountsFailure() = runTest(testDispatcher) {
+        val injectedScope = CoroutineScope(SupervisorJob() + testDispatcher)
+        try {
+            GalleryViewModel.appScope = injectedScope
+            GalleryViewModel.triggerImmediateSync = {}
+            GalleryViewModel.enqueueItemSuspending = { _, item, _ ->
+                item.mediaItem.id != 2L
+            }
+
+            val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+            advanceUntilIdle()
+            val items = listOf(
+                galleryItem(1L).copy(backupStatus = "NOT_ENQUEUED"),
+                galleryItem(2L).copy(backupStatus = "FAILED"),
+                galleryItem(3L).copy(backupStatus = "NOT_ENQUEUED"),
+            )
+            viewModel.setItemsForTesting(items)
+            items.forEach { viewModel.toggleSelection(it.mediaItem.id) }
+
+            var callbackCount = -1
+            viewModel.uploadSelectedItems(ApplicationProvider.getApplicationContext()) { callbackCount = it }
+            advanceUntilIdle()
+
+            assertEquals(2, callbackCount)
+            val byId = viewModel.items.value.associateBy { it.mediaItem.id }
+            assertEquals("PENDING", byId.getValue(1L).backupStatus)
+            assertEquals("FAILED", byId.getValue(2L).backupStatus)
+            assertEquals("PENDING", byId.getValue(3L).backupStatus)
+            assertEquals(
+                UploadBatchProgress(completed = 3, total = 3, succeeded = 2, failed = 1, isDone = true),
+                viewModel.uploadBatchProgress.value,
+            )
+        } finally {
+            injectedScope.cancel()
+        }
+    }
+
+    @Test
+    fun testUploadSelectedItems_triggersSyncAfterFirstSuccess() = runTest(testDispatcher) {
+        val gates = (1L..3L).associateWith { CompletableDeferred<Unit>() }
+        val syncCalls = AtomicInteger(0)
+        val injectedScope = CoroutineScope(SupervisorJob() + testDispatcher)
+        try {
+            GalleryViewModel.appScope = injectedScope
+            GalleryViewModel.triggerImmediateSync = { syncCalls.incrementAndGet() }
+            GalleryViewModel.enqueueItemSuspending = { _, item, _ ->
+                gates.getValue(item.mediaItem.id).await()
+                true
+            }
+
+            val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+            val items = (1L..3L).map { galleryItem(it) }
+            viewModel.setItemsForTesting(items)
+            items.forEach { viewModel.toggleSelection(it.mediaItem.id) }
+
+            viewModel.uploadSelectedItems(ApplicationProvider.getApplicationContext()) {}
+            runCurrent()
+            assertEquals("sync must not fire before any success", 0, syncCalls.get())
+
+            gates.getValue(1L).complete(Unit)
+            runCurrent()
+            assertEquals("sync must fire after the first success", 1, syncCalls.get())
+
+            gates.getValue(2L).complete(Unit)
+            runCurrent()
+            assertEquals("sync must not fire again mid-batch", 1, syncCalls.get())
+
+            gates.getValue(3L).complete(Unit)
+            advanceUntilIdle()
+            assertEquals("final sync call fires after batch finishes", 2, syncCalls.get())
+        } finally {
+            injectedScope.cancel()
+        }
+    }
+
+    @Test
+    fun testUploadSelectedItems_survivesViewModelOnCleared() = runTest(testDispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val enqueuedIds = mutableListOf<Long>()
+        val syncCalls = AtomicInteger(0)
+        val injectedScope = CoroutineScope(SupervisorJob() + testDispatcher)
+        try {
+            GalleryViewModel.appScope = injectedScope
+            GalleryViewModel.triggerImmediateSync = { syncCalls.incrementAndGet() }
+            GalleryViewModel.enqueueItemSuspending = { _, item, _ ->
+                gate.await()
+                synchronized(enqueuedIds) { enqueuedIds.add(item.mediaItem.id) }
+                true
+            }
+
+            val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+            val items = listOf(galleryItem(1L), galleryItem(2L))
+            viewModel.setItemsForTesting(items)
+            items.forEach { viewModel.toggleSelection(it.mediaItem.id) }
+
+            var callbackCount = -1
+            viewModel.uploadSelectedItems(ApplicationProvider.getApplicationContext()) { callbackCount = it }
+            runCurrent()
+
+            val clearMethod = androidx.lifecycle.ViewModel::class.java.getDeclaredMethod("onCleared")
+            clearMethod.isAccessible = true
+            clearMethod.invoke(viewModel)
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(setOf(1L, 2L), enqueuedIds.toSet())
+            assertEquals(2, callbackCount)
+            assertEquals(2, syncCalls.get())
+        } finally {
+            injectedScope.cancel()
+        }
     }
 }
