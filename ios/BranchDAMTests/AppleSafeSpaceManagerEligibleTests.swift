@@ -136,4 +136,100 @@ final class AppleSafeSpaceManagerEligibleTests: XCTestCase {
         XCTAssertEqual(report.reclaimedCount, 0)
         XCTAssertEqual(report.estimatedBytesFreed, 0)
     }
+
+    // MARK: - Free up modes
+
+    private static let gb: Int64 = 1024 * 1024 * 1024
+    private static let now = Date(timeIntervalSince1970: 1_781_524_800) // 2026-06-15
+    private static func date(_ y: Int, _ m: Int) -> Date {
+        Calendar(identifier: .gregorian).date(from: DateComponents(year: y, month: m, day: 15, hour: 12))!
+    }
+    private static func cand(
+        _ id: String, _ size: Int64, _ y: Int, _ m: Int, video: Bool = false, name: String = ""
+    ) -> SafeSpaceCandidate {
+        SafeSpaceCandidate(
+            localId: id, sizeBytes: size, isVerified: true,
+            creationDate: date(y, m), isVideo: video, duration: 61, filename: name
+        )
+    }
+    private var library: [SafeSpaceCandidate] {
+        [
+            Self.cand("a", Self.gb, 2022, 1),
+            Self.cand("b", Self.gb, 2023, 1),
+            Self.cand("c", 2 * Self.gb, 2024, 1, video: true),
+            Self.cand("d", 3 * Self.gb, 2025, 1, video: true),
+            Self.cand("e", Self.gb, 2026, 5),
+        ]
+    }
+
+    func testOldestFirstStopsAtTarget() {
+        let picked = FreeUpSelection.select(mode: .oldestByBytes(2 * Self.gb), from: library, now: Self.now)
+        XCTAssertEqual(picked.map(\.localId), ["a", "b"])
+        XCTAssertEqual(FreeUpSelection.select(mode: .oldestByBytes(Self.gb + 1), from: library).map(\.localId), ["a", "b"])
+        XCTAssertTrue(FreeUpSelection.select(mode: .oldestByBytes(0), from: library).isEmpty)
+    }
+
+    func testOlderThanMonths() {
+        let picked = FreeUpSelection.select(mode: .olderThanMonths(12), from: library, now: Self.now)
+        XCTAssertEqual(picked.map(\.localId), ["a", "b", "c", "d"])
+        XCTAssertTrue(FreeUpSelection.select(mode: .olderThanMonths(0), from: library, now: Self.now).isEmpty)
+    }
+
+    func testLargestVideosOnlyVideosBiggestFirst() {
+        XCTAssertEqual(FreeUpSelection.select(mode: .largestVideosByBytes(3 * Self.gb), from: library).map(\.localId), ["d"])
+        XCTAssertEqual(FreeUpSelection.select(mode: .largestVideosByBytes(4 * Self.gb), from: library).map(\.localId), ["d", "c"])
+        XCTAssertEqual(FreeUpSelection.select(mode: .largestVideosByCount(1), from: library).map(\.localId), ["d"])
+    }
+
+    func testRawModePicksOnlyPairedRaws() {
+        let items = [
+            Self.cand("raw1", 10, 2024, 1, name: "IMG_1.DNG"),
+            Self.cand("raw2", 10, 2024, 1, name: "IMG_2.DNG"),
+        ]
+        XCTAssertEqual(FreeUpSelection.select(mode: .rawOfPairs, from: items, rawIdsWithJpeg: ["raw1"]).map(\.localId), ["raw1"])
+        XCTAssertTrue(FreeUpSelection.select(mode: .rawOfPairs, from: items).isEmpty)
+    }
+
+    func testPreviewEqualsWhatIsSentAndAFailingGateIsSkipped() {
+        let preview = FreeUpSelection.select(mode: .largestVideosByCount(2), from: library)
+        var deleted = [String]()
+        let report = AppleSafeSpaceManager.reclaimSafeSpace(
+            candidates: preview,
+            engineReclaimHandler: { id in id == "c" ? (eligible: false, reason: "no-local-hash") : (eligible: true, reason: "") },
+            deletionHandler: { id in deleted.append(id); return true },
+            snapshotHandler: { _ in ReclaimAssetSnapshot(modifiedAt: Date(timeIntervalSince1970: 1_000), resourceTypes: [.video]) }
+        )
+        XCTAssertEqual(report.totalCandidates, preview.count)
+        XCTAssertEqual(deleted, ["d"], "the item the gate refused is never deleted")
+        XCTAssertEqual(report.estimatedBytesFreed, 3 * Self.gb)
+
+        let all = FreeUpSelection.select(mode: .largestVideosByCount(2), from: library)
+        var sent = [String]()
+        _ = AppleSafeSpaceManager.reclaimSafeSpace(
+            candidates: all,
+            engineReclaimHandler: { _ in (eligible: true, reason: "") },
+            deletionHandler: { id in sent.append(id); return true },
+            snapshotHandler: { _ in ReclaimAssetSnapshot(modifiedAt: Date(timeIntervalSince1970: 1_000), resourceTypes: [.video]) }
+        )
+        XCTAssertEqual(sent.sorted(), all.map(\.localId).sorted())
+        XCTAssertEqual(FreeUpSelection.totalBytes(all), 5 * Self.gb)
+    }
+
+    func testAmountsBuildModesAndNeverTrapOnNonsense() {
+        XCTAssertEqual(FreeUpKind.mode(kind: .oldest, target: .gigabytes, amount: "2"), .oldestByBytes(2 * Self.gb))
+        XCTAssertEqual(FreeUpKind.mode(kind: .oldest, target: .gigabytes, amount: "1,5"), .oldestByBytes(Int64(1.5 * Double(Self.gb))))
+        XCTAssertEqual(FreeUpKind.mode(kind: .oldest, target: .months, amount: "6"), .olderThanMonths(6))
+        XCTAssertEqual(FreeUpKind.mode(kind: .largestVideos, target: .count, amount: "3"), .largestVideosByCount(3))
+        XCTAssertEqual(FreeUpKind.mode(kind: .everything, target: .gigabytes, amount: "x"), .everything)
+        XCTAssertEqual(FreeUpKind.mode(kind: .rawPairs, target: .gigabytes, amount: ""), .rawOfPairs)
+        for kindTarget in [(FreeUpKind.oldest, FreeUpTarget.gigabytes), (.oldest, .months),
+                           (.largestVideos, .gigabytes), (.largestVideos, .count)] {
+            for bad in ["", "0", "-3", "abc", "nan", "inf"] {
+                XCTAssertNil(FreeUpKind.mode(kind: kindTarget.0, target: kindTarget.1, amount: bad), "\(bad)")
+            }
+            // Huge numbers are clamped, not a crash.
+            XCTAssertNotNil(FreeUpKind.mode(kind: kindTarget.0, target: kindTarget.1, amount: "9999999999"))
+            XCTAssertNotNil(FreeUpKind.mode(kind: kindTarget.0, target: kindTarget.1, amount: String(repeating: "9", count: 30)))
+        }
+    }
 }

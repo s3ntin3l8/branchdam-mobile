@@ -272,6 +272,7 @@ class FakeMediaStoreProvider : ContentProvider() {
                 bucket_display_name TEXT,
                 orientation INTEGER,
                 is_favorite INTEGER NOT NULL DEFAULT 0,
+                duration INTEGER NOT NULL DEFAULT 0,
                 is_video INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent(),

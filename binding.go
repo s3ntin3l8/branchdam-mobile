@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/s3ntin3l8/branchdam-mobile/core/engine"
 )
 
 // gomobile-compatible binding layer. gomobile's gobind skips methods that
@@ -387,6 +389,26 @@ func BindingCheckSafeSpaceCandidatesWithState(states string) (string, error) {
 		return "", checkErr
 	}
 	b, err := json.Marshal(verdicts)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// BindingRawJpegPairs picks the RAW (.dng) items that have a JPEG with the same
+// base name in the same folder. items is a JSON array of
+// {"id":..., "folder":..., "name":...}; the result is a JSON array of the RAW
+// IDs. It reads nothing from the engine and decides nothing about safety: the
+// reclaim gate still runs on every returned ID.
+func BindingRawJpegPairs(items string) (string, error) {
+	if strings.TrimSpace(items) == "" {
+		return "[]", nil
+	}
+	var in []engine.PairItem
+	if err := json.Unmarshal([]byte(items), &in); err != nil {
+		return "", newError(CodeInvalidInput, "items is not valid JSON: %v", err)
+	}
+	b, err := json.Marshal(engine.RawsWithJPEG(in))
 	if err != nil {
 		return "", err
 	}

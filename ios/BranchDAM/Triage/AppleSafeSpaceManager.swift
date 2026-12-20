@@ -6,11 +6,93 @@ public struct SafeSpaceCandidate: Equatable, Sendable {
     public let localId: String
     public let sizeBytes: Int64
     public let isVerified: Bool
+    /// What the "Free up" modes sort and filter on. Defaults keep older call sites unchanged.
+    public let creationDate: Date?
+    public let isVideo: Bool
+    public let duration: TimeInterval
+    public let filename: String
 
-    public init(localId: String, sizeBytes: Int64, isVerified: Bool) {
+    public init(
+        localId: String,
+        sizeBytes: Int64,
+        isVerified: Bool,
+        creationDate: Date? = nil,
+        isVideo: Bool = false,
+        duration: TimeInterval = 0,
+        filename: String = ""
+    ) {
         self.localId = localId
         self.sizeBytes = sizeBytes
         self.isVerified = isVerified
+        self.creationDate = creationDate
+        self.isVideo = isVideo
+        self.duration = duration
+        self.filename = filename
+    }
+}
+
+/// How "Free up" chooses among the backed-up items. Every mode only narrows the list:
+/// each pick still goes through `AppleSafeSpaceManager.decideReclaim`.
+public enum FreeUpMode: Equatable, Sendable {
+    case everything
+    case oldestByBytes(Int64)
+    case olderThanMonths(Int)
+    case largestVideosByBytes(Int64)
+    case largestVideosByCount(Int)
+    /// The RAW of RAW+JPEG pairs the phone holds as separate photos.
+    case rawOfPairs
+}
+
+/// Pure selection of the candidates a `FreeUpMode` frees.
+public enum FreeUpSelection {
+    /// The candidates `mode` picks. `rawIdsWithJpeg` holds the local IDs the core's pairing rule
+    /// (`BindingRawJpegPairs`) matched to a same-name JPEG; only `.rawOfPairs` reads it.
+    public static func select(
+        mode: FreeUpMode,
+        from candidates: [SafeSpaceCandidate],
+        rawIdsWithJpeg: Set<String> = [],
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> [SafeSpaceCandidate] {
+        let verified = candidates.filter(\.isVerified)
+        let oldestFirst: (SafeSpaceCandidate, SafeSpaceCandidate) -> Bool = {
+            ($0.creationDate!, $0.localId) < ($1.creationDate!, $1.localId)
+        }
+        let largestFirst: (SafeSpaceCandidate, SafeSpaceCandidate) -> Bool = {
+            ($0.sizeBytes, $1.localId) > ($1.sizeBytes, $0.localId)
+        }
+        switch mode {
+        case .everything:
+            return verified
+        case .oldestByBytes(let target):
+            return takeUntil(verified.filter { $0.creationDate != nil }.sorted(by: oldestFirst), bytes: target)
+        case .olderThanMonths(let months):
+            guard months > 0, let cutoff = calendar.date(byAdding: .month, value: -months, to: now) else { return [] }
+            return verified.filter { ($0.creationDate ?? .distantFuture) < cutoff }.sorted(by: oldestFirst)
+        case .largestVideosByBytes(let target):
+            return takeUntil(verified.filter(\.isVideo).sorted(by: largestFirst), bytes: target)
+        case .largestVideosByCount(let count):
+            return Array(verified.filter(\.isVideo).sorted(by: largestFirst).prefix(max(count, 0)))
+        case .rawOfPairs:
+            return verified.filter { rawIdsWithJpeg.contains($0.localId) }
+        }
+    }
+
+    /// Items in order until their sizes reach `bytes` (the one that crosses it included).
+    private static func takeUntil(_ sorted: [SafeSpaceCandidate], bytes target: Int64) -> [SafeSpaceCandidate] {
+        guard target > 0 else { return [] }
+        var out = [SafeSpaceCandidate]()
+        var total: Int64 = 0
+        for item in sorted {
+            if total >= target { break }
+            out.append(item)
+            total += item.sizeBytes
+        }
+        return out
+    }
+
+    public static func totalBytes(_ items: [SafeSpaceCandidate]) -> Int64 {
+        items.reduce(0) { $0 + $1.sizeBytes }
     }
 }
 
