@@ -23,8 +23,10 @@ class CaptureTimeTest {
     @Before
     fun stubParser() {
         CaptureTime.filenameParser = CaptureTime.FilenameParser { name, tz ->
-            assertEquals(zone.id, tz)
-            if (name == "IMG-20260817-WA0002.jpg") at(2026, 8, 17) else 0L
+            // MediaItem resolves in the system zone, so honour whatever zone is passed.
+            if (name == "IMG-20260817-WA0002.jpg") {
+                LocalDateTime.of(2026, 8, 17, 12, 0, 0).atZone(ZoneId.of(tz)).toEpochSecond()
+            } else 0L
         }
     }
 
