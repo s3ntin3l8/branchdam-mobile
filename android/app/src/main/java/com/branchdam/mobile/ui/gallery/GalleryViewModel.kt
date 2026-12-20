@@ -478,6 +478,14 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             ?: (getApplication<Application>() as? BranchDamApplication)?.appScope
             ?: fallbackUploadScope
 
+    private val motionIndex = MotionPhotoIndex(
+        File(application.noBackupFilesDir, MotionPhotoIndex.FILE_NAME),
+    ) { uri -> motionPhotoDetector(application, uri) }
+
+    /** Resolved flags keyed by `uri|modified|size`, so a republished list keeps its badges. */
+    private val motionFlags = ConcurrentHashMap<String, Boolean>()
+    private var motionScanJob: Job? = null
+
     init {
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
         loadItems()
@@ -577,14 +585,6 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             }
         }
     }
-
-    private val motionIndex = MotionPhotoIndex(
-        File(application.noBackupFilesDir, MotionPhotoIndex.FILE_NAME),
-    ) { uri -> motionPhotoDetector(application, uri) }
-
-    /** Resolved flags keyed by `uri|modified|size`, so a republished list keeps its badges. */
-    private val motionFlags = ConcurrentHashMap<String, Boolean>()
-    private var motionScanJob: Job? = null
 
     private fun motionKey(m: MediaItem) = "${m.contentUri}|${m.dateModifiedUnix}|${m.sizeBytes}"
 
