@@ -105,6 +105,15 @@ CREATE TABLE IF NOT EXISTS device_state (
     value_unix          INTEGER NOT NULL DEFAULT 0
 );
 
+-- A report remains pending until its server acknowledges a terminal state.
+CREATE TABLE IF NOT EXISTS import_run (
+    run_id              TEXT    PRIMARY KEY,
+    server_url          TEXT    NOT NULL,
+    agent_id            TEXT    NOT NULL,
+    report_json         BLOB    NOT NULL,
+    UNIQUE (server_url, agent_id)
+);
+
 -- server_removal holds a removal the server queued for this device after an
 -- "everywhere" trash (branchDAM#1261). removal_id is the server's id. local_id
 -- is the phone item the node maps to ('' when none: result is then

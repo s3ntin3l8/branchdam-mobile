@@ -2,6 +2,7 @@ package queue
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -118,6 +119,38 @@ func (q *Queue) DB() *sql.DB {
 
 func nowUnix() int64 {
 	return time.Now().Unix()
+}
+
+// PendingImportRun returns the last report for the given server and agent.
+// An empty run ID means there is no report to recover.
+func (q *Queue) PendingImportRun(serverURL, agentID string) (runID string, reportJSON []byte, err error) {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	err = q.db.QueryRow(`SELECT run_id, report_json FROM import_run WHERE server_url = ? AND agent_id = ?`,
+		serverURL, agentID).Scan(&runID, &reportJSON)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return runID, reportJSON, err
+}
+
+// SaveImportRun records a report before it is sent. Another run's pending
+// report for the same server and agent must be cleared before inserting a new run.
+func (q *Queue) SaveImportRun(serverURL, agentID, runID string, reportJSON []byte) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	_, err := q.db.Exec(`INSERT INTO import_run (run_id, server_url, agent_id, report_json) VALUES (?, ?, ?, ?)
+		ON CONFLICT (run_id) DO UPDATE SET report_json = excluded.report_json`,
+		runID, serverURL, agentID, reportJSON)
+	return err
+}
+
+// ClearImportRun removes a report after its terminal state is acknowledged.
+func (q *Queue) ClearImportRun(runID string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	_, err := q.db.Exec(`DELETE FROM import_run WHERE run_id = ?`, runID)
+	return err
 }
 
 // addedColumns lists the columns introduced after a table's first release,
