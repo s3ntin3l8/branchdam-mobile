@@ -366,3 +366,11 @@
 "No" = "No";
 "%@+ assets • %@+ stored on server" = "%1$@+ assets • %2$@+ stored on server";
 "Showing the newest %@ assets" = "Showing the newest %@ assets";
+"Details" = "Details";
+"Loading details…" = "Loading details…";
+"Capture Time" = "Capture Time";
+"Duration" = "Duration";
+"Tags" = "Tags";
+"%@ × %@ (%@ MP)" = "%1$@ × %2$@ (%3$@ MP)";
+"Update the branchDAM server to see more details" = "Update the branchDAM server to see more details";
+"Couldn't load more details from the server." = "Couldn't load more details from the server.";
