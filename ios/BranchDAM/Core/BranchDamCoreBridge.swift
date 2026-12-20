@@ -210,8 +210,25 @@ public struct ServerAssetList: Codable, Equatable, Sendable {
     }
 }
 
-/// A server call (the asset list or a thumbnail) was made while the engine
-/// is not open.
+/// What `BindingGetServerAssetDetail` adds to a list row: capture time,
+/// camera, dimensions and tags. Every field is optional on the wire; the
+/// core sends "" or 0 for one the server has no value for.
+public struct ServerAssetDetail: Decodable, Equatable, Sendable {
+    /// RFC 3339 with the capture offset, e.g. `2025-10-09T08:06:40+02:00`.
+    public var capturedAt: String?
+    public var captureTimeSource: String?
+    public var cameraMake: String?
+    public var cameraModel: String?
+    public var lensModel: String?
+    public var width: Int?
+    public var height: Int?
+    public var durationMs: Int64?
+    public var thumbState: String?
+    public var tags: [String]?
+}
+
+/// A server call (the asset list, a thumbnail or an asset's detail) was made
+/// while the engine is not open.
 public struct ServerAssetsEngineNotReady: Error, Equatable {
     public init() {}
 }
@@ -1314,6 +1331,27 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         return try JSONDecoder().decode(ServerAssetList.self, from: Data(json.utf8))
         #else
         return ServerAssetList()
+        #endif
+    }
+
+    /// The server's detail of `nodeUuid`. A network call the core bounds to
+    /// 20 s, run off the main actor and the bridge's queues like the list.
+    /// Throws like `listServerAssets`.
+    public func serverAssetDetail(nodeUuid: String) async throws -> ServerAssetDetail {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result { try self.serverAssetDetailBlocking(nodeUuid: nodeUuid) })
+            }
+        }
+    }
+
+    private func serverAssetDetailBlocking(nodeUuid: String) throws -> ServerAssetDetail {
+        guard isInitialized else { throw ServerAssetsEngineNotReady() }
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        let json = try Self.callBindingString { BranchdamBindingGetServerAssetDetail(nodeUuid, $0) }
+        return try JSONDecoder().decode(ServerAssetDetail.self, from: Data(json.utf8))
+        #else
+        return ServerAssetDetail()
         #endif
     }
 
