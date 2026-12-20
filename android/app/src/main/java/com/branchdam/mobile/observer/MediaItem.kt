@@ -21,6 +21,8 @@ data class MediaItem(
     val isFavorite: Boolean = false,
     /** MediaStore `DATE_MODIFIED` (seconds); 0 when not projected. Part of the motion-photo index key. */
     val dateModifiedUnix: Long = 0L,
+    /** MediaStore `DURATION` in ms for videos; 0 when unknown or not projected. */
+    val durationMillis: Long = 0L,
 ) {
     /**
      * Capture time in unix seconds: DATE_TAKEN, else a date in the filename,

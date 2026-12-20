@@ -780,6 +780,27 @@ object EngineHolder {
     private const val SAFE_SPACE_CHECK_CHUNK = 200
 
     /**
+     * The IDs of the RAW (.dng) items that have a JPEG of the same base name in the
+     * same folder (the core's pairing rule). Empty when the engine library is
+     * unavailable or the call fails, so the RAW mode then offers nothing.
+     */
+    fun rawIdsWithJpeg(items: List<com.branchdam.mobile.triage.PairInput>): Set<String> {
+        if (items.isEmpty() || !nativeAvailable.get()) return emptySet()
+        return try {
+            val input = org.json.JSONArray()
+            for (it in items) {
+                input.put(org.json.JSONObject().put("id", it.id).put("folder", it.folder).put("name", it.name))
+            }
+            val json = queryExecutor.submit(Callable { Branchdam.bindingRawJpegPairs(input.toString()) }).get()
+            val out = org.json.JSONArray(json)
+            (0 until out.length()).map { out.getString(it) }.toSet()
+        } catch (t: Throwable) {
+            Log.w(TAG, "rawIdsWithJpeg failed: $t")
+            emptySet()
+        }
+    }
+
+    /**
      * Streams localPath through the BLAKE3-256 hasher and returns the
      * 64-hex-character digest. Used by the OTG ingest pipeline (T2-7) to
      * verify a staged file's bytes match what the source claimed before

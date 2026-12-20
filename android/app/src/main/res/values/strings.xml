@@ -473,6 +473,23 @@
         <item quantity="one">%1$d video</item>
         <item quantity="other">%1$d videos</item>
     </plurals>
+    <string name="safespace_mode_title">Free up</string>
+    <string name="safespace_mode_everything">Everything safe</string>
+    <string name="safespace_mode_oldest">Oldest first</string>
+    <string name="safespace_mode_largest_videos">Largest videos</string>
+    <string name="safespace_mode_raw_pairs">RAW of RAW+JPEG</string>
+    <string name="safespace_target_gb">Free X GB</string>
+    <string name="safespace_target_months">Older than N months</string>
+    <string name="safespace_target_count">Top N</string>
+    <string name="safespace_amount_gb">Gigabytes</string>
+    <string name="safespace_amount_months">Months</string>
+    <string name="safespace_amount_count">Videos</string>
+    <string name="safespace_raw_pairs_hint">Deletes the RAW (.dng) where the phone also has the matching JPEG. The JPEG stays; the RAW is safe on the server.</string>
+    <string name="safespace_preview_title">Preview</string>
+    <string name="safespace_preview_nothing">Nothing matches.</string>
+    <string name="safespace_preview_summary">%1$d items · %2$s</string>
+    <string name="safespace_preview_range">%1$s – %2$s</string>
+    <string name="safespace_preview_video_row">%1$s · %2$s · %3$s · %4$s</string>
     <string name="safespace_will_free">What would be freed</string>
     <string name="safespace_not_yet_safe_title">Not yet safe</string>
     <string name="safespace_reason_not_verified">Not verified yet — the server has not confirmed the hash.</string>

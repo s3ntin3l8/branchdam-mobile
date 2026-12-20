@@ -162,6 +162,21 @@
 "Reclaiming…" = "Reclaiming…";
 "Free Up %lld MB" = "Free Up %lld MB";
 "Kept %lld: %@" = "Kept %1$lld: %2$@";
+"Free up" = "Free up";
+"Everything safe" = "Everything safe";
+"Oldest first" = "Oldest first";
+"Largest videos" = "Largest videos";
+"RAW of RAW+JPEG" = "RAW of RAW+JPEG";
+"Target" = "Target";
+"Free X GB" = "Free X GB";
+"Older than N months" = "Older than N months";
+"Top N" = "Top N";
+"Amount" = "Amount";
+"Deletes the RAW where the phone also has the matching JPEG. The JPEG stays; the RAW is safe on the server." = "Deletes the RAW where the phone also has the matching JPEG. The JPEG stays; the RAW is safe on the server.";
+"Nothing matches." = "Nothing matches.";
+"%lld items · %@" = "%1$lld items · %2$@";
+"%@ – %@" = "%1$@ – %2$@";
+"%@ · %@ · %@ · %@" = "%1$@ · %2$@ · %3$@ · %4$@";
 
 /* Why a reclaim kept an item (AppleSafeSpaceManager) */
 "Its files could not be read" = "Its files could not be read";

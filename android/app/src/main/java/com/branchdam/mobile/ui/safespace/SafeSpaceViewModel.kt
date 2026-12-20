@@ -15,10 +15,14 @@ import com.branchdam.mobile.triage.NotYetSafeReason
 import com.branchdam.mobile.triage.SafeSpaceGroup
 import com.branchdam.mobile.triage.bucketNotYetSafe
 import com.branchdam.mobile.triage.groupSafeSpaceByMonth
+import com.branchdam.mobile.triage.FreeUpKind
+import com.branchdam.mobile.triage.FreeUpPreview
+import com.branchdam.mobile.triage.FreeUpTarget
 import com.branchdam.mobile.triage.LocalFileState
+import com.branchdam.mobile.triage.buildFreeUpMode
+import com.branchdam.mobile.triage.pairInputs
+import com.branchdam.mobile.triage.resolveFreeUp
 import com.branchdam.mobile.triage.reclaimCandidateItems
-import com.branchdam.mobile.triage.selectedBytes
-import com.branchdam.mobile.triage.selectedItems
 import com.branchdam.mobile.triage.summarizeSafeSpace
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +47,14 @@ data class SafeSpaceUiState(
     val checkedCount: Int = 0,
     /** Backed-up items the server does not (yet) consider safe to reclaim. */
     val notYetVerifiedCount: Int = 0,
+    /** Which "Free up" mode is picked, its target and the amount typed for it. */
+    val kind: FreeUpKind = FreeUpKind.EVERYTHING,
+    val target: FreeUpTarget = FreeUpTarget.GIGABYTES,
+    val amount: String = "",
+    /** The items the picked mode would free: exactly what "Free Up" sends to the reclaim gate. */
+    val preview: FreeUpPreview = FreeUpPreview(emptyList()),
+    /** Content URIs of verified RAWs whose same-folder JPEG is on the phone. */
+    val rawIdsWithJpeg: Set<String> = emptySet(),
     val isLoading: Boolean = false,
     val isReclaiming: Boolean = false,
     val reclaimMessage: String? = null,
@@ -85,6 +97,8 @@ class SafeSpaceViewModel(application: Application) : AndroidViewModel(applicatio
                         reclaimableBytes = 0L,
                         groups = emptyList(),
                         selectedKeys = emptySet(),
+                        preview = FreeUpPreview(emptyList()),
+                        rawIdsWithJpeg = emptySet(),
                         notYetSafe = emptyMap(),
                         verifiedCount = 0,
                         checkedCount = candidates.size,
@@ -100,30 +114,49 @@ class SafeSpaceViewModel(application: Application) : AndroidViewModel(applicatio
             val summary = summarizeSafeSpace(candidates, verdicts)
             val groups = groupSafeSpaceByMonth(summary.eligible)
             val keys = groups.map { it.key }.toSet()
+            // The pairing looks at every photo on the phone: the JPEG stays whatever its state,
+            // only the RAW must be verified (it is a verified item to be picked at all).
+            val rawIds = EngineHolder.rawIdsWithJpeg(pairInputs(allItems))
             _uiState.update {
                 it.copy(
-                    reclaimableBytes = selectedBytes(groups, keys),
                     groups = groups,
                     selectedKeys = keys,
+                    rawIdsWithJpeg = rawIds,
                     notYetSafe = bucketNotYetSafe(candidates, verdicts),
                     verifiedCount = summary.eligible.size,
                     checkedCount = summary.checkedCount,
                     notYetVerifiedCount = summary.ineligibleCount,
                     isLoading = false,
-                )
+                ).withPreview()
             }
         }
+    }
+
+    fun setKind(kind: FreeUpKind) = _uiState.update {
+        val target = when (kind) {
+            FreeUpKind.OLDEST -> FreeUpTarget.GIGABYTES
+            FreeUpKind.LARGEST_VIDEOS -> FreeUpTarget.GIGABYTES
+            else -> it.target
+        }
+        it.copy(kind = kind, target = target, amount = defaultAmount(target)).withPreview()
+    }
+
+    fun setTarget(target: FreeUpTarget) =
+        _uiState.update { it.copy(target = target, amount = defaultAmount(target)).withPreview() }
+
+    fun setAmount(amount: String) = _uiState.update { it.copy(amount = amount.take(8)).withPreview() }
+
+    private fun defaultAmount(target: FreeUpTarget) = when (target) {
+        FreeUpTarget.GIGABYTES -> "5"
+        FreeUpTarget.MONTHS -> "12"
+        FreeUpTarget.COUNT -> "10"
     }
 
     /** Selects or deselects one month's group and updates the total. */
     fun toggleGroup(key: String) {
         _uiState.update {
             val keys = if (key in it.selectedKeys) it.selectedKeys - key else it.selectedKeys + key
-            it.copy(
-                selectedKeys = keys,
-                reclaimableBytes = selectedBytes(it.groups, keys),
-                verifiedCount = selectedItems(it.groups, keys).size,
-            )
+            it.copy(selectedKeys = keys).withPreview()
         }
     }
 
@@ -137,7 +170,8 @@ class SafeSpaceViewModel(application: Application) : AndroidViewModel(applicatio
     fun reclaim() {
         if (_uiState.value.isReclaiming || deleteCoordinator.isBusy) return
         val state = _uiState.value
-        val toReclaim = selectedItems(state.groups, state.selectedKeys)
+        // The preview's own list: what the screen shows is what is sent to the gate.
+        val toReclaim = state.preview.items
         if (toReclaim.isEmpty()) return
         _uiState.update { it.copy(isReclaiming = true, reclaimMessage = null) }
 
@@ -171,6 +205,11 @@ class SafeSpaceViewModel(application: Application) : AndroidViewModel(applicatio
                 finishReclaim("Another delete is still waiting for confirmation.")
             }
         }
+    }
+
+    private fun SafeSpaceUiState.withPreview(): SafeSpaceUiState {
+        val preview = resolveFreeUp(buildFreeUpMode(kind, target, amount), groups, selectedKeys, rawIdsWithJpeg)
+        return copy(preview = preview, reclaimableBytes = preview.bytes, verifiedCount = preview.count)
     }
 
     fun onDeleteConsentLaunched(id: Long) = deleteCoordinator.onConsentLaunched(id)

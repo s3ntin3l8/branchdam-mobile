@@ -454,3 +454,16 @@ func TestBindingServerStorage(t *testing.T) {
 		t.Errorf("BindingServerStorage = %s, want %s", got, want)
 	}
 }
+
+func TestBindingRawJpegPairs(t *testing.T) {
+	out, err := BindingRawJpegPairs(`[{"id":"r","folder":"/f","name":"IMG_1.DNG"},{"id":"j","folder":"/f","name":"IMG_1.JPG"},{"id":"u","folder":"/f","name":"IMG_2.DNG"}]`)
+	if err != nil || out != `["r"]` {
+		t.Fatalf("got %q, %v", out, err)
+	}
+	if out, err := BindingRawJpegPairs(""); err != nil || out != "[]" {
+		t.Fatalf("empty: %q, %v", out, err)
+	}
+	if _, err := BindingRawJpegPairs("{"); err == nil {
+		t.Fatal("expected an INVALID_INPUT error")
+	}
+}

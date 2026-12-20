@@ -1001,6 +1001,33 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         #endif
     }
 
+    /// The IDs of the RAW (.dng) photos that have a JPEG of the same base name in the same folder
+    /// (the core's pairing rule, `BindingRawJpegPairs`). Empty when the call fails: the RAW mode
+    /// then offers nothing. `items` are `(id, folder, name)`.
+    public func rawIdsWithJpeg(items: [(id: String, folder: String, name: String)]) -> Set<String> {
+        guard !items.isEmpty else { return [] }
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        let payload = items.map { ["id": $0.id, "folder": $0.folder, "name": $0.name] }
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8) else { return [] }
+        var out = Set<String>()
+        queryQueue.sync {
+            do {
+                let reply = try Self.callBindingString { BranchdamBindingRawJpegPairs(json, $0) }
+                if let raw = reply.data(using: .utf8),
+                   let ids = try? JSONSerialization.jsonObject(with: raw) as? [String] {
+                    out = Set(ids)
+                }
+            } catch {
+                NSLog("rawIdsWithJpeg failed: %@", String(describing: error))
+            }
+        }
+        return out
+        #else
+        return []
+        #endif
+    }
+
     public func getMediaStatus(localID: String) -> String {
         loadMediaStatus(localID: localID) ?? "NOT_ENQUEUED"
     }

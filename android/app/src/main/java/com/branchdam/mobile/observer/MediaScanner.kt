@@ -91,7 +91,8 @@ object MediaScanner {
             MediaStore.Video.Media.DATE_TAKEN,
             MediaStore.Video.Media.DATE_ADDED,
             MediaStore.Video.Media.DATE_MODIFIED,
-            MediaStore.Video.Media.BUCKET_DISPLAY_NAME
+            MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Video.Media.DURATION,
         ) + favoriteColumns()
 
         val (selection, selectionArgs) = recentSelection(minDateTakenUnix)
@@ -495,6 +496,7 @@ object MediaScanner {
             val dateModifiedColumn = it.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
             val bucketColumn = it.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
             val orientationColumn = it.getColumnIndex(MediaStore.Images.Media.ORIENTATION)
+            val durationColumn = if (isVideo) it.getColumnIndex(MediaStore.Video.Media.DURATION) else -1
             val favoriteColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 it.getColumnIndex(MediaStore.MediaColumns.IS_FAVORITE)
             } else -1
@@ -532,6 +534,7 @@ object MediaScanner {
                         dateAddedUnix = dateAddedUnix,
                         isFavorite = isFavorite,
                         dateModifiedUnix = dateModifiedUnix,
+                        durationMillis = if (durationColumn != -1) it.getLong(durationColumn) else 0L,
                     )
                 )
             }

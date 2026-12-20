@@ -10,6 +10,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
+import android.text.format.Formatter
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import com.branchdam.mobile.triage.FreeUpKind
+import com.branchdam.mobile.triage.FreeUpTarget
+import com.branchdam.mobile.triage.formatDuration
 import com.branchdam.mobile.triage.NotYetSafeReason
 import com.branchdam.mobile.triage.SafeSpaceGroup
 import com.branchdam.mobile.ui.buildAuditImageRequest
@@ -132,6 +140,14 @@ fun SafeSpaceScreen(
                 }
 
                 if (!uiState.isLoading && uiState.groups.isNotEmpty()) {
+                    FreeUpModePicker(uiState, viewModel)
+                }
+
+                if (!uiState.isLoading && uiState.groups.isNotEmpty() && uiState.kind != FreeUpKind.EVERYTHING) {
+                    FreeUpPreviewCard(uiState)
+                }
+
+                if (!uiState.isLoading && uiState.groups.isNotEmpty() && uiState.kind == FreeUpKind.EVERYTHING) {
                     Text(
                         text = stringResource(R.string.safespace_will_free),
                         style = MaterialTheme.typography.titleMedium,
@@ -225,7 +241,7 @@ fun SafeSpaceScreen(
             // Bottom Fixed Action Button
             Button(
                 onClick = { viewModel.reclaim() },
-                enabled = uiState.selectedKeys.isNotEmpty() && !uiState.isReclaiming && !uiState.isLoading,
+                enabled = uiState.preview.count > 0 && !uiState.isReclaiming && !uiState.isLoading,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
@@ -238,6 +254,136 @@ fun SafeSpaceScreen(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FreeUpModePicker(state: SafeSpaceUiState, viewModel: SafeSpaceViewModel) {
+    val enabled = !state.isReclaiming
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(R.string.safespace_mode_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                FreeUpKind.EVERYTHING to R.string.safespace_mode_everything,
+                FreeUpKind.OLDEST to R.string.safespace_mode_oldest,
+                FreeUpKind.LARGEST_VIDEOS to R.string.safespace_mode_largest_videos,
+                FreeUpKind.RAW_PAIRS to R.string.safespace_mode_raw_pairs,
+            ).forEach { (kind, label) ->
+                FilterChip(
+                    selected = state.kind == kind,
+                    enabled = enabled,
+                    onClick = { viewModel.setKind(kind) },
+                    label = { Text(stringResource(label)) },
+                )
+            }
+        }
+        val targets = when (state.kind) {
+            FreeUpKind.OLDEST -> listOf(
+                FreeUpTarget.GIGABYTES to R.string.safespace_target_gb,
+                FreeUpTarget.MONTHS to R.string.safespace_target_months,
+            )
+            FreeUpKind.LARGEST_VIDEOS -> listOf(
+                FreeUpTarget.GIGABYTES to R.string.safespace_target_gb,
+                FreeUpTarget.COUNT to R.string.safespace_target_count,
+            )
+            else -> emptyList()
+        }
+        if (targets.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                targets.forEach { (target, label) ->
+                    FilterChip(
+                        selected = state.target == target,
+                        enabled = enabled,
+                        onClick = { viewModel.setTarget(target) },
+                        label = { Text(stringResource(label)) },
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = state.amount,
+                onValueChange = viewModel::setAmount,
+                enabled = enabled,
+                singleLine = true,
+                label = {
+                    Text(
+                        stringResource(
+                            when (state.target) {
+                                FreeUpTarget.GIGABYTES -> R.string.safespace_amount_gb
+                                FreeUpTarget.MONTHS -> R.string.safespace_amount_months
+                                FreeUpTarget.COUNT -> R.string.safespace_amount_count
+                            },
+                        ),
+                    )
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (state.kind == FreeUpKind.RAW_PAIRS) {
+            Text(
+                text = stringResource(R.string.safespace_raw_pairs_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Count, size and date range of what the mode picked; for videos, each one with size, duration and date. */
+@Composable
+private fun FreeUpPreviewCard(state: SafeSpaceUiState) {
+    val context = LocalContext.current
+    val preview = state.preview
+    val dateFormat = remember { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM) }
+    fun date(millis: Long) = dateFormat.format(java.util.Date(millis))
+    ElevatedCard(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = stringResource(R.string.safespace_preview_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            if (preview.count == 0) {
+                Text(stringResource(R.string.safespace_preview_nothing), style = MaterialTheme.typography.bodyMedium)
+            } else {
+                Text(
+                    text = stringResource(
+                        R.string.safespace_preview_summary,
+                        preview.count,
+                        Formatter.formatShortFileSize(context, preview.bytes),
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                val oldest = preview.oldestMillis
+                val newest = preview.newestMillis
+                if (oldest != null && newest != null) {
+                    Text(
+                        text = stringResource(R.string.safespace_preview_range, date(oldest), date(newest)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (state.kind == FreeUpKind.LARGEST_VIDEOS) {
+                    preview.items.take(50).forEach { video ->
+                        Text(
+                            text = stringResource(
+                                R.string.safespace_preview_video_row,
+                                video.displayName,
+                                Formatter.formatShortFileSize(context, video.sizeBytes),
+                                formatDuration(video.durationMillis),
+                                if (video.sortDateMillis > 0L) date(video.sortDateMillis) else "",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
             }
         }
     }
