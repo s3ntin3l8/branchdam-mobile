@@ -1166,8 +1166,8 @@ func newNodeStatusServer(t *testing.T, known map[string]client.NodeStatusItem) (
 
 // TestReclaimGate_RequiresLiveTier3Master: a local original may only be
 // reclaimed when the server's copy is a found, hash-verified Tier-3 master
-// in a live lifecycle state whose stored fullHash equals (case-insensitively)
-// the BLAKE3 recorded locally (#217). Both reclaim-eligibility paths
+// in a live lifecycle state whose ingestFullHash (or fullHash if blank)
+// equals the BLAKE3 recorded locally (#217). Both reclaim-eligibility paths
 // (CheckSafeSpaceCandidates and SafeSpaceReclaim) must agree, and a
 // rejected reclaim must never set the offloaded flag.
 func TestReclaimGate_RequiresLiveTier3Master(t *testing.T) {
@@ -1190,6 +1190,10 @@ func TestReclaimGate_RequiresLiveTier3Master(t *testing.T) {
 		{"fullHash matches case-insensitively", client.NodeStatusItem{Found: true, Verified: true, Tier: "TIER3_MASTER_ARCHIVE", LifecycleState: "ACTIVE", FullHash: strings.ToUpper(localB3)}, true, "", false},
 		{"fullHash omitted by server", client.NodeStatusItem{Found: true, Verified: true, Tier: "TIER3_MASTER_ARCHIVE", LifecycleState: "ACTIVE"}, false, ReasonNoServerHash, false},
 		{"fullHash mismatch", client.NodeStatusItem{Found: true, Verified: true, Tier: "TIER3_MASTER_ARCHIVE", LifecycleState: "ACTIVE", FullHash: otherB3}, false, ReasonHashMismatch, false},
+		{"blank ingestFullHash falls back to fullHash", client.NodeStatusItem{Found: true, Verified: true, Tier: "TIER3_MASTER_ARCHIVE", LifecycleState: "ACTIVE", FullHash: localB3, IngestFullHash: " \t\n"}, true, "", false},
+		{"ingestFullHash matches despite fullHash mismatch", client.NodeStatusItem{Found: true, Verified: true, Tier: "TIER3_MASTER_ARCHIVE", LifecycleState: "ACTIVE", FullHash: otherB3, IngestFullHash: strings.ToUpper(localB3)}, true, "", false},
+		{"ingestFullHash mismatch despite fullHash match", client.NodeStatusItem{Found: true, Verified: true, Tier: "TIER3_MASTER_ARCHIVE", LifecycleState: "ACTIVE", FullHash: localB3, IngestFullHash: otherB3}, false, ReasonHashMismatch, false},
+		{"ingestFullHash matches but current bytes are unverified", client.NodeStatusItem{Found: true, Tier: "TIER3_MASTER_ARCHIVE", LifecycleState: "ACTIVE", IngestFullHash: localB3}, false, "not verified on server", false},
 		{"no local hash recorded", client.NodeStatusItem{Found: true, Verified: true, Tier: "TIER3_MASTER_ARCHIVE", LifecycleState: "ACTIVE", FullHash: localB3}, false, ReasonNoLocalHash, true},
 		// An earlier failing gate is still the reason shown even when the
 		// hash would also fail.

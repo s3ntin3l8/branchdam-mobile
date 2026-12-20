@@ -134,10 +134,10 @@ type NodeStatusItem struct {
 	LifecycleState string `json:"lifecycleState,omitempty"`
 	Tier           string `json:"tier,omitempty"`
 	Verified       bool   `json:"verified"`
-	// FullHash is the server's stored BLAKE3-256 for the node. Reclaim
-	// requires it to equal (case-insensitively) the hash recorded in
-	// queue.db at ingest; an absent value keeps the local file (#217).
+	// FullHash is the server's stored BLAKE3-256 for the node's current bytes.
 	FullHash string `json:"fullHash,omitempty"`
+	// IngestFullHash is the original BLAKE3-256 retained after a server rewrite.
+	IngestFullHash string `json:"ingestFullHash,omitempty"`
 }
 
 type NodeStatusResponse struct {

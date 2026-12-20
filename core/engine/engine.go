@@ -214,14 +214,14 @@ var reclaimLiveLifecycleStates = map[string]bool{
 // leading token of the Reason string the shells display verbatim, matching
 // the "<gate>: <detail>" shape of the other reclaim reasons.
 const (
-	// ReasonNoServerHash: node-status returned no fullHash, so the
+	// ReasonNoServerHash: node-status returned no usable hash, so the
 	// server's copy cannot be proven to be these bytes.
 	ReasonNoServerHash = "no-server-hash"
-	// ReasonHashMismatch: node-status returned a fullHash that differs
+	// ReasonHashMismatch: the selected server hash differs
 	// from the BLAKE3 recorded locally at ingest.
 	ReasonHashMismatch = "hash-mismatch"
 	// ReasonNoLocalHash: queue.db holds no BLAKE3 for this item, so there
-	// is nothing to compare the server's fullHash against.
+	// is nothing to compare the server hash against.
 	ReasonNoLocalHash = "no-local-hash"
 	// ReasonLocalChanged: the local item's current size or modification
 	// time, as the shell read it just before the reclaim, differs from the
@@ -273,12 +273,15 @@ func localChangedReason(recorded *queue.LocalMediaState, current LocalFileState)
 // reclaim gate and returns "" when the local original may be deleted, or a
 // reason naming the first gate that failed otherwise. Gates, in order:
 // found on the server, hash-verified, on the Tier-3 master archive, in a
-// live lifecycle state (ACTIVE or HIDDEN), and -- last -- the server's
-// stored BLAKE3 fullHash equal (case-insensitively) to localHash, the
-// BLAKE3 recorded in queue.db at ingest. A missing hash on either side
-// keeps the file: verified alone never authorises a delete.
+// live lifecycle state (ACTIVE or HIDDEN), and a case-insensitive match
+// between the BLAKE3 recorded in queue.db at ingest and the server's
+// ingestFullHash (or fullHash if blank). A missing hash on either side
+// keeps the file.
 func reclaimIneligibleReason(st client.NodeStatusItem, localHash string) string {
-	serverHash := strings.TrimSpace(st.FullHash)
+	serverHash, hashField := strings.TrimSpace(st.FullHash), "fullHash"
+	if ingestHash := strings.TrimSpace(st.IngestFullHash); ingestHash != "" {
+		serverHash, hashField = ingestHash, "ingestFullHash"
+	}
 	localHash = strings.TrimSpace(localHash)
 	switch {
 	case !st.Found:
@@ -290,11 +293,11 @@ func reclaimIneligibleReason(st client.NodeStatusItem, localHash string) string 
 	case !reclaimLiveLifecycleStates[st.LifecycleState]:
 		return "lifecycle ineligible: " + orNone(st.LifecycleState)
 	case serverHash == "":
-		return ReasonNoServerHash + ": server returned no fullHash"
+		return ReasonNoServerHash + ": server returned no " + hashField
 	case localHash == "":
 		return ReasonNoLocalHash + ": no BLAKE3 hash recorded locally"
 	case !strings.EqualFold(serverHash, localHash):
-		return ReasonHashMismatch + ": server fullHash differs from local hash"
+		return ReasonHashMismatch + ": server " + hashField + " differs from local hash"
 	}
 	return ""
 }
@@ -1642,8 +1645,9 @@ func (e *Engine) CheckSafeSpaceCandidatesWithState(ctx context.Context, localIDs
 // trashing deletion events. B.2.7: this is the engine-owned atomic
 // reclaim — the server is re-queried to confirm the node is found,
 // hash-verified, on the Tier-3 master archive, live (ACTIVE or HIDDEN)
-// and holding a fullHash equal to the locally recorded BLAKE3, and the
-// local flag is set only inside the same logical operation. If the server
+// with an ingestFullHash (or fullHash if blank) equal to the locally
+// recorded BLAKE3. The local flag is set only inside the same logical
+// operation. If the server
 // says "not eligible", the flag is not set and the verdict's Reason
 // explains why.
 //
