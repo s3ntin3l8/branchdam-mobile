@@ -138,7 +138,7 @@ final class QrPairingViewTests: XCTestCase {
         XCTAssertNotEqual(a, c)
     }
 
-    func testDeleteDefaultLineShowsKnownValuesAndHidesTheRest() {
+    @MainActor func testDeleteDefaultLineShowsKnownValuesAndHidesTheRest() {
         XCTAssertNotNil(QrPairingView.deleteDefaultText("trash"))
         XCTAssertNotNil(QrPairingView.deleteDefaultText("ignore"))
         XCTAssertNotNil(QrPairingView.deleteDefaultText("ask"))
