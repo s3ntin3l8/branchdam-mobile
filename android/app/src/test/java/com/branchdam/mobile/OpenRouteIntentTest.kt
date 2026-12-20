@@ -3,6 +3,7 @@ package com.branchdam.mobile
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.ComposeNavigator
 import androidx.navigation.compose.composable
@@ -17,6 +18,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -196,6 +198,46 @@ class OpenRouteIntentTest {
 
         assertNull(takeOpenRouteExtra(intent))
         assertFalse(intent.hasExtra(MainActivity.EXTRA_OPEN_ROUTE))
+    }
+
+    @Test
+    fun mainActivityOnCreateAndOnNewIntentConsumeAndStripExtra() {
+        val launchIntent = MainActivity.openRouteIntent(context, Screen.Sync.route)
+        val controller = Robolectric.buildActivity(MainActivity::class.java, launchIntent).create(null)
+        val activity = controller.get()
+
+        assertFalse(
+            "onCreate must strip EXTRA_OPEN_ROUTE from the launch intent",
+            activity.intent.hasExtra(MainActivity.EXTRA_OPEN_ROUTE),
+        )
+        assertEquals(Screen.Sync.route, activity.pendingRoute.value)
+        // Consume/clear as LaunchedEffect would, then deliver a new intent.
+        activity.pendingRoute.value = null
+
+        val newIntent = MainActivity.openRouteIntent(context, Screen.Connection.route)
+        controller.newIntent(newIntent)
+
+        assertEquals(newIntent, activity.intent)
+        assertFalse(
+            "onNewIntent must strip EXTRA_OPEN_ROUTE from the new intent",
+            activity.intent.hasExtra(MainActivity.EXTRA_OPEN_ROUTE),
+        )
+        assertEquals(Screen.Connection.route, activity.pendingRoute.value)
+        controller.destroy()
+    }
+
+    @Test
+    fun mainActivityOnCreateWithSavedStateIgnoresBaseIntentExtra() {
+        val launchIntent = MainActivity.openRouteIntent(context, Screen.Sync.route)
+        val savedState = Bundle()
+        val controller = Robolectric.buildActivity(MainActivity::class.java, launchIntent).create(savedState)
+        val activity = controller.get()
+
+        assertNull(
+            "recreated MainActivity must not re-consume EXTRA_OPEN_ROUTE when savedInstanceState is non-null",
+            activity.pendingRoute.value,
+        )
+        controller.destroy()
     }
 
     private fun createTestNavController(startDestination: String): NavHostController {

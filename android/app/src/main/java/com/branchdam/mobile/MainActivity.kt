@@ -144,7 +144,7 @@ class MainActivity : ComponentActivity() {
             }
     }
 
-    private val pendingRoute = MutableStateFlow<String?>(null)
+    internal val pendingRoute = MutableStateFlow<String?>(null)
 
     private fun consumeOpenRoute(source: Intent?) {
         val route = takeOpenRouteExtra(source) ?: return
@@ -163,7 +163,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
-        consumeOpenRoute(intent)
+        if (savedInstanceState == null) {
+            consumeOpenRoute(intent)
+        }
 
         val otgManager = OtgIngestManager.getInstance(this)
 
@@ -252,14 +254,15 @@ class MainActivity : ComponentActivity() {
                     BranchDamKeys.PREFS_NAME,
                     android.content.Context.MODE_PRIVATE,
                 )
-                val isOnboardingCompleted = remember {
+                val initialOnboardingCompleted = remember {
                     sharedPrefs.getBoolean(BranchDamKeys.ONBOARDING_COMPLETED, hasServerUrl(sharedPrefs, EncryptedPrefs.get(applicationContext)))
                 }
+                var isOnboardingCompleted by remember { mutableStateOf(initialOnboardingCompleted) }
 
                 val permissionBatch by permissionFlow.batch.collectAsState()
                 DrivePermissionFlow(
                     flow = permissionFlow,
-                    autoStart = isOnboardingCompleted,
+                    autoStart = initialOnboardingCompleted,
                     notificationsBatch = notificationsBatch,
                     mediaBatch = mediaBatch,
                     hasPermission = hasPermission,
@@ -286,7 +289,7 @@ class MainActivity : ComponentActivity() {
                         AppNavGraph(
                             navController = navController,
                             windowSizeClass = windowSizeClass,
-                            startDestination = if (isOnboardingCompleted) Screen.Lineage.route else Screen.Onboarding.route,
+                            startDestination = if (initialOnboardingCompleted) Screen.Lineage.route else Screen.Onboarding.route,
                             mediaAccess = mediaAccess,
                             mediaAccessGeneration = mediaAccessGeneration,
                             onSelectMorePhotos = {
@@ -313,6 +316,7 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(currentRoute) {
                         if (currentRoute == Screen.Lineage.route && !isOnboardingCompleted) {
                             sharedPrefs.edit().putBoolean(BranchDamKeys.ONBOARDING_COMPLETED, true).apply()
+                            isOnboardingCompleted = true
                         }
                     }
 
