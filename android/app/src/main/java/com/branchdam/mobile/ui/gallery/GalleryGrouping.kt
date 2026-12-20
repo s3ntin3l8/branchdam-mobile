@@ -27,7 +27,21 @@ data class GallerySection(
     /** Short month label for the scrubber bubble, e.g. "Aug 2026". */
     val bubbleLabel: String,
     val year: Int,
-)
+) {
+    val selectableCount: Int = items.count { !it.isOffloaded }
+
+    fun selectedCount(selectedIds: Set<Long>): Int =
+        items.count { !it.isOffloaded && it.mediaItem.id in selectedIds }
+}
+
+enum class SectionSelection { NONE, PARTIAL, ALL }
+
+fun sectionSelectionState(section: GallerySection, selectedIds: Set<Long>): SectionSelection =
+    when (section.selectedCount(selectedIds)) {
+        0 -> SectionSelection.NONE
+        section.selectableCount -> SectionSelection.ALL
+        else -> SectionSelection.PARTIAL
+    }
 
 /**
  * Splits [items] (already sorted, either direction) into sections that share a

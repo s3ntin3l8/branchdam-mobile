@@ -36,6 +36,20 @@ class GalleryGroupingTest {
         groupItems(items, grouping, berlin, today, GalleryGroupLabels(), Locale.US)
 
     @Test
+    fun sectionSelectionCountsOnlySelectableItems() {
+        val offloaded = item(3).copy(isOffloaded = true)
+        val section = group(listOf(item(1), item(2), offloaded), GalleryGrouping.DAY).single()
+
+        assertEquals(SectionSelection.NONE, sectionSelectionState(section, emptySet()))
+        assertEquals(SectionSelection.NONE, sectionSelectionState(section, setOf(3L)))
+        assertEquals(SectionSelection.PARTIAL, sectionSelectionState(section, setOf(1L, 3L)))
+        assertEquals(SectionSelection.ALL, sectionSelectionState(section, setOf(1L, 2L)))
+
+        val offloadedSection = section.copy(items = listOf(offloaded))
+        assertEquals(SectionSelection.NONE, sectionSelectionState(offloadedSection, setOf(3L)))
+    }
+
+    @Test
     fun dayGroupingSplitsAtLocalMidnight() {
         // 23:59 and 00:01 Berlin are 21:59/22:01 UTC the previous day / same day.
         val items = listOf(

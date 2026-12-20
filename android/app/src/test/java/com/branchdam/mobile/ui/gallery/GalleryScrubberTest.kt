@@ -1,22 +1,33 @@
 package com.branchdam.mobile.ui.gallery
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import com.branchdam.mobile.observer.MediaItem
 import java.time.LocalDate
 import java.time.ZoneId
@@ -66,7 +77,7 @@ class GalleryScrubberTest {
             GalleryEntriesGrid(
                 entries = all,
                 gridState = rememberLazyGridState(),
-                isSelectionMode = false,
+                selectedIds = emptySet(),
                 onHeaderClick = {},
                 modifier = Modifier.fillMaxWidth().height(600.dp),
             ) { item ->
@@ -89,6 +100,51 @@ class GalleryScrubberTest {
     }
 
     @Test
+    fun sectionHeaderLongPressStartsSelectionAndTapsToggleTheSection() {
+        val all = entries(days = 2, perDay = 2)
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        composeRule.setContent {
+            val selectedIds by viewModel.selectedItemIds.collectAsState()
+            GalleryEntriesGrid(
+                entries = all,
+                gridState = rememberLazyGridState(),
+                selectedIds = selectedIds,
+                onHeaderClick = { viewModel.toggleSection(it.items) },
+                modifier = Modifier.fillMaxWidth().height(600.dp),
+            ) { item ->
+                val id = item.mediaItem.id
+                Box(
+                    Modifier.height(80.dp).testTag("item_$id")
+                        .clickable { viewModel.toggleSelection(id) },
+                )
+            }
+        }
+
+        val header = composeRule.onAllNodesWithTag(GALLERY_HEADER_TAG)[0]
+        header.performTouchInput { click() }
+        header.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
+        assertTrue(viewModel.selectedItemIds.value.isEmpty())
+
+        header.performTouchInput { longClick() }
+        header.assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On))
+        header.assertTextContains("2 of 2", substring = true)
+        assertEquals(setOf(1L, 2L), viewModel.selectedItemIds.value)
+
+        // Keep another day selected so the checkbox stays visible after clearing this one.
+        composeRule.onNodeWithTag("item_3").performTouchInput { click() }
+        header.performTouchInput { click() }
+        header.assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
+        assertEquals(setOf(3L), viewModel.selectedItemIds.value)
+
+        composeRule.onNodeWithTag("item_1").performTouchInput { click() }
+        header.assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Indeterminate))
+        header.assertTextContains("1 of 2", substring = true)
+        header.performTouchInput { click() }
+        header.assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On))
+        assertEquals(setOf(1L, 2L, 3L), viewModel.selectedItemIds.value)
+    }
+
+    @Test
     fun draggingScrubberToBottomJumpsToLastIndex() {
         val all = entries(days = 40, perDay = 5)
         lateinit var state: LazyGridState
@@ -98,7 +154,7 @@ class GalleryScrubberTest {
                 GalleryEntriesGrid(
                     entries = all,
                     gridState = state,
-                    isSelectionMode = false,
+                    selectedIds = emptySet(),
                     onHeaderClick = {},
                     modifier = Modifier.fillMaxWidth().height(600.dp),
                 ) { item ->
