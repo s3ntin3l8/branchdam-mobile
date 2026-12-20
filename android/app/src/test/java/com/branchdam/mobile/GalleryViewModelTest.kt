@@ -2102,6 +2102,7 @@ class GalleryViewModelTest {
                 androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.getInstance(app),
             )
             val viewModel = provider[GalleryViewModel::class.java]
+            advanceUntilIdle()
             val items = listOf(galleryItem(1L), galleryItem(2L))
             viewModel.setItemsForTesting(items)
             items.forEach { viewModel.toggleSelection(it.mediaItem.id) }

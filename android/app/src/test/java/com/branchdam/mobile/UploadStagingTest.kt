@@ -621,6 +621,57 @@ class UploadStagingTest {
         return context
     }
 
+    @Test
+    fun passBudgetRejectsWhenExhaustedAndAllowsReuseAfterRelease() {
+        val context = mock<Context>()
+        val itemSize = UploadStaging.MAX_STAGING_BYTES / 2 + 1L
+        val budget = UploadStaging.PassBudget(
+            context = context,
+            usesDataPath = false,
+            currentStagedBytes = 0L,
+            usableSpaceBytes = UploadStaging.MIN_FREE_SPACE_BYTES + UploadStaging.MAX_STAGING_BYTES,
+        )
+
+        assertTrue("first item fits", budget.tryReserve(itemSize))
+        assertFalse("second item exceeds MAX_STAGING_BYTES", budget.tryReserve(itemSize))
+
+        budget.releaseReservation(itemSize)
+        assertTrue("releasing the reservation lets the next item reserve", budget.tryReserve(itemSize))
+    }
+
+    @Test
+    fun passBudgetTracksUsableSpaceCumulatively() {
+        val context = mock<Context>()
+        val itemSize = 512L * 1024L * 1024L
+        val budget = UploadStaging.PassBudget(
+            context = context,
+            usesDataPath = false,
+            currentStagedBytes = 0L,
+            usableSpaceBytes = UploadStaging.MIN_FREE_SPACE_BYTES + itemSize,
+        )
+
+        assertTrue("first item fits within usable space margin", budget.tryReserve(itemSize))
+        assertFalse("second item would drop below MIN_FREE_SPACE_BYTES", budget.tryReserve(itemSize))
+
+        budget.releaseReservation(itemSize)
+        assertTrue("releasing restores usable space margin", budget.tryReserve(itemSize))
+    }
+
+    @Test
+    fun passBudgetAlwaysAllowsDataPath() {
+        val context = mock<Context>()
+        val budget = UploadStaging.PassBudget(
+            context = context,
+            usesDataPath = true,
+            currentStagedBytes = UploadStaging.MAX_STAGING_BYTES,
+            usableSpaceBytes = 0L,
+        )
+
+        assertTrue(budget.tryReserve(UploadStaging.MAX_STAGING_BYTES))
+        budget.releaseReservation(UploadStaging.MAX_STAGING_BYTES)
+        assertTrue(budget.tryReserve(UploadStaging.MAX_STAGING_BYTES))
+    }
+
     /** A stream that fails in the middle of the copy. */
     private class FailingInputStream : InputStream() {
         override fun read(): Int = throw IOException("read failed")

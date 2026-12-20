@@ -198,8 +198,7 @@ object UploadStaging {
      *
      * All operations are synchronized so concurrent staging tasks cannot oversubscribe
      * the budget. Use [tryReserve] before starting a copy and [releaseReservation] if
-     * the copy or enqueue fails. Once [tryReserve] returns true the bytes are already
-     * counted, so callers must not call [recordStaged] as well or they double-count.
+     * the copy or enqueue fails.
      */
     internal class PassBudget(
         private val context: Context,
@@ -208,10 +207,6 @@ object UploadStaging {
         private var usableSpaceBytes: Long,
     ) {
         private val lock = Any()
-
-        fun hasRoom(itemSizeBytes: Long): Boolean = synchronized(lock) {
-            usesDataPath || hasStagingBudget(itemSizeBytes, currentStagedBytes, usableSpaceBytes)
-        }
 
         /**
          * Atomically checks whether [itemSizeBytes] fits in the staging budget
@@ -234,12 +229,6 @@ object UploadStaging {
             if (usesDataPath || itemSizeBytes <= 0L) return@synchronized
             currentStagedBytes = (currentStagedBytes - itemSizeBytes).coerceAtLeast(0L)
             usableSpaceBytes += itemSizeBytes
-        }
-
-        fun recordStaged(itemSizeBytes: Long) = synchronized(lock) {
-            if (usesDataPath) return@synchronized
-            currentStagedBytes += itemSizeBytes
-            usableSpaceBytes = (usableSpaceBytes - itemSizeBytes).coerceAtLeast(0L)
         }
 
         fun refreshAndCheckRoom(itemSizeBytes: Long): Boolean = synchronized(lock) {
