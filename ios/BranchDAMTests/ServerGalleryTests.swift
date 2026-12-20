@@ -593,12 +593,20 @@ final class ServerGalleryTests: XCTestCase {
         await model.load(nodeUuid: "n")
         XCTAssertEqual(model.state, .failed("Couldn't load more details from the server."))
 
+        core.result = .failure(coreError("AUTH_FAILED"))
+        await model.load(nodeUuid: "n")
+        XCTAssertEqual(model.state, .failed("Device not authorised — re-pair it in Settings"))
+
+        core.result = .failure(ServerAssetsEngineNotReady())
+        await model.load(nodeUuid: "n")
+        XCTAssertEqual(model.state, .failed("branchDAM is not ready yet. Try again in a moment."))
+
         let detail = try sampleDetail()
         core.result = .success(detail)
         await model.load(nodeUuid: "n")
         XCTAssertEqual(model.state, .loaded(detail))
         await model.load(nodeUuid: "n")
-        XCTAssertEqual(core.calls, 3)
+        XCTAssertEqual(core.calls, 5)
     }
 
     private func renderDetail(_ core: FakeDetailCore) async throws -> [String] {
@@ -618,7 +626,8 @@ final class ServerGalleryTests: XCTestCase {
         let core = FakeDetailCore()
         core.result = .success(try sampleDetail())
         let shown = try await renderDetail(core).joined(separator: "\n")
-        for text in ["Canon EOS R5", "RF24-70mm F2.8 L IS USM", ServerAssetDetailFormat.dimensions(width: 1920, height: 1080) ?? "-", "0:12", "holiday, sunset"] {
+        let captured = try XCTUnwrap(ServerAssetDetailFormat.capturedAt("2025-10-09T08:06:40+02:00"))
+        for text in [captured, "Canon EOS R5", "RF24-70mm F2.8 L IS USM", ServerAssetDetailFormat.dimensions(width: 1920, height: 1080) ?? "-", "0:12", "holiday, sunset"] {
             XCTAssertTrue(shown.contains(text), "\(text) missing: \(shown)")
         }
     }

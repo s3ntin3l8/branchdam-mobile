@@ -1335,7 +1335,9 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     /// The server's detail of `nodeUuid`. A network call the core bounds to
-    /// 20 s, run off the main actor and the bridge's queues like the list.
+    /// 20 s, run off the main actor and the bridge's queues. Not serialized:
+    /// the core cannot cancel it, so a queued call would wait behind an
+    /// abandoned one.
     /// Throws like `listServerAssets`.
     public func serverAssetDetail(nodeUuid: String) async throws -> ServerAssetDetail {
         try await withCheckedThrowingContinuation { continuation in
