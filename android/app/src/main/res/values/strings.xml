@@ -350,6 +350,12 @@
         <item quantity="one">%1$d item</item>
         <item quantity="other">%1$d items</item>
     </plurals>
+    <string name="advanced_manage_media_title">Delete without asking each time</string>
+    <string name="advanced_manage_media_summary">Android stops asking you to confirm each deletion. You still confirm inside branchDAM.</string>
+    <string name="advanced_manage_media_allowed">Allowed</string>
+    <string name="advanced_manage_media_not_allowed">Off</string>
+    <string name="media_manage_hint_message">Tired of confirming? Let branchDAM delete without the system dialog</string>
+    <string name="media_manage_hint_action">Allow</string>
 
     <!-- Settings: appearance -->
     <string name="appearance_dynamic_color_note">Material You colors are used automatically on Android 12+.</string>

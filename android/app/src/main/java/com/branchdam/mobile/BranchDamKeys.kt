@@ -91,6 +91,12 @@ object BranchDamKeys {
     const val DELETE_DEFAULT_LAST = "branchdam_delete_default_last"
 
     /**
+     * Set once the one-time snackbar offering Android 12+ Media management
+     * access has been shown after an approved system delete dialog.
+     */
+    const val MEDIA_MANAGE_HINT_SHOWN = "branchdam_media_manage_hint_shown"
+
+    /**
      * The pending-import local IDs the confirmation notification currently
      * announces (it is replaced, never stacked). Its actions apply to
      * exactly these rows, so a row staged in the same second the

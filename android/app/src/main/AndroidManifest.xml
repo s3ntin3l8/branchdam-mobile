@@ -12,6 +12,12 @@
          opts the app into partial access instead of falling back to a
          compatibility mode. -->
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <!-- API 31+: special app access (granted in system settings, not a
+         runtime dialog) that lets createDeleteRequest / createTrashRequest
+         complete without Android's per-delete confirmation dialog. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_MEDIA"
+        tools:targetApi="s" />
     <!-- API 29+: without it MediaStore redacts the GPS EXIF of camera-roll
          files, so the archived bytes and hashes would not match the
          original (and the SD-card copy of the same shot). Uploads read

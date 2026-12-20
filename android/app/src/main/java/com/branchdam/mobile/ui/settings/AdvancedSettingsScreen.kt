@@ -1,17 +1,25 @@
 package com.branchdam.mobile.ui.settings
 
+import android.os.Build
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.branchdam.mobile.R
+import com.branchdam.mobile.triage.MediaManagement
 import com.branchdam.mobile.ui.components.quantityStringResource
 
 private val BATCH_SIZE_OPTIONS = listOf(5, 10, 20, 50)
@@ -28,6 +36,17 @@ fun AdvancedSettingsScreen(
     val uploadBatchSize by viewModel.uploadBatchSize.collectAsStateWithLifecycle()
     val syncTimeoutSecs by viewModel.syncTimeoutSecs.collectAsStateWithLifecycle()
     val observerDebounceMs by viewModel.observerDebounceMs.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    val supportsManageMedia = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    var canManageMedia by remember {
+        mutableStateOf(supportsManageMedia && MediaManagement.canManage(context))
+    }
+    if (supportsManageMedia) {
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+            canManageMedia = MediaManagement.canManage(context)
+        }
+    }
 
     var batchExpanded by remember { mutableStateOf(false) }
     var timeoutExpanded by remember { mutableStateOf(false) }
@@ -156,6 +175,48 @@ fun AdvancedSettingsScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            if (supportsManageMedia) {
+                Spacer(Modifier.height(16.dp))
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    shape = MaterialTheme.shapes.large
+                ) {
+                    ListItem(
+                        supportingContent = { Text(stringResource(R.string.advanced_manage_media_summary)) },
+                        trailingContent = {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (canManageMedia) R.string.advanced_manage_media_allowed
+                                        else R.string.advanced_manage_media_not_allowed,
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (canManageMedia) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Icon(
+                                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable { MediaManagement.openSettings(context) },
+                    ) {
+                        Text(stringResource(R.string.advanced_manage_media_title))
                     }
                 }
             }

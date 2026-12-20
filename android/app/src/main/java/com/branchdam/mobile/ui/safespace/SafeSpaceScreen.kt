@@ -43,6 +43,7 @@ import com.branchdam.mobile.R
 import com.branchdam.mobile.rememberIsPaired
 import com.branchdam.mobile.ui.components.ConnectionActionPrompt
 import com.branchdam.mobile.ui.components.MediaDeleteConsentEffect
+import com.branchdam.mobile.ui.components.maybeShowManageMediaHint
 import com.branchdam.mobile.ui.components.quantityStringResource
 import com.branchdam.mobile.ui.theme.BranchDamTheme
 
@@ -58,17 +59,30 @@ fun SafeSpaceScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val pendingDeleteConsent by viewModel.pendingDeleteConsent.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
     // API 29+: MediaStore only deletes camera-roll items this app did not
     // create after the user confirms in a system dialog.
     MediaDeleteConsentEffect(
         pending = pendingDeleteConsent,
         onLaunched = viewModel::onDeleteConsentLaunched,
-        onResult = viewModel::onDeleteConsentResult,
+        onResult = { approved ->
+            viewModel.onDeleteConsentResult(approved)
+            maybeShowManageMediaHint(
+                context = context,
+                snackbarHostState = snackbarHostState,
+                scope = scope,
+                approved = approved,
+            )
+        },
     )
 
     val reclaimableMb = uiState.reclaimableBytes / (1024L * 1024L)
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             CenterAlignedTopAppBar(
                 title = { Text(stringResource(R.string.safespace_title)) },
