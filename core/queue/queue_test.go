@@ -22,6 +22,37 @@ func newTestQueue(t *testing.T) *Queue {
 	return q
 }
 
+func TestPendingImportRunsAreScopedByServerAndAgent(t *testing.T) {
+	q := newTestQueue(t)
+	runs := []struct {
+		serverURL string
+		agentID   string
+		runID     string
+		report    string
+	}{
+		{"https://first.example", "agent-1", "run-1", `{"state":"running","filesTotal":1}`},
+		{"https://second.example", "agent-1", "run-2", `{"state":"running","filesTotal":2}`},
+		{"https://first.example", "agent-2", "run-3", `{"state":"running","filesTotal":3}`},
+	}
+
+	for _, run := range runs {
+		runID, report, err := q.PendingImportRun(run.serverURL, run.agentID)
+		if err != nil || runID != "" || report != nil {
+			t.Fatalf("PendingImportRun(%q, %q) = (%q, %q, %v), want no report", run.serverURL, run.agentID, runID, report, err)
+		}
+		if err := q.SaveImportRun(run.serverURL, run.agentID, run.runID, []byte(run.report)); err != nil {
+			t.Fatalf("SaveImportRun(%q, %q) failed: %v", run.serverURL, run.agentID, err)
+		}
+	}
+
+	for _, run := range runs {
+		runID, report, err := q.PendingImportRun(run.serverURL, run.agentID)
+		if err != nil || runID != run.runID || string(report) != run.report {
+			t.Errorf("PendingImportRun(%q, %q) = (%q, %q, %v), want (%q, %q, nil)", run.serverURL, run.agentID, runID, report, err, run.runID, run.report)
+		}
+	}
+}
+
 func TestUploadQueueLifecycle(t *testing.T) {
 	q := newTestQueue(t)
 
