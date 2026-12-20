@@ -516,12 +516,13 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
     /// Imports [items] a chunk at a time; [completion] (on `queue`) gets
     /// how many of them are in the upload queue afterwards (newly queued
     /// or already there). Call on `queue`.
-    private func importItems(_ items: [PendingImportItem], completion: @escaping @Sendable (Int) -> Void) {
-        importChunk(items[...], queuedSoFar: 0, completion: completion)
+    private func importItems(_ items: [PendingImportItem], force: Set<String> = [], completion: @escaping @Sendable (Int) -> Void) {
+        importChunk(items[...], force: force, queuedSoFar: 0, completion: completion)
     }
 
     private func importChunk(
         _ remaining: ArraySlice<PendingImportItem>,
+        force: Set<String>,
         queuedSoFar: Int,
         completion: @escaping @Sendable (Int) -> Void
     ) {
@@ -535,13 +536,13 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
         let counter = QueuedCounter()
         for item in chunk {
             group.enter()
-            importItem(item) { result in
+            importItem(item, force: force.contains(item.localId)) { result in
                 if result != .failed { counter.increment() }
                 group.leave()
             }
         }
         group.notify(queue: queue) {
-            self.importChunk(rest, queuedSoFar: queuedSoFar + counter.value, completion: completion)
+            self.importChunk(rest, force: force, queuedSoFar: queuedSoFar + counter.value, completion: completion)
         }
     }
 
@@ -554,11 +555,11 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
     /// in the upload queue afterwards, newly or already (a gallery re-tap
     /// of a queued asset is not a failure). A FAILED upload is staged and
     /// enqueued again, which is what resets it for a retry.
-    private func importItem(_ item: PendingImportItem, done: @escaping @Sendable (AssetImportResult) -> Void) {
+    private func importItem(_ item: PendingImportItem, force: Bool = false, done: @escaping @Sendable (AssetImportResult) -> Void) {
         // An unreadable status is treated as not queued: enqueueing again
         // is safe, the core dedups by content.
-        if UploadStatus.isQueued(engine.mediaStatus(localID: item.localId) ?? "") {
-            importPairedVideo(of: item, done: done)
+        if !force, UploadStatus.isQueued(engine.mediaStatus(localID: item.localId) ?? "") {
+            importPairedVideo(of: item, force: force, done: done)
             return
         }
         stager.stage(localIdentifier: item.localId, filename: item.filename) { [engine] path in
@@ -579,7 +580,7 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
                 return
             }
             self.discardIfDeduplicated(stagedPath: path)
-            self.importPairedVideo(of: item, done: done)
+            self.importPairedVideo(of: item, force: force, done: done)
         }
     }
 
@@ -608,11 +609,12 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
     /// stage-then-queue path as the import notification (never a "ph://"
     /// path the engine can't read). Returns how many are in the upload
     /// queue afterwards, newly or already (a FAILED upload counts once it
-    /// has been re-queued).
-    public func importAssets(_ items: [PendingImportItem]) async -> Int {
+    /// has been re-queued). `forceReupload` names the assets (by local ID)
+    /// whose completed rows are re-staged and re-queued; others are untouched.
+    public func importAssets(_ items: [PendingImportItem], forceReupload: Set<String> = []) async -> Int {
         await withCheckedContinuation { continuation in
             queue.async {
-                self.importItems(items) { queued in
+                self.importItems(items, force: forceReupload) { queued in
                     continuation.resume(returning: queued)
                 }
             }
@@ -645,20 +647,21 @@ extension AppleCameraRollImportNotifier {
     /// every import path (auto-import, Import now, Later, the gallery).
     fileprivate func importPairedVideo(
         of item: PendingImportItem,
+        force: Bool = false,
         done: @escaping @Sendable (AssetImportResult) -> Void
     ) {
         let videoID = Self.pairedVideoLocalID(stillLocalID: item.localId)
-        if UploadStatus.isQueued(engine.mediaStatus(localID: videoID) ?? "") {
-            importAlternatePhoto(of: item, pairedVideoFailed: false, done: done)
+        if !force, UploadStatus.isQueued(engine.mediaStatus(localID: videoID) ?? "") {
+            importAlternatePhoto(of: item, force: force, pairedVideoFailed: false, done: done)
             return
         }
         stager.stagePairedVideo(localIdentifier: item.localId) { [engine, linkPairedVideo] result in
             switch result {
             case .none:
-                self.importAlternatePhoto(of: item, pairedVideoFailed: false, done: done)
+                self.importAlternatePhoto(of: item, force: force, pairedVideoFailed: false, done: done)
             case .failed:
                 NSLog("AppleCameraRollImportNotifier: staging the motion track of %@ failed; left pending", item.localId)
-                self.importAlternatePhoto(of: item, pairedVideoFailed: true, done: done)
+                self.importAlternatePhoto(of: item, force: force, pairedVideoFailed: true, done: done)
             case .staged(let staged):
                 let queueId = engine.enqueueStagedMedia(
                     localPath: staged.path,
@@ -668,12 +671,12 @@ extension AppleCameraRollImportNotifier {
                 )
                 guard queueId > 0 else {
                     NSLog("AppleCameraRollImportNotifier: enqueue of the motion track of %@ failed; left pending", item.localId)
-                    self.importAlternatePhoto(of: item, pairedVideoFailed: true, done: done)
+                    self.importAlternatePhoto(of: item, force: force, pairedVideoFailed: true, done: done)
                     return
                 }
                 self.discardIfDeduplicated(stagedPath: staged.path)
                 linkPairedVideo(item.localId, videoID, item.filename, staged.filename)
-                self.importAlternatePhoto(of: item, pairedVideoFailed: false, done: done)
+                self.importAlternatePhoto(of: item, force: force, pairedVideoFailed: false, done: done)
             }
         }
     }
@@ -684,21 +687,22 @@ extension AppleCameraRollImportNotifier {
     /// succeeded (or was absent).
     private func importAlternatePhoto(
         of item: PendingImportItem,
+        force: Bool = false,
         pairedVideoFailed: Bool,
         done: @escaping @Sendable (AssetImportResult) -> Void
     ) {
         let altID = Self.alternatePhotoLocalID(stillLocalID: item.localId)
-        if UploadStatus.isQueued(engine.mediaStatus(localID: altID) ?? "") {
-            importEdit(of: item, companionFailed: pairedVideoFailed, done: done)
+        if !force, UploadStatus.isQueued(engine.mediaStatus(localID: altID) ?? "") {
+            importEdit(of: item, force: force, companionFailed: pairedVideoFailed, done: done)
             return
         }
         stager.stageAlternatePhoto(localIdentifier: item.localId) { [engine, linkAlternatePhoto] result in
             switch result {
             case .none:
-                self.importEdit(of: item, companionFailed: pairedVideoFailed, done: done)
+                self.importEdit(of: item, force: force, companionFailed: pairedVideoFailed, done: done)
             case .failed:
                 NSLog("AppleCameraRollImportNotifier: staging the second still of %@ failed; left pending", item.localId)
-                self.importEdit(of: item, companionFailed: true, done: done)
+                self.importEdit(of: item, force: force, companionFailed: true, done: done)
             case .staged(let staged):
                 let queueId = engine.enqueueStagedMedia(
                     localPath: staged.path,
@@ -708,7 +712,7 @@ extension AppleCameraRollImportNotifier {
                 )
                 guard queueId > 0 else {
                     NSLog("AppleCameraRollImportNotifier: enqueue of the second still of %@ failed; left pending", item.localId)
-                    self.importEdit(of: item, companionFailed: true, done: done)
+                    self.importEdit(of: item, force: force, companionFailed: true, done: done)
                     return
                 }
                 self.discardIfDeduplicated(stagedPath: staged.path)
@@ -719,7 +723,7 @@ extension AppleCameraRollImportNotifier {
                     let childName = staged.alternateIsRaw ? item.filename : staged.filename
                     linkAlternatePhoto(parentID, childID, parentName, childName)
                 }
-                self.importEdit(of: item, companionFailed: pairedVideoFailed, done: done)
+                self.importEdit(of: item, force: force, companionFailed: pairedVideoFailed, done: done)
             }
         }
     }
@@ -729,6 +733,7 @@ extension AppleCameraRollImportNotifier {
     /// companion resource succeeded (or was absent).
     private func importEdit(
         of item: PendingImportItem,
+        force: Bool = false,
         companionFailed: Bool,
         done: @escaping @Sendable (AssetImportResult) -> Void
     ) {
@@ -741,7 +746,7 @@ extension AppleCameraRollImportNotifier {
             }
         }
         let editID = Self.editLocalID(stillLocalID: item.localId)
-        if UploadStatus.isQueued(engine.mediaStatus(localID: editID) ?? "") {
+        if !force, UploadStatus.isQueued(engine.mediaStatus(localID: editID) ?? "") {
             linkEdit(item.localId, editID, item.filename, "")
             finish(false)
             return

@@ -308,3 +308,69 @@ func TestRequestReupload_SendsBytes(t *testing.T) {
 		t.Fatal("force flag survived completion")
 	}
 }
+
+// A trashed edit recorded only under a versioned "<id>/edit/<hash>" row (no
+// legacy "<id>/edit" row) is still re-uploaded when the shell requests and
+// enqueues the legacy "<id>/edit" id.
+func TestRequestReupload_LegacyEditIDCoversVersionedRow(t *testing.T) {
+	uploads := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/agent/check-content":
+			_ = json.NewEncoder(w).Encode(client.ContentCheckResult{Found: false, Trashed: true, NodeUUID: "n1"})
+		case "/api/v1/agent/upload":
+			uploads++
+			_, _ = io.ReadAll(r.Body)
+			_ = json.NewEncoder(w).Encode(client.UploadResponse{
+				NodeUUID: "n2", Status: "UPLOADED", Blake3Hash: r.Header.Get("X-Blake3-Hash"),
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	q, err := queue.Open(filepath.Join(t.TempDir(), "q.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close()
+	eng := New(q, client.New(client.Config{BaseURL: srv.URL, AgentID: "a"}))
+	f := filepath.Join(t.TempDir(), "a-edit.jpg")
+	if err := os.WriteFile(f, []byte("edited content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const versioned, legacy = "a/edit/abc123", "a/edit"
+	item, err := eng.EnqueueLocalCapture(f, "a-edit.jpg", 1, versioned, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.SyncUploads(context.Background(), 5); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := eng.GetServerStates(); got[versioned] != "trashed" {
+		t.Fatalf("states = %v, want %s trashed", got, versioned)
+	}
+
+	if err := eng.RequestReupload(legacy); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := eng.GetServerStates(); got[versioned] != "" {
+		t.Fatalf("versioned server state not cleared: %v", got)
+	}
+	requeued, err := eng.EnqueueLocalCapture(f, "a-edit.jpg", 1, legacy, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requeued.ID != item.ID || requeued.Status != queue.UploadPending {
+		t.Fatalf("requeued = id %d %s, want id %d PENDING", requeued.ID, requeued.Status, item.ID)
+	}
+	if n, err := eng.SyncUploads(context.Background(), 5); err != nil || n != 1 {
+		t.Fatalf("sync = %d, %v", n, err)
+	}
+	if uploads != 1 {
+		t.Fatalf("uploads = %d, want the edit bytes sent", uploads)
+	}
+	if got, _ := eng.GetServerStates(); got[versioned] == "trashed" || got[legacy] == "trashed" {
+		t.Fatalf("trashed state not cleared: %v", got)
+	}
+}

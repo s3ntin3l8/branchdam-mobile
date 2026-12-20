@@ -31,6 +31,7 @@ public struct GalleryDetailView: View {
     @State private var showDeleteConfirmation = false
     @State private var actionMessage: String? = nil
     @State private var isActioning = false
+    @State private var showTrashedUploadPrompt = false
 
     // Zoom & Pan state
     @State private var scale: CGFloat = 1.0
@@ -158,16 +159,22 @@ public struct GalleryDetailView: View {
 
                 // Upload Button
                 Button {
-                    enqueueUpload()
+                    if item.isTrashedOnServer {
+                        showTrashedUploadPrompt = true
+                    } else {
+                        enqueueUpload()
+                    }
                 } label: {
                     VStack(spacing: 4) {
-                        Image(systemName: item.isBackedUp ? "checkmark.icloud.fill" : "icloud.and.arrow.up.fill")
+                        Image(systemName: item.isTrashedOnServer ? "trash.circle.fill"
+                              : item.isBackedUp ? "checkmark.icloud.fill" : "icloud.and.arrow.up.fill")
                             .font(.title2)
-                        Text(item.isBackedUp ? "Backed Up" : "Upload")
+                        Text(item.isTrashedOnServer ? "Trashed on server"
+                             : item.isBackedUp ? "Backed Up" : "Upload")
                             .font(.caption)
                     }
                 }
-                .disabled(item.isBackedUp || isActioning)
+                .disabled((item.isBackedUp && !item.isTrashedOnServer) || isActioning)
 
                 // Reclaim / Delete Button
                 Button(role: .destructive) {
@@ -196,6 +203,11 @@ public struct GalleryDetailView: View {
         }
         .sheet(isPresented: $showLineageComparison) {
             VisualLineageComparisonView(item: item)
+        }
+        .confirmationDialog("Trashed on server — upload again?",
+                            isPresented: $showTrashedUploadPrompt, titleVisibility: .visible) {
+            Button("Upload again") { enqueueUpload(reupload: true) }
+            Button("Cancel", role: .cancel) {}
         }
         .alert("Delete Photo?", isPresented: $showDeleteConfirmation) {
             Button("Delete Permanently", role: .destructive) {
@@ -263,7 +275,7 @@ public struct GalleryDetailView: View {
             creationDate: dateStr,
             dimensions: dimensions,
             blake3Hash: blake3.isEmpty ? "Not hashed" : blake3,
-            backupStatus: item.backupStatus,
+            backupStatus: item.isTrashedOnServer ? "Trashed on server" : item.backupStatus,
             lineageStatus: item.lineageStatus
         )
 
@@ -302,7 +314,8 @@ public struct GalleryDetailView: View {
         }
     }
 
-    private func enqueueUpload() {
+    /// `reupload` is the user's confirmed "Trashed on server — upload again?".
+    private func enqueueUpload(reupload: Bool = false) {
         isActioning = true
         let resources = PHAssetResource.assetResources(for: item.asset)
         let primary = resources.first(where: {
@@ -314,11 +327,17 @@ public struct GalleryDetailView: View {
         let localID = item.id
 
         Task {
+            // Tell the core first, so the enqueue re-queues the completed row
+            // and sends the bytes instead of answering from it.
+            if reupload {
+                await BranchDamCoreBridge.shared.requestReuploadAsync(
+                    localIDs: GalleryViewModel.uploadLocalIDs(forAssetID: localID))
+            }
             // The asset is staged to a real file before it is queued (the
             // engine can't read a "ph://" path), off the main actor.
             let queued = await AppleCameraRollImportNotifier.shared.importAssets([
                 PendingImportItem(localId: localID, filename: filename, capturedAtUnix: unix, createdAtUnix: 0)
-            ])
+            ], forceReupload: reupload ? [localID] : [])
 
             BackgroundSyncManager.shared.triggerImmediateSync()
 

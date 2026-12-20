@@ -171,6 +171,20 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         XCTAssertTrue(engine.enqueued.allSatisfy { $0.localPath.hasPrefix("/staged/") })
     }
 
+    func testForcedReuploadRequeuesOnlyTheNamedCompletedAssets() async {
+        let notifier = makeNotifier()
+        let trashed = PendingImportItem(localId: "G/L0/005", filename: "t.heic", capturedAtUnix: 1, createdAtUnix: 0)
+        let other = PendingImportItem(localId: "G/L0/006", filename: "o.heic", capturedAtUnix: 1, createdAtUnix: 0)
+        engine.statusOverrides["G/L0/005"] = "COMPLETED"
+        engine.statusOverrides["G/L0/006"] = "COMPLETED"
+
+        _ = await notifier.importAssets([trashed, other])
+        XCTAssertTrue(engine.enqueued.isEmpty, "a completed asset is not re-queued without the flag")
+
+        _ = await notifier.importAssets([trashed, other], forceReupload: ["G/L0/005"])
+        XCTAssertEqual(engine.enqueued.map { $0.localID }, ["G/L0/005"])
+    }
+
     func testGalleryReimportOfAQueuedAssetCountsAsQueued() async {
         let notifier = makeNotifier()
         let item = PendingImportItem(localId: "G/L0/002", filename: "g.heic", capturedAtUnix: 1, createdAtUnix: 0)

@@ -47,6 +47,9 @@ public struct QrPairingView: View {
     /// the server rotated its API key but cannot deliver the new one.
     /// 0 when no such rotation is pending.
     @State private var repairDeadlineUnix: Int64 = 0
+    /// The pairing's default for a delete made outside the app ("ignore",
+    /// "trash" or "ask"); "" while unknown, which hides its line.
+    @State private var deleteDefault: String = ""
 
     public init() {}
 
@@ -76,6 +79,15 @@ public struct QrPairingView: View {
                                     .foregroundColor(.secondary)
                             }
                         }
+                    }
+                }
+
+                if let deleteDefaultText = Self.deleteDefaultText(deleteDefault) {
+                    Section {
+                        Text("Photos deleted in other apps: \(deleteDefaultText)")
+                        Text("Change this on the server's Companion page.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
                     }
                 }
 
@@ -123,10 +135,21 @@ public struct QrPairingView: View {
                 }
             }
             .navigationTitle("Settings")
-            .task { await refreshRepairDeadline() }
+            .onAppear { Task { await refreshRepairDeadline() } }
         }
         .sheet(isPresented: $showShareSheet) {
             ShareSheet(items: [AppleSyncLogger.shared.logFileURL])
+        }
+    }
+
+    /// What the server does with a photo deleted in another app, read-only;
+    /// nil (the line is hidden) for "" and any value this app does not know.
+    static func deleteDefaultText(_ value: String) -> LocalizedStringKey? {
+        switch value {
+        case "trash": return "moved to server trash"
+        case "ignore": return "ignored on server"
+        case "ask": return "ask each time"
+        default: return nil
         }
     }
 
@@ -146,10 +169,12 @@ public struct QrPairingView: View {
         let bridge = BranchDamCoreBridge.shared
         guard bridge.isInitialized else {
             repairDeadlineUnix = 0
+            deleteDefault = ""
             return
         }
         _ = await bridge.fetchNamingTemplateAsync()
         repairDeadlineUnix = await bridge.repairDeadlineUnixAsync() ?? 0
+        deleteDefault = await bridge.deleteDefaultAsync()
     }
 
     private var appVersion: String {
