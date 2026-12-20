@@ -183,9 +183,24 @@ func (q *Queue) UpdateLocalMediaNodeUUID(blake3Hash, nodeUUID string) error {
 func (q *Queue) RequestReupload(localID string) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	_, err := q.db.Exec(`UPDATE local_media_state SET reupload_requested = 1, server_state = '', server_checked_unix = 0, updated_at_unix = ? WHERE local_id = ?`,
-		nowUnix(), localID)
+	// A legacy "<id>/edit" request also covers the versioned "<id>/edit/<hash>"
+	// rows: an edit recorded only under a versioned row has no legacy row, and
+	// the re-staged edit is enqueued under the legacy id.
+	_, err := q.db.Exec(`UPDATE local_media_state SET reupload_requested = 1, server_state = '', server_checked_unix = 0, updated_at_unix = ? WHERE local_id = ? OR `+versionedEditMatch,
+		nowUnix(), localID, localID+"/", localID+"/", editPrefixArg(localID), editPrefixArg(localID))
 	return err
+}
+
+// versionedEditMatch matches "<legacy>/<hash>" rows when the localID is a
+// legacy "<id>/edit" (the args are prefix, prefix, then the "/edit" test).
+const versionedEditMatch = `(substr(local_id, 1, length(?)) = ? AND ? = 1 AND ? = 1)`
+
+// editPrefixArg returns 1 when localID is a legacy "<id>/edit" id.
+func editPrefixArg(localID string) int {
+	if strings.HasSuffix(localID, "/edit") {
+		return 1
+	}
+	return 0
 }
 
 // ConsumeReupload reports whether a reupload was requested for localID and
@@ -193,7 +208,8 @@ func (q *Queue) RequestReupload(localID string) error {
 func (q *Queue) ConsumeReupload(localID string) (bool, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	res, err := q.db.Exec(`UPDATE local_media_state SET reupload_requested = 0 WHERE local_id = ? AND reupload_requested = 1`, localID)
+	res, err := q.db.Exec(`UPDATE local_media_state SET reupload_requested = 0 WHERE (local_id = ? OR `+versionedEditMatch+`) AND reupload_requested = 1`,
+		localID, localID+"/", localID+"/", editPrefixArg(localID), editPrefixArg(localID))
 	if err != nil {
 		return false, err
 	}
