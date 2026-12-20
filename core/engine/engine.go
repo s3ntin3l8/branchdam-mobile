@@ -275,14 +275,13 @@ func localChangedReason(recorded *queue.LocalMediaState, current LocalFileState)
 // found on the server, hash-verified, on the Tier-3 master archive, in a
 // live lifecycle state (ACTIVE or HIDDEN), and a case-insensitive match
 // between the BLAKE3 recorded in queue.db at ingest and the server's
-// ingestFullHash (or fullHash if omitted). A missing hash on either side
+// ingestFullHash (or fullHash if blank). A missing hash on either side
 // keeps the file.
 func reclaimIneligibleReason(st client.NodeStatusItem, localHash string) string {
-	serverHash, hashField := st.FullHash, "fullHash"
-	if st.IngestFullHash != "" {
-		serverHash, hashField = st.IngestFullHash, "ingestFullHash"
+	serverHash, hashField := strings.TrimSpace(st.FullHash), "fullHash"
+	if ingestHash := strings.TrimSpace(st.IngestFullHash); ingestHash != "" {
+		serverHash, hashField = ingestHash, "ingestFullHash"
 	}
-	serverHash = strings.TrimSpace(serverHash)
 	localHash = strings.TrimSpace(localHash)
 	switch {
 	case !st.Found:
@@ -1646,7 +1645,7 @@ func (e *Engine) CheckSafeSpaceCandidatesWithState(ctx context.Context, localIDs
 // trashing deletion events. B.2.7: this is the engine-owned atomic
 // reclaim — the server is re-queried to confirm the node is found,
 // hash-verified, on the Tier-3 master archive, live (ACTIVE or HIDDEN)
-// with an ingestFullHash (or fullHash if omitted) equal to the locally
+// with an ingestFullHash (or fullHash if blank) equal to the locally
 // recorded BLAKE3. The local flag is set only inside the same logical
 // operation. If the server
 // says "not eligible", the flag is not set and the verdict's Reason
