@@ -188,8 +188,23 @@
 
 /* Safe Space */
 "%lld MB" = "%lld MB";
+"<1 MB" = "<1 MB";
 "Reclaimable Storage" = "Reclaimable Storage";
+"Checking archive status…" = "Checking archive status…";
 "%lld items backed up" = "%lld items backed up";
+"%lld items verified on server" = "%lld items verified on server";
+"%lld not yet safe" = "%lld not yet safe";
+"What would be freed" = "What would be freed";
+"Undated" = "Undated";
+"Not yet safe" = "Not yet safe";
+"%lld × %@" = "%1$lld × %2$@";
+"Not verified yet — the server has not confirmed the hash." = "Not verified yet — the server has not confirmed the hash.";
+"Not the archive copy — the server holds it, but not as the archive master." = "Not the archive copy — the server holds it, but not as the archive master.";
+"Trashed on server — it is no longer a live item there." = "Trashed on server — it is no longer a live item there.";
+"Changed on phone since upload — or it cannot be compared with the server copy." = "Changed on phone since upload — or it cannot be compared with the server copy.";
+"Other — the server gave a reason this app does not know." = "Other — the server gave a reason this app does not know.";
+"Couldn't check archive status with the branchDAM server. Nothing will be removed until it can be verified." = "Couldn't check archive status with the branchDAM server. Nothing will be removed until it can be verified.";
+"Moved to Recently Deleted. Empty it to get the space back." = "Moved to Recently Deleted. Empty it to get the space back.";
 "Storage Reclaimed" = "Storage Reclaimed";
 "Reclaiming…" = "Reclaiming…";
 "Free Up %lld MB" = "Free Up %lld MB";

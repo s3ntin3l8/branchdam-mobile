@@ -288,6 +288,46 @@ public class AppleSafeSpaceManager {
     static let deletionLock = NSLock()
 
 
+    enum EditResolution: Equatable, Sendable {
+        case keep(ids: [String])
+        case keepAsset(reason: String)
+    }
+
+    /// Resolves a legacy `<id>/edit` placeholder in `ids` the same way
+    /// `decideReclaim` does: drops it when the edit bytes match the original,
+    /// swaps it for `<id>/edit/<hash>` when they differ from the legacy hash,
+    /// or returns `.keepAsset` when the edit cannot be verified.
+    static func resolveEditIDs(
+        bareID: String,
+        ids: [String],
+        snapshot: ReclaimAssetSnapshot,
+        editHashHandler: ((String, ReclaimAssetSnapshot) -> String?)? = nil,
+        recordedHashHandler: ((String) -> String?)? = nil
+    ) -> EditResolution {
+        var resolved = ids
+        let legacyID = bareID + AssetResourcePlan.editSuffix
+        guard let index = resolved.firstIndex(of: legacyID) else {
+            return .keep(ids: resolved)
+        }
+        let hashReader = editHashHandler ?? readEditHash
+        let lookup = recordedHashHandler ?? BranchDamCoreBridge.shared.recordedBlake3(localID:)
+        guard let hash = hashReader(bareID, snapshot), !hash.isEmpty,
+              let legacyHash = lookup(legacyID) else {
+            return .keepAsset(reason: assetChangedReason)
+        }
+        // An edit whose bytes equal the original needs no second copy.
+        if let originalHash = lookup(bareID), hash == originalHash {
+            resolved.remove(at: index)
+        } else {
+            let editID = AssetResourcePlan.editLocalID(assetID: bareID, hash: hash, legacyHash: legacyHash)
+            guard editID == legacyID || lookup(editID) == hash else {
+                return .keepAsset(reason: String(localized: "Its edited version has no verified copy on the server"))
+            }
+            resolved[index] = editID
+        }
+        return .keep(ids: resolved)
+    }
+
     /// The one reclaim decision every reclaim path takes before it deletes a
     /// PHAsset: the bare ID and every companion must pass the engine gate.
     /// If unsure, the asset is kept. Blocks on server round trips, so call
@@ -304,28 +344,22 @@ public class AppleSafeSpaceManager {
               !snapshot.resourceTypes.isEmpty else {
             return .keep(reason: String(localized: "Its files could not be read"))
         }
-        guard var ids = AssetResourcePlan.localIDs(assetID: bareID, types: snapshot.resourceTypes) else {
+        guard let mappedIDs = AssetResourcePlan.localIDs(assetID: bareID, types: snapshot.resourceTypes) else {
             return .keep(reason: String(localized: "It has an edit or another file that is not backed up"))
         }
 
-        let legacyID = bareID + AssetResourcePlan.editSuffix
-        if let index = ids.firstIndex(of: legacyID) {
-            let hashReader = editHashHandler ?? readEditHash
-            let lookup = recordedHashHandler ?? BranchDamCoreBridge.shared.recordedBlake3(localID:)
-            guard let hash = hashReader(bareID, snapshot), !hash.isEmpty,
-                  let legacyHash = lookup(legacyID) else {
-                return .keep(reason: assetChangedReason)
-            }
-            // An edit whose bytes equal the original needs no second copy.
-            if let originalHash = lookup(bareID), hash == originalHash {
-                ids.remove(at: index)
-            } else {
-                let editID = AssetResourcePlan.editLocalID(assetID: bareID, hash: hash, legacyHash: legacyHash)
-                guard editID == legacyID || lookup(editID) == hash else {
-                    return .keep(reason: String(localized: "Its edited version has no verified copy on the server"))
-                }
-                ids[index] = editID
-            }
+        let ids: [String]
+        switch resolveEditIDs(
+            bareID: bareID,
+            ids: mappedIDs,
+            snapshot: snapshot,
+            editHashHandler: editHashHandler,
+            recordedHashHandler: recordedHashHandler
+        ) {
+        case .keep(let resolved):
+            ids = resolved
+        case .keepAsset(let reason):
+            return .keep(reason: reason)
         }
 
         var passed = [String]()
