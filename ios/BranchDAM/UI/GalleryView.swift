@@ -1395,6 +1395,9 @@ public struct GalleryView: View {
             }
             .onDisappear {
                 scrubberHideTask?.cancel()
+                scrubberHideTask = nil
+                isScrubberVisible = false
+                isDraggingScrubber = false
             }
         }
     }
