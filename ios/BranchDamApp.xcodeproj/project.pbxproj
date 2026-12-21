@@ -123,7 +123,7 @@
 /* Begin PBXFileReference section */
 		F2000012 /* CoreSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreSupport.swift; sourceTree = "<group>"; };
 		F2000011 /* CoreModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreModels.swift; sourceTree = "<group>"; };
-		F2000004 /* ServerCollection+Gallery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerCollection+Gallery.swift; sourceTree = "<group>"; };
+		F2000004 /* ServerCollection+Gallery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ServerCollection+Gallery.swift"; sourceTree = "<group>"; };
 		F2000003 /* GalleryViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryViewModel.swift; sourceTree = "<group>"; };
 		F2000002 /* GalleryFilterSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryFilterSheet.swift; sourceTree = "<group>"; };
 		F2000001 /* AssetThumbnailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssetThumbnailView.swift; sourceTree = "<group>"; };
