@@ -347,13 +347,22 @@ public struct GallerySection: Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
     public let monthLabel: String
+    public let bubbleLabel: String
     public let year: Int?
     public let items: [GalleryItem]
 
-    public init(id: String, title: String, monthLabel: String, year: Int? = nil, items: [GalleryItem]) {
+    public init(
+        id: String,
+        title: String,
+        monthLabel: String,
+        bubbleLabel: String? = nil,
+        year: Int? = nil,
+        items: [GalleryItem]
+    ) {
         self.id = id
         self.title = title
         self.monthLabel = monthLabel
+        self.bubbleLabel = bubbleLabel ?? monthLabel
         self.year = year
         self.items = items
     }
@@ -460,7 +469,6 @@ public struct GalleryView: View {
     @State private var activeSectionIndex = 0
     @State private var scrollActivityToken = 0
     @State private var lastScrollOffset: CGFloat? = nil
-    @State private var hasHeaderGeometry = false
 
     public init() {}
 
@@ -754,11 +762,8 @@ public struct GalleryView: View {
                     .background(
                         GeometryReader { contentProxy in
                             Color.clear.preference(
-                                key: GalleryScrollMetricsKey.self,
-                                value: GalleryScrollMetrics(
-                                    offset: contentProxy.frame(in: .named("galleryScroll")).minY,
-                                    contentHeight: contentProxy.size.height
-                                )
+                                key: GalleryScrollOffsetKey.self,
+                                value: contentProxy.frame(in: .named("galleryScroll")).minY
                             )
                         }
                     )
@@ -770,23 +775,15 @@ public struct GalleryView: View {
                         headerMinYs: headerMinYs,
                         sections: viewModel.sections
                     ) {
-                        hasHeaderGeometry = true
                         activeSectionIndex = index
                     }
                 }
-                .onPreferenceChange(GalleryScrollMetricsKey.self) { metrics in
+                .onPreferenceChange(GalleryScrollOffsetKey.self) { offset in
                     guard !isDraggingScrubber else { return }
-                    if let last = lastScrollOffset, abs(metrics.offset - last) > 0.5 {
-                        if !hasHeaderGeometry && metrics.contentHeight > 0 {
-                            let fraction = min(max(-metrics.offset / metrics.contentHeight, 0), 1)
-                            activeSectionIndex = GalleryViewModel.sectionIndex(
-                                forFraction: fraction,
-                                count: viewModel.sections.count
-                            )
-                        }
+                    if let last = lastScrollOffset, abs(offset - last) > 0.5 {
                         scrollActivityToken &+= 1
                     }
-                    lastScrollOffset = metrics.offset
+                    lastScrollOffset = offset
                 }
                 .overlay(alignment: .trailing) {
                     GalleryDateScrubber(
@@ -969,14 +966,9 @@ public struct GalleryView: View {
     }
 }
 
-private struct GalleryScrollMetrics: Equatable {
-    let offset: CGFloat
-    let contentHeight: CGFloat
-}
-
-private struct GalleryScrollMetricsKey: PreferenceKey {
-    static let defaultValue = GalleryScrollMetrics(offset: 0, contentHeight: 0)
-    static func reduce(value: inout GalleryScrollMetrics, nextValue: () -> GalleryScrollMetrics) {
+private struct GalleryScrollOffsetKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
     }
 }

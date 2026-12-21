@@ -712,15 +712,25 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertTrue(GalleryDateScrubber.yearTicks(for: [sections[0]]).isEmpty)
     }
 
-    func testScrubberBubbleLabelReturnsSectionMonthLabel() {
-        let section = GallerySection(
+    func testScrubberBubbleLabelUsesAbbreviatedMonth() {
+        let items = [
+            item("aug-1", date: date("2026-08-15T12:00:00+02:00")),
+            item("undated", date: nil)
+        ]
+        let sections = GalleryViewModel.groupItems(items, by: .day, calendar: berlinEnglish)
+        XCTAssertEqual(sections[0].monthLabel, "August 2026")
+        XCTAssertEqual(GalleryDateScrubber.bubbleLabel(for: sections[0]), "Aug 2026")
+        XCTAssertEqual(GalleryDateScrubber.bubbleLabel(for: sections[1]), "Unknown date")
+
+        let manual = GallerySection(
             id: "d-2026-08-15",
             title: "Sat, Aug 15",
             monthLabel: "August 2026",
+            bubbleLabel: "Aug 2026",
             year: 2026,
             items: []
         )
-        XCTAssertEqual(GalleryDateScrubber.bubbleLabel(for: section), "August 2026")
+        XCTAssertEqual(GalleryDateScrubber.bubbleLabel(for: manual), "Aug 2026")
     }
 
     func testFirstVisibleSectionIndexFromHeaderGeometry() {

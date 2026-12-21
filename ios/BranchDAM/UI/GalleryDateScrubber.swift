@@ -29,7 +29,7 @@ struct GalleryDateScrubber: View {
     @State private var dragThumbY: CGFloat?
     @State private var bubbleHeight: CGFloat = 32
     @State private var hideTask: Task<Void, Never>?
-    @State private var haptics = UISelectionFeedbackGenerator()
+    @State private var haptics: UISelectionFeedbackGenerator?
 
     /// Linearly maps a vertical position `y` on a track of `height` to a valid
     /// section index in `0..<count`.
@@ -39,9 +39,9 @@ struct GalleryDateScrubber: View {
         return Int((clamped / height * CGFloat(count - 1)).rounded())
     }
 
-    /// The bubble label shown for a section while dragging.
+    /// The abbreviated bubble label shown for a section while dragging (e.g. "Aug 2026").
     nonisolated static func bubbleLabel(for section: GallerySection) -> String {
-        section.monthLabel
+        section.bubbleLabel
     }
 
     /// Year tick marks for the first section of each year when sections span
@@ -119,7 +119,9 @@ struct GalleryDateScrubber: View {
                                 let wasDragging = isDragging
                                 if !wasDragging {
                                     isDragging = true
-                                    haptics.prepare()
+                                    let generator = haptics ?? UISelectionFeedbackGenerator()
+                                    haptics = generator
+                                    generator.prepare()
                                 }
                                 let clampedY = min(max(value.location.y, halfThumb), max(height - halfThumb, halfThumb))
                                 dragThumbY = clampedY
@@ -130,7 +132,7 @@ struct GalleryDateScrubber: View {
                                 )
                                 if index != activeSectionIndex || !wasDragging {
                                     if index != activeSectionIndex {
-                                        haptics.selectionChanged()
+                                        haptics?.selectionChanged()
                                     }
                                     activeSectionIndex = index
                                     onJumpToSection(sections[index])

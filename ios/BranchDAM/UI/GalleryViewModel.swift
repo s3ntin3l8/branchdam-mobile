@@ -285,14 +285,29 @@ public class GalleryViewModel: ObservableObject {
         var result: [GallerySection] = sortedKeys.compactMap { key in
             guard let bucket = buckets[key] else { return nil }
             let monthLabel = formatMonthLabel(bucket.date, calendar: calendar)
+            let bubbleLabel = formatShortMonthLabel(bucket.date, calendar: calendar)
             switch grouping {
             case .day:
                 let id = String(format: "d-%04d-%02d-%02d", key.year, key.month, key.day)
                 let title = formatDayLabel(bucket.date, now: now, calendar: calendar)
-                return GallerySection(id: id, title: title, monthLabel: monthLabel, year: key.year, items: bucket.items)
+                return GallerySection(
+                    id: id,
+                    title: title,
+                    monthLabel: monthLabel,
+                    bubbleLabel: bubbleLabel,
+                    year: key.year,
+                    items: bucket.items
+                )
             case .month:
                 let id = String(format: "m-%04d-%02d", key.year, key.month)
-                return GallerySection(id: id, title: monthLabel, monthLabel: monthLabel, year: key.year, items: bucket.items)
+                return GallerySection(
+                    id: id,
+                    title: monthLabel,
+                    monthLabel: monthLabel,
+                    bubbleLabel: bubbleLabel,
+                    year: key.year,
+                    items: bucket.items
+                )
             }
         }
 
@@ -306,6 +321,15 @@ public class GalleryViewModel: ObservableObject {
 
     nonisolated private static func formatMonthLabel(_ date: Date, calendar: Calendar) -> String {
         var style = Date.FormatStyle.dateTime.month(.wide).year()
+        style.timeZone = calendar.timeZone
+        if let locale = calendar.locale {
+            style.locale = locale
+        }
+        return date.formatted(style)
+    }
+
+    nonisolated private static func formatShortMonthLabel(_ date: Date, calendar: Calendar) -> String {
+        var style = Date.FormatStyle.dateTime.month(.abbreviated).year()
         style.timeZone = calendar.timeZone
         if let locale = calendar.locale {
             style.locale = locale
