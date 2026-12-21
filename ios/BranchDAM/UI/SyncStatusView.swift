@@ -2,6 +2,11 @@ import SwiftUI
 
 extension Notification.Name {
     static let branchdamSwitchToSettings = Notification.Name("com.branchdam.mobile.switchToSettings")
+    /// Requests that `ContentView` switch to the Sync tab.
+    /// Any sync-progress or error notification that iOS posts later should
+    /// use this same notification (and `AppNavigationRequest.shared`) so
+    /// cold-launch and foreground taps share one path.
+    static let branchdamSwitchToSync = Notification.Name("com.branchdam.mobile.switchToSync")
 }
 
 @MainActor

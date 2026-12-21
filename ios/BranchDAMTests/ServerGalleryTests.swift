@@ -83,7 +83,7 @@ final class ServerGalleryTests: XCTestCase {
     /// An iPhone shows five bar items, so the fifth and sixth tabs are
     /// listed under More.
     func testServerTabSitsBeforeSettings() async throws {
-        let controller = try host(ContentView(initialTab: 5))
+        let controller = try host(ContentView(initialTab: .server))
         try await wait {
             self.find(UINavigationBar.self, in: controller.view) { $0.topItem?.title == "Server Gallery" } != nil
         }
@@ -102,6 +102,29 @@ final class ServerGalleryTests: XCTestCase {
             return (cell.contentConfiguration as? UIListContentConfiguration)?.text ?? cell.textLabel?.text ?? ""
         }
         XCTAssertEqual(rows, ["Server", "Settings"])
+    }
+
+    func testSwitchToSyncNotificationSelectsSyncTab() async throws {
+        addTeardownBlock { _ = AppNavigationRequest.shared.consumePendingTab() }
+        let controller = try host(ContentView(initialTab: .lineage))
+        try await wait {
+            self.find(UINavigationBar.self, in: controller.view) { $0.topItem?.title == "Lineage Audit" } != nil
+        }
+
+        NotificationCenter.default.post(name: .branchdamSwitchToSync, object: nil)
+        try await wait {
+            self.find(UINavigationBar.self, in: controller.view) { $0.topItem?.title == "Sync Status" } != nil
+        }
+    }
+
+    func testPendingSyncTabIsConsumedOnAppear() async throws {
+        addTeardownBlock { _ = AppNavigationRequest.shared.consumePendingTab() }
+        AppNavigationRequest.shared.pendingTab = .sync
+        let controller = try host(ContentView(initialTab: .lineage))
+        try await wait {
+            self.find(UINavigationBar.self, in: controller.view) { $0.topItem?.title == "Sync Status" } != nil
+        }
+        XCTAssertNil(AppNavigationRequest.shared.pendingTab)
     }
 
     // MARK: - States
