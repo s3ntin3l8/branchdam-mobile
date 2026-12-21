@@ -27,6 +27,13 @@ import com.branchdam.mobile.triage.PendingServerTrash
 import com.branchdam.mobile.ui.components.*
 import com.branchdam.mobile.ui.theme.*
 
+internal const val PENDING_SERVER_TRASH_BANNER_TAG = "pending_server_trash_banner"
+
+internal const val DELETE_PHONE_ONLY_TAG = "delete_phone_only"
+internal const val DELETE_ALSO_SERVER_TAG = "delete_also_server"
+
+internal const val PENDING_REMOVALS_BANNER_TAG = "pending_removals_banner"
+
 /** "N photos deleted on phone. Also trash on server?" with Trash on server, Keep on server and Review. */
 @Composable
 internal fun PendingServerTrashBanner(count: Int, onTrash: () -> Unit, onKeep: () -> Unit, onReview: () -> Unit) {

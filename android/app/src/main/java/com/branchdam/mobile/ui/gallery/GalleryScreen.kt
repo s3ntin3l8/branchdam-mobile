@@ -735,13 +735,6 @@ private fun CollectionChip(collection: SelectedCollection, onClear: () -> Unit) 
     )
 }
 
-internal const val PENDING_SERVER_TRASH_BANNER_TAG = "pending_server_trash_banner"
-
-internal const val DELETE_PHONE_ONLY_TAG = "delete_phone_only"
-internal const val DELETE_ALSO_SERVER_TAG = "delete_also_server"
-
-internal const val PENDING_REMOVALS_BANNER_TAG = "pending_removals_banner"
-
 /** "Aug 10 – 24 · 37 not backed up from this phone · Upload all", or the all-backed-up line. */
 @Composable
 private fun CollectionBannerRow(banner: CollectionBanner, onUploadAll: () -> Unit) {
