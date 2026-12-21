@@ -1,7 +1,5 @@
-import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
-import com.branchdam.mobile.BranchDamKeys
 import com.branchdam.mobile.ui.gallery.GalleryBackupStatus
 import com.branchdam.mobile.ui.gallery.GalleryViewModel
 import com.branchdam.mobile.ui.settings.GalleryFolderPrefs
@@ -19,7 +17,7 @@ import org.robolectric.annotation.Config
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-class GalleryViewModelBannerTest : GalleryViewModelTestSupport() {
+internal class GalleryViewModelBannerTest : GalleryViewModelTestSupport() {
 
     @Test
     fun bannerActionsEnqueueTheChosenScopeAndClearThePendingList() = runTest(testDispatcher) {

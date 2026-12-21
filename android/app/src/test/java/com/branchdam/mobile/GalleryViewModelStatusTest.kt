@@ -10,7 +10,7 @@ import org.robolectric.annotation.Config
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-class GalleryViewModelStatusTest : GalleryViewModelTestSupport() {
+internal class GalleryViewModelStatusTest : GalleryViewModelTestSupport() {
 
     @Test
     fun testStatusChipNotBackedUp() = runTest(testDispatcher) {

@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-class GalleryViewModelFormatTest : GalleryViewModelTestSupport() {
+internal class GalleryViewModelFormatTest : GalleryViewModelTestSupport() {
 
     @Test
     fun testFormatFileSize() {

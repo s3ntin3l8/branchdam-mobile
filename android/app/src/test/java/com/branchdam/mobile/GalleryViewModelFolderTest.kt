@@ -19,7 +19,7 @@ import org.robolectric.annotation.Config
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-class GalleryViewModelFolderTest : GalleryViewModelTestSupport() {
+internal class GalleryViewModelFolderTest : GalleryViewModelTestSupport() {
 
     @Test
     fun testFolderNamedAllFoldersIsAnOrdinaryFolder() = runTest(testDispatcher) {

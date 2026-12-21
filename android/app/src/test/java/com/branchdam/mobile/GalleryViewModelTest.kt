@@ -40,7 +40,7 @@ import org.robolectric.annotation.Config
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-class GalleryViewModelTest : GalleryViewModelTestSupport() {
+internal class GalleryViewModelTest : GalleryViewModelTestSupport() {
 
     @Test
     fun deletingASavedServerCopyQueuesNoNodeDelete() = runTest(testDispatcher) {

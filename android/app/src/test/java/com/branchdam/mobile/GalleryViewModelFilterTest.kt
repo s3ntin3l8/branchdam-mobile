@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-class GalleryViewModelFilterTest : GalleryViewModelTestSupport() {
+internal class GalleryViewModelFilterTest : GalleryViewModelTestSupport() {
 
     @Test
     fun testMultiSelectMediaTypes() = runTest(testDispatcher) {

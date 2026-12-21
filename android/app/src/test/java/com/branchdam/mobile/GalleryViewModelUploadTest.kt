@@ -26,7 +26,7 @@ import org.robolectric.annotation.Config
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-class GalleryViewModelUploadTest : GalleryViewModelTestSupport() {
+internal class GalleryViewModelUploadTest : GalleryViewModelTestSupport() {
 
     @Test
     fun testUploadSelectedItems_filtersOutOffloadedItems() = runTest(testDispatcher) {
