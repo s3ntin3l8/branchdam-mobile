@@ -3,10 +3,14 @@ import SwiftUI
 
 @MainActor
 public struct SafeSpaceView: View {
-    @State private var isReclaimed = false
+    @State private var isLoading = false
     @State private var isProcessing = false
-    @State private var candidateList: [SafeSpaceCandidate] = []
-    @State private var keptMessage: String? = nil
+    @State private var groups: [SafeSpaceGroup] = []
+    @State private var selectedKeys: Set<String> = []
+    @State private var notYetSafe: [(reason: NotYetSafeReason, count: Int)] = []
+    @State private var notYetSafeCount = 0
+    @State private var loadError: String? = nil
+    @State private var reclaimMessage: String? = nil
     @State private var kind: FreeUpKind = .everything
     @State private var oldestTarget: FreeUpTarget = .gigabytes
     @State private var largestTarget: FreeUpTarget = .gigabytes
@@ -23,16 +27,19 @@ public struct SafeSpaceView: View {
 
     private var target: FreeUpTarget { kind == .oldest ? oldestTarget : largestTarget }
 
-    /// What the picked mode would free. "Free Up" sends exactly this list to the reclaim gate.
+    /// What the picked mode would free from the selected groups.
+    /// "Free Up" sends exactly this list to the reclaim gate.
     private func updatePreview() {
+        let pool = selectedItems(groups, selectedKeys: selectedKeys)
         guard let mode = FreeUpKind.mode(kind: kind, target: target, amount: amount) else {
             preview = []
             return
         }
-        preview = FreeUpSelection.select(mode: mode, from: candidateList, rawIdsWithJpeg: rawIdsWithJpeg)
+        preview = FreeUpSelection.select(mode: mode, from: pool, rawIdsWithJpeg: rawIdsWithJpeg)
     }
 
-    private var previewMB: Int { Int(FreeUpSelection.totalBytes(preview) / (1024 * 1024)) }
+    private var previewBytes: Int64 { FreeUpSelection.totalBytes(preview) }
+    private var previewMB: Int { Int(previewBytes / (1024 * 1024)) }
 
     private var isPaired: Bool {
         PairingStatus.isPaired(serverUrl: serverUrl, pairedServerUrl: pairedServerUrl)
@@ -44,47 +51,99 @@ public struct SafeSpaceView: View {
 
     public var body: some View {
         NavigationStack {
-            VStack(spacing: 24) {
-                if !isPaired {
-                    PairingPromptCard(
-                        title: "Pair this device",
-                        message: "This device isn't paired with a branchDAM server yet. Pair it in Settings by scanning the server's QR code to reclaim space.",
-                        systemImage: "link.badge.plus"
-                    )
+            VStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        if !isPaired {
+                            PairingPromptCard(
+                                title: "Pair this device",
+                                message: "This device isn't paired with a branchDAM server yet. Pair it in Settings by scanning the server's QR code to reclaim space.",
+                                systemImage: "link.badge.plus"
+                            )
+                        } else if needsRepair {
+                            PairingPromptCard(
+                                title: "Re-pair this device",
+                                message: "The server rejected this device's credentials. Pair again with a new QR code in Settings to resume reclaiming space.",
+                                systemImage: "exclamationmark.triangle.fill",
+                                titleColor: .red
+                            )
+                        }
+
+                        VStack(spacing: 8) {
+                            Text("\(previewMB) MB")
+                                .font(.system(size: 48, weight: .bold, design: .rounded))
+                                .foregroundColor(.accentColor)
+                            if isLoading {
+                                Text("Checking archive status…")
+                                    .font(.headline)
+                                    .foregroundColor(.secondary)
+                            } else {
+                                Text("Reclaimable Storage")
+                                    .font(.headline)
+                                Text("\(preview.count) items verified on server")
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                                if notYetSafeCount > 0 {
+                                    Text("\(notYetSafeCount) not yet safe")
+                                        .font(.footnote)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 16)
+
+                        if let loadError {
+                            Text(loadError)
+                                .font(.footnote)
+                                .foregroundColor(.red)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
+                                .padding()
+                                .background(Color.red.opacity(0.1))
+                                .cornerRadius(12)
+                        }
+
+                        if !isLoading && !groups.isEmpty {
+                            modePicker
+
+                            if kind == .everything {
+                                Text("What would be freed")
+                                    .font(.headline)
+                                ForEach(groups) { group in
+                                    SafeSpaceGroupCard(
+                                        group: group,
+                                        selected: selectedKeys.contains(group.key),
+                                        enabled: !isProcessing,
+                                        onToggle: { toggleGroup(group.key) }
+                                    )
+                                }
+                            }
+                        }
+
+                        if !isLoading && !notYetSafe.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Not yet safe")
+                                    .font(.headline)
+                                ForEach(notYetSafe, id: \.reason) { entry in
+                                    Text("\(entry.count) × \(Self.notYetSafeLabel(entry.reason))")
+                                        .font(.footnote)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                        }
+
+                        if let reclaimMessage {
+                            Text(reclaimMessage)
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                        }
+                    }
                     .padding(.horizontal)
-                } else if needsRepair {
-                    PairingPromptCard(
-                        title: "Re-pair this device",
-                        message: "The server rejected this device's credentials. Pair again with a new QR code in Settings to resume reclaiming space.",
-                        systemImage: "exclamationmark.triangle.fill",
-                        titleColor: .red
-                    )
-                    .padding(.horizontal)
-                }
-
-                VStack(spacing: 8) {
-                    Text("\(previewMB) MB")
-                        .font(.system(size: 48, weight: .bold, design: .rounded))
-                        .foregroundColor(.accentColor)
-                    Text("Reclaimable Storage")
-                        .font(.headline)
-                    Text("\(preview.count) items backed up")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                }
-                .padding(.top, 40)
-
-                modePicker
-                    .padding(.horizontal)
-
-                Spacer()
-
-                if let keptMessage {
-                    Text(keptMessage)
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal)
+                    .padding(.bottom, 12)
                 }
 
                 Button(action: {
@@ -94,16 +153,17 @@ public struct SafeSpaceView: View {
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                         .padding()
-                        .background(isReclaimed ? Color.green : Color.accentColor)
+                        .background(preview.isEmpty || isLoading || isProcessing ? Color.accentColor.opacity(0.5) : Color.accentColor)
                         .foregroundColor(.white)
                         .cornerRadius(16)
                 }
-                .disabled(isReclaimed || isProcessing || preview.isEmpty)
+                .disabled(isLoading || isProcessing || preview.isEmpty)
                 .padding()
             }
             .navigationTitle("Safe Space")
             .onAppear { loadCandidates() }
-            .onChange(of: candidateList) { _, _ in updatePreview() }
+            .onChange(of: groups) { _, _ in updatePreview() }
+            .onChange(of: selectedKeys) { _, _ in updatePreview() }
             .onChange(of: rawIdsWithJpeg) { _, _ in updatePreview() }
             .onChange(of: kind) { _, _ in updatePreview() }
             .onChange(of: oldestTarget) { _, _ in updatePreview() }
@@ -119,9 +179,16 @@ public struct SafeSpaceView: View {
     /// A LocalizedStringKey (not a String) so the title is looked up in
     /// Localizable.strings like the other literals.
     private var reclaimButtonTitle: LocalizedStringKey {
-        if isReclaimed { return "Storage Reclaimed" }
         if isProcessing { return "Reclaiming…" }
         return "Free Up \(previewMB) MB"
+    }
+
+    private func toggleGroup(_ key: String) {
+        if selectedKeys.contains(key) {
+            selectedKeys.remove(key)
+        } else {
+            selectedKeys.insert(key)
+        }
     }
 
     @ViewBuilder private var modePicker: some View {
@@ -191,7 +258,22 @@ public struct SafeSpaceView: View {
         }
     }
 
-    private static func sizeText(_ bytes: Int64) -> String {
+    private static func notYetSafeLabel(_ reason: NotYetSafeReason) -> String {
+        switch reason {
+        case .notVerified:
+            return String(localized: "Not verified yet — the server has not confirmed the hash.")
+        case .notArchiveCopy:
+            return String(localized: "Not the archive copy — the server holds it, but not as the archive master.")
+        case .trashedOnServer:
+            return String(localized: "Trashed on server — it is no longer a live item there.")
+        case .changedOnPhone:
+            return String(localized: "Changed on phone since upload — or it cannot be compared with the server copy.")
+        case .other:
+            return String(localized: "Other — the server gave a reason this app does not know.")
+        }
+    }
+
+    static func sizeText(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
@@ -220,29 +302,55 @@ public struct SafeSpaceView: View {
         let candidates = preview
         guard !candidates.isEmpty else { return }
         isProcessing = true
-        keptMessage = nil
+        reclaimMessage = nil
         Task {
             let report = await Task.detached(priority: .userInitiated) {
                 AppleSafeSpaceManager.reclaimSafeSpace(candidates: candidates)
             }.value
             self.isProcessing = false
-            self.keptMessage = report.keptReasons.first.map {
-                String(localized: "Kept \(report.keptReasons.count): \($0)")
-            }
-            if report.reclaimedCount > 0 {
-                self.isReclaimed = true
-            }
+            self.reclaimMessage = Self.completionMessage(for: report)
             self.loadCandidates()
             if self.kind == .rawPairs { self.loadRawPairs() }
         }
     }
 
+    nonisolated static func completionMessage(for report: AppleSafeSpaceReport) -> String? {
+        let keptText = report.keptReasons.first.map {
+            String(localized: "Kept \(report.keptReasons.count): \($0)")
+        }
+        if report.reclaimedCount > 0 {
+            let freed = String(localized: "Moved to Recently Deleted. Empty it to get the space back.")
+            if let keptText {
+                return "\(freed) \(keptText)"
+            }
+            return freed
+        }
+        return keptText
+    }
+
     private func loadCandidates() {
+        isLoading = true
+        loadError = nil
         Task {
-            let (foundCandidates, _, _) = await Task.detached(priority: .userInitiated) {
-                Self.fetchCandidates()
+            let result = await Task.detached(priority: .userInitiated) {
+                Self.checkCandidates()
             }.value
-            self.candidateList = foundCandidates
+            self.isLoading = false
+            guard let result else {
+                self.groups = []
+                self.selectedKeys = []
+                self.notYetSafe = []
+                self.notYetSafeCount = 0
+                self.loadError = String(
+                    localized: "Couldn't check archive status with the branchDAM server. Nothing will be removed until it can be verified."
+                )
+                return
+            }
+            let newGroups = groupSafeSpaceByMonth(result.summary.eligible)
+            self.groups = newGroups
+            self.selectedKeys = Set(newGroups.map(\.key))
+            self.notYetSafe = result.notYetSafe
+            self.notYetSafeCount = result.summary.ineligibleCount
         }
     }
 
@@ -260,15 +368,21 @@ public struct SafeSpaceView: View {
     }
 
     /// PhotoKit's undocumented `fileSize` key. KVC on a missing key raises an uncatchable
-    /// NSUnknownKeyException, so ask first and let the caller fall back to the pixel estimate.
-    nonisolated private static func reportedFileSize(_ resource: PHAssetResource) -> Int64? {
+    /// NSUnknownKeyException, so ask first. Returns nil when PhotoKit does not report it.
+    nonisolated static func reportedFileSize(_ resource: PHAssetResource) -> Int64? {
         guard resource.responds(to: NSSelectorFromString("fileSize")) else { return nil }
         return (resource.value(forKey: "fileSize") as? NSNumber)?.int64Value
     }
 
+    /// Sums the real `PHAssetResource` file sizes for an asset (0 if unavailable).
+    nonisolated static func resourceFileSize(of resources: [PHAssetResource]) -> Int64 {
+        resources.compactMap { reportedFileSize($0) }.reduce(0, +)
+    }
+
     struct MockCandidateAsset: Sendable {
         let id: String
-        let estimatedSize: Int64
+        let sizeBytes: Int64
+        let modifiedUnix: Int64
         let hasPairedVideo: Bool
         let hasAlternatePhoto: Bool
         let hasEdit: Bool
@@ -278,63 +392,88 @@ public struct SafeSpaceView: View {
         let filename: String
 
         init(
-            id: String, estimatedSize: Int64, hasPairedVideo: Bool = false, hasAlternatePhoto: Bool = false, hasEdit: Bool = false,
-            creationDate: Date? = nil, isVideo: Bool = false, duration: TimeInterval = 0, filename: String = ""
+            id: String,
+            estimatedSize: Int64,
+            modifiedUnix: Int64 = 0,
+            hasPairedVideo: Bool = false,
+            hasAlternatePhoto: Bool = false,
+            hasEdit: Bool = false,
+            creationDate: Date? = nil,
+            isVideo: Bool = false,
+            duration: TimeInterval = 0,
+            filename: String = ""
         ) {
+            self.id = id
+            self.sizeBytes = max(estimatedSize, 0)
+            self.modifiedUnix = modifiedUnix
+            self.hasPairedVideo = hasPairedVideo
+            self.hasAlternatePhoto = hasAlternatePhoto
+            self.hasEdit = hasEdit
             self.creationDate = creationDate
             self.isVideo = isVideo
             self.duration = duration
             self.filename = filename
-            self.id = id
-            self.estimatedSize = estimatedSize
-            self.hasPairedVideo = hasPairedVideo
-            self.hasAlternatePhoto = hasAlternatePhoto
-            self.hasEdit = hasEdit
         }
     }
 
-    nonisolated static func fetchCandidates(
-        statusesProvider: (() -> [String: String]?)? = nil,
-        mockAssets: [MockCandidateAsset]? = nil
-    ) -> (candidates: [SafeSpaceCandidate], verifiedNum: Int, resultMB: Int) {
-        var foundCandidates = [SafeSpaceCandidate]()
-        guard let allStatuses = statusesProvider?() ?? BranchDamCoreBridge.shared.loadAllMediaStatuses() else {
-            return (candidates: [], verifiedNum: 0, resultMB: 0)
+    struct CheckResult: Equatable, Sendable {
+        let summary: SafeSpaceSummary
+        let notYetSafe: [(reason: NotYetSafeReason, count: Int)]
+
+        static func == (lhs: CheckResult, rhs: CheckResult) -> Bool {
+            lhs.summary == rhs.summary
+                && lhs.notYetSafe.count == rhs.notYetSafe.count
+                && zip(lhs.notYetSafe, rhs.notYetSafe).allSatisfy { $0.reason == $1.reason && $0.count == $1.count }
         }
-        var totalBytes: Int64 = 0
-        var verifiedNum = 0
+    }
+
+    /// Loads backed-up local assets, asks the server via `verdictChecker` which ones
+    /// are safe to reclaim, and buckets the rest. Returns `nil` when statuses cannot
+    /// be read or the server check fails — no item is ever marked safe without an
+    /// explicit server verdict.
+    nonisolated static func checkCandidates(
+        statusesProvider: (() -> [String: String]?)? = nil,
+        verdictChecker: SafeSpaceCandidateChecking = BranchDamCoreBridge.shared,
+        mockAssets: [MockCandidateAsset]? = nil
+    ) -> CheckResult? {
+        guard let allStatuses = statusesProvider?() ?? BranchDamCoreBridge.shared.loadAllMediaStatuses() else {
+            return nil
+        }
+
+        var backedUp = [SafeSpaceCandidate]()
+        var states = [(localId: String, sizeBytes: Int64, modifiedUnix: Int64)]()
 
         let processAsset: (MockCandidateAsset) -> Void = { asset in
             let id = asset.id
-            let estimatedSize = asset.estimatedSize
-            let hasPairedVideo = asset.hasPairedVideo
-            let hasAlternatePhoto = asset.hasAlternatePhoto
-            let hasEdit = asset.hasEdit
             let metaLocalId = "ph://\(id)"
             var primaryStatus = allStatuses[id] ?? allStatuses[metaLocalId] ?? "NOT_ENQUEUED"
-            if hasPairedVideo {
+            if asset.hasPairedVideo {
                 let pvId = AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id)
                 let pvStatus = allStatuses[pvId] ?? allStatuses["ph://\(pvId)"] ?? "NOT_ENQUEUED"
                 primaryStatus = GalleryViewModel.combinedBackupStatus(primary: primaryStatus, alternate: pvStatus)
             }
             let backupStatus = GalleryViewModel.effectiveBackupStatus(
                 id: id,
-                hasAlternatePhoto: hasAlternatePhoto,
-                hasEdit: hasEdit,
+                hasAlternatePhoto: asset.hasAlternatePhoto,
+                hasEdit: asset.hasEdit,
                 primaryStatus: primaryStatus,
                 allStatuses: allStatuses
             )
             let isBackedUp = backupStatus == "COMPLETED" || backupStatus == "OFFLOADED"
 
             if isBackedUp {
-                let size = estimatedSize > 0 ? estimatedSize : Int64(5 * 1024 * 1024)
-                foundCandidates.append(SafeSpaceCandidate(
-                    localId: id, sizeBytes: size, isVerified: true,
-                    creationDate: asset.creationDate, isVideo: asset.isVideo,
-                    duration: asset.duration, filename: asset.filename
+                // Never mark an item verified here: only an explicit server verdict does.
+                backedUp.append(SafeSpaceCandidate(
+                    localId: id,
+                    sizeBytes: asset.sizeBytes,
+                    isVerified: false,
+                    creationDate: asset.creationDate,
+                    isVideo: asset.isVideo,
+                    duration: asset.duration,
+                    filename: asset.filename
                 ))
-                totalBytes += size
-                verifiedNum += 1
+                // PhotoKit has no public size key for the core's baseline, so pass 0.
+                states.append((localId: id, sizeBytes: 0, modifiedUnix: asset.modifiedUnix))
             }
         }
 
@@ -351,23 +490,152 @@ public struct SafeSpaceView: View {
                 let hasPairedVideo = types.contains(.pairedVideo) || asset.mediaSubtypes.contains(.photoLive)
                 let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
                 let hasEdit = AssetResourcePlan.editIndex(of: types) != nil
-                // The real file size when PhotoKit reports it (the largest-videos mode needs it),
-                // else a pixel-count estimate.
                 let primary = AssetResourcePlan.primaryIndex(of: types).flatMap { resources.indices.contains($0) ? resources[$0] : nil }
                     ?? resources.first
-                let reported = primary.flatMap { Self.reportedFileSize($0) }
-                let estimatedSize = reported ?? Int64(asset.pixelWidth * asset.pixelHeight * 3 / 4)
+                let sizeBytes = Self.resourceFileSize(of: resources)
+                let modifiedUnix = (asset.modificationDate ?? asset.creationDate).map { Int64($0.timeIntervalSince1970) } ?? 0
                 processAsset(MockCandidateAsset(
-                    id: id, estimatedSize: estimatedSize,
-                    hasPairedVideo: hasPairedVideo, hasAlternatePhoto: hasAlternatePhoto, hasEdit: hasEdit,
-                    creationDate: asset.creationDate, isVideo: asset.mediaType == .video,
-                    duration: asset.duration, filename: primary?.originalFilename ?? ""
+                    id: id,
+                    estimatedSize: sizeBytes,
+                    modifiedUnix: modifiedUnix,
+                    hasPairedVideo: hasPairedVideo,
+                    hasAlternatePhoto: hasAlternatePhoto,
+                    hasEdit: hasEdit,
+                    creationDate: asset.creationDate,
+                    isVideo: asset.mediaType == .video,
+                    duration: asset.duration,
+                    filename: primary?.originalFilename ?? ""
                 ))
             }
         }
 
-        let resultMB = Int(totalBytes / (1024 * 1024))
-        return (foundCandidates, verifiedNum, resultMB)
+        guard !backedUp.isEmpty else {
+            return CheckResult(
+                summary: SafeSpaceSummary(eligible: [], reclaimableBytes: 0, checkedCount: 0, ineligibleCount: 0),
+                notYetSafe: []
+            )
+        }
+        guard let verdicts = verdictChecker.checkSafeSpaceCandidates(states) else {
+            return nil
+        }
+        let summary = summarizeSafeSpace(candidates: backedUp, verdicts: verdicts)
+        let notYetSafe = bucketNotYetSafe(candidates: backedUp, verdicts: verdicts)
+        return CheckResult(summary: summary, notYetSafe: notYetSafe)
+    }
+
+    /// Convenience wrapper kept for callers that only need the eligible list, count, and MB total.
+    nonisolated static func fetchCandidates(
+        statusesProvider: (() -> [String: String]?)? = nil,
+        verdictChecker: SafeSpaceCandidateChecking = BranchDamCoreBridge.shared,
+        mockAssets: [MockCandidateAsset]? = nil
+    ) -> (candidates: [SafeSpaceCandidate], verifiedNum: Int, resultMB: Int) {
+        guard let result = checkCandidates(
+            statusesProvider: statusesProvider,
+            verdictChecker: verdictChecker,
+            mockAssets: mockAssets
+        ) else {
+            return (candidates: [], verifiedNum: 0, resultMB: 0)
+        }
+        let resultMB = Int(result.summary.reclaimableBytes / (1024 * 1024))
+        return (result.summary.eligible, result.summary.eligible.count, resultMB)
+    }
+}
+
+private struct SafeSpaceGroupCard: View {
+    let group: SafeSpaceGroup
+    let selected: Bool
+    let enabled: Bool
+    let onToggle: () -> Void
+
+    private static let monthFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "LLLL yyyy"
+        return formatter
+    }()
+
+    private var title: String {
+        if group.isUndated {
+            return String(localized: "Undated")
+        }
+        var comps = DateComponents()
+        comps.year = group.year
+        comps.month = group.month
+        comps.day = 1
+        guard let date = Calendar.current.date(from: comps) else { return group.key }
+        return Self.monthFormatter.string(from: date)
+    }
+
+    private var splitSummary: String {
+        var parts = [String]()
+        if group.photoCount > 0 {
+            parts.append(String(localized: "\(group.photoCount) photos"))
+        }
+        if group.videoCount > 0 {
+            parts.append(String(localized: "\(group.videoCount) videos"))
+        }
+        let sizeMB = group.bytes / (1024 * 1024)
+        let sizeLabel = (sizeMB == 0 && group.bytes > 0)
+            ? String(localized: "<1 MB")
+            : String(localized: "\(sizeMB) MB")
+        let counts = parts.joined(separator: ", ")
+        return counts.isEmpty ? sizeLabel : "\(counts) · \(sizeLabel)"
+    }
+
+    var body: some View {
+        Button(action: onToggle) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundColor(selected ? .accentColor : .secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(.primary)
+                        Text(splitSummary)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(group.items.prefix(6), id: \.localId) { item in
+                            CandidateThumbnailView(localId: item.localId)
+                                .frame(width: 56, height: 56)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }
+            }
+            .padding(12)
+            .background(Color(.secondarySystemBackground))
+            .cornerRadius(12)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+}
+
+@MainActor
+private struct CandidateThumbnailView: View {
+    let localId: String
+    @State private var asset: PHAsset? = nil
+
+    var body: some View {
+        Group {
+            if let asset {
+                AssetThumbnailView(asset: asset)
+            } else {
+                Color(.tertiarySystemBackground)
+            }
+        }
+        .task(id: localId) {
+            asset = PHAsset.fetchAssets(
+                withLocalIdentifiers: [localId],
+                options: PhotoKitAssetFetch.options(for: .lookupOrTracking)
+            ).firstObject
+        }
     }
 }
 

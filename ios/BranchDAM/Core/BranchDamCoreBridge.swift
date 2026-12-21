@@ -601,6 +601,52 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         #endif
     }
 
+    private static let safeSpaceCheckChunkSize = 200
+
+    /// Checks backed-up candidates against the server and the local enqueue baseline
+    /// (`BindingCheckSafeSpaceCandidatesWithState`). Returns `nil` when the engine is
+    /// closed, the call fails, or the native core is unavailable — callers must not
+    /// treat any item as safe without an explicit verdict.
+    public func checkSafeSpaceCandidates(
+        _ states: [(localId: String, sizeBytes: Int64, modifiedUnix: Int64)]
+    ) -> [SafeSpaceVerdict]? {
+        if states.isEmpty { return [] }
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        guard isInitialized else { return nil }
+        var allVerdicts = [SafeSpaceVerdict]()
+        var failed = false
+        queryQueue.sync {
+            var start = 0
+            while start < states.count {
+                let end = min(start + Self.safeSpaceCheckChunkSize, states.count)
+                let chunk = states[start..<end]
+                start = end
+                let payload: [[String: Any]] = chunk.map {
+                    ["localId": $0.localId, "sizeBytes": $0.sizeBytes, "modifiedUnix": $0.modifiedUnix]
+                }
+                guard let data = try? JSONSerialization.data(withJSONObject: payload),
+                      let json = String(data: data, encoding: .utf8) else {
+                    failed = true
+                    break
+                }
+                do {
+                    let reply = try Self.callBindingString {
+                        BranchdamBindingCheckSafeSpaceCandidatesWithState(json, $0)
+                    }
+                    allVerdicts.append(contentsOf: parseSafeSpaceVerdicts(reply))
+                } catch {
+                    NSLog("checkSafeSpaceCandidates failed: %@", String(describing: error))
+                    failed = true
+                    break
+                }
+            }
+        }
+        return failed ? nil : allVerdicts
+        #else
+        return nil
+        #endif
+    }
+
     /// The IDs of the RAW (.dng) photos that have a JPEG of the same base name in the same folder
     /// (the core's pairing rule, `BindingRawJpegPairs`). Empty when the call fails: the RAW mode
     /// then offers nothing. `items` are `(id, folder, name)`.
@@ -1187,3 +1233,4 @@ public class BranchDamCoreBridge: @unchecked Sendable {
 
 extension BranchDamCoreBridge: ServerThumbnailFetching {}
 extension BranchDamCoreBridge: ServerCollectionsFetching {}
+extension BranchDamCoreBridge: SafeSpaceCandidateChecking {}

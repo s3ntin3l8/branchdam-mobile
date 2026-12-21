@@ -40,6 +40,8 @@
 		A1000007 /* LivePhotoExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000007 /* LivePhotoExtractor.swift */; };
 		A1000008 /* AppleEditCorrelator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000008 /* AppleEditCorrelator.swift */; };
 		A1000009 /* AppleSafeSpaceManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000009 /* AppleSafeSpaceManager.swift */; };
+		A1000201 /* SafeSpaceGroups.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000201 /* SafeSpaceGroups.swift */; };
+		A1000202 /* SafeSpaceGroupsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000202 /* SafeSpaceGroupsTests.swift */; };
 		A100000A /* AppleTrashSyncObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000A /* AppleTrashSyncObserver.swift */; };
 		A100000B /* AuditTriageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000B /* AuditTriageView.swift */; };
 		A100000C /* BrandMonogramView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000C /* BrandMonogramView.swift */; };
@@ -155,6 +157,8 @@
 		A2000007 /* LivePhotoExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivePhotoExtractor.swift; sourceTree = "<group>"; };
 		A2000008 /* AppleEditCorrelator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleEditCorrelator.swift; sourceTree = "<group>"; };
 		A2000009 /* AppleSafeSpaceManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSafeSpaceManager.swift; sourceTree = "<group>"; };
+		A2000201 /* SafeSpaceGroups.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafeSpaceGroups.swift; sourceTree = "<group>"; };
+		A2000202 /* SafeSpaceGroupsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafeSpaceGroupsTests.swift; sourceTree = "<group>"; };
 		A200000A /* AppleTrashSyncObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleTrashSyncObserver.swift; sourceTree = "<group>"; };
 		A200000B /* AuditTriageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditTriageView.swift; sourceTree = "<group>"; };
 		A200000C /* BrandMonogramView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandMonogramView.swift; sourceTree = "<group>"; };
@@ -304,6 +308,7 @@
 			isa = PBXGroup;
 			children = (
 				A2000009 /* AppleSafeSpaceManager.swift */,
+				A2000201 /* SafeSpaceGroups.swift */,
 				A200000A /* AppleTrashSyncObserver.swift */,
 			);
 			path = Triage;
@@ -393,6 +398,7 @@
 				C9462002 /* LineageMediaTests.swift */,
 				D2000101 /* SyncStatusViewModelTests.swift */,
 				11ADCA9A3051CD4700D4BB7D /* SafeSpaceCandidatesFetchTests.swift */,
+				A2000202 /* SafeSpaceGroupsTests.swift */,
 			);
 			path = BranchDAMTests;
 			sourceTree = "<group>";
@@ -512,6 +518,7 @@
 				A1000007 /* LivePhotoExtractor.swift in Sources */,
 				A1000008 /* AppleEditCorrelator.swift in Sources */,
 				A1000009 /* AppleSafeSpaceManager.swift in Sources */,
+				A1000201 /* SafeSpaceGroups.swift in Sources */,
 				A100000A /* AppleTrashSyncObserver.swift in Sources */,
 				A100000B /* AuditTriageView.swift in Sources */,
 				A100000C /* BrandMonogramView.swift in Sources */,
@@ -571,6 +578,7 @@
 				A1000117 /* RunningTimeWait.swift in Sources */,
 				A1000118 /* RunningTimeWaitTests.swift in Sources */,
 				11ADCA9B3051CD4700D4BB7D /* SafeSpaceCandidatesFetchTests.swift in Sources */,
+				A1000202 /* SafeSpaceGroupsTests.swift in Sources */,
 				A100010F /* BackgroundSyncManagerCancelTests.swift in Sources */,
 				A1000110 /* AppleSafeSpaceManagerEligibleTests.swift in Sources */,
 				A1000111 /* PhotoKitObserverSerialTests.swift in Sources */,
