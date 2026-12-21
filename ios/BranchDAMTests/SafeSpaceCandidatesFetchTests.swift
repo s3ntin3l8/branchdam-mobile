@@ -1,3 +1,4 @@
+import Photos
 import XCTest
 @testable import BranchDAM
 
