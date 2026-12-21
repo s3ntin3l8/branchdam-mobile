@@ -470,4 +470,182 @@ final class GalleryViewModelTests: XCTestCase {
             XCTAssertFalse(snapshot.isComplete)
         }
     }
+
+    // MARK: - Grouping & Scrubber
+
+    private var berlinEnglish: Calendar {
+        var calendar = berlin
+        calendar.locale = Locale(identifier: "en_US")
+        return calendar
+    }
+
+    func testGroupItemsByDayAcrossMidnightMonthAndDSTInBerlin() {
+        let cal = berlinEnglish
+        let now = date("2026-10-26T12:00:00+01:00")
+        let items = [
+            // Fall-back DST day in Europe/Berlin: 2026-10-25 has 25 hours.
+            // 23:30 UTC on 2026-10-25 is 00:30 CET on 2026-10-26 (Today in Berlin).
+            item("today-after-midnight", date: date("2026-10-25T23:30:00Z")),
+            // 22:30 UTC on 2026-10-25 is 23:30 CET on 2026-10-25 (Yesterday in Berlin).
+            item("yesterday-late", date: date("2026-10-25T22:30:00Z")),
+            // 00:30 CEST on 2026-10-25 (same day, before clocks fell back).
+            item("yesterday-early", date: date("2026-10-25T00:30:00+02:00")),
+            // Spring-forward DST day in Europe/Berlin: 2026-03-29 has 23 hours.
+            item("spring-dst", date: date("2026-03-29T12:00:00+02:00")),
+            // Month boundary: 2026-08-31T23:30Z is 2026-09-01 01:30 CEST in Berlin.
+            item("sept-first", date: date("2026-08-31T23:30:00Z")),
+            item("aug-last", date: date("2026-08-31T21:30:00Z")),
+            // Other year: 2025-12-31T23:30Z is 2026-01-01 in Berlin, while 2025-08-10 is 2025.
+            item("new-year-berlin", date: date("2025-12-31T23:30:00Z")),
+            item("prev-year", date: date("2025-08-10T12:00:00+02:00")),
+            item("undated-1", date: nil),
+            item("undated-2", date: nil)
+        ]
+
+        let sections = GalleryViewModel.groupItems(items, by: .day, calendar: cal, now: now)
+
+        XCTAssertEqual(sections.map(\.id), [
+            "d-2026-10-26",
+            "d-2026-10-25",
+            "d-2026-09-01",
+            "d-2026-08-31",
+            "d-2026-03-29",
+            "d-2026-01-01",
+            "d-2025-08-10",
+            "unknown"
+        ])
+        XCTAssertEqual(sections[0].title, "Today")
+        XCTAssertEqual(sections[0].items.map(\.id), ["today-after-midnight"])
+
+        XCTAssertEqual(sections[1].title, "Yesterday")
+        XCTAssertEqual(sections[1].items.map(\.id), ["yesterday-late", "yesterday-early"])
+
+        XCTAssertEqual(sections[2].items.map(\.id), ["sept-first"])
+        XCTAssertEqual(sections[2].monthLabel, "September 2026")
+        XCTAssertEqual(sections[3].items.map(\.id), ["aug-last"])
+        XCTAssertEqual(sections[3].monthLabel, "August 2026")
+
+        // Same year label omits the year; previous year label includes it.
+        XCTAssertFalse(sections[5].title.contains("2026"))
+        XCTAssertEqual(sections[6].year, 2025)
+        XCTAssertTrue(sections[6].title.contains("2025"))
+
+        // Nil dates are grouped last in "Unknown date".
+        XCTAssertEqual(sections.last?.title, "Unknown date")
+        XCTAssertNil(sections.last?.year)
+        XCTAssertEqual(sections.last?.items.map(\.id), ["undated-1", "undated-2"])
+    }
+
+    func testGroupItemsByMonth() {
+        let cal = berlinEnglish
+        let now = date("2026-10-26T12:00:00+01:00")
+        let items = [
+            item("oct-2", date: date("2026-10-26T09:00:00+01:00")),
+            item("oct-1", date: date("2026-10-01T00:05:00+02:00")),
+            item("aug-1", date: date("2026-08-15T12:00:00+02:00")),
+            item("prev-aug", date: date("2025-08-15T12:00:00+02:00")),
+            item("undated", date: nil)
+        ]
+
+        let sections = GalleryViewModel.groupItems(items, by: .month, calendar: cal, now: now)
+
+        XCTAssertEqual(sections.map(\.id), ["m-2026-10", "m-2026-08", "m-2025-08", "unknown"])
+        XCTAssertEqual(sections[0].title, "October 2026")
+        XCTAssertEqual(sections[0].monthLabel, "October 2026")
+        XCTAssertEqual(sections[0].items.map(\.id), ["oct-2", "oct-1"])
+        XCTAssertEqual(sections[1].title, "August 2026")
+        XCTAssertEqual(sections[2].title, "August 2025")
+        XCTAssertEqual(sections[3].title, "Unknown date")
+    }
+
+    func testGroupItemsEmptyReturnsEmpty() {
+        XCTAssertTrue(GalleryViewModel.groupItems([], by: .day, calendar: berlin).isEmpty)
+        XCTAssertTrue(GalleryViewModel.groupItems([], by: .month, calendar: berlin).isEmpty)
+    }
+
+    @MainActor
+    func testGroupingPersistsAndAppliesAfterFilters() {
+        let defaults = makeDefaults()
+        let vm = GalleryViewModel(defaults: defaults)
+        vm.items = [
+            item("v1", isVideo: true, date: date("2026-08-20T12:00:00+02:00")),
+            item("p1", isVideo: false, date: date("2026-08-19T12:00:00+02:00")),
+            item("p2", isVideo: false, date: date("2026-08-10T12:00:00+02:00"))
+        ]
+        XCTAssertEqual(vm.grouping, .day)
+        XCTAssertEqual(vm.sections.count, 3)
+
+        vm.filters.mediaTypes = [.videos]
+        XCTAssertEqual(vm.sections.map { $0.items.map(\.id) }, [["v1"]])
+
+        vm.filters.mediaTypes = []
+        vm.grouping = .month
+        XCTAssertEqual(vm.sections.count, 1)
+        XCTAssertEqual(vm.sections[0].items.map(\.id), ["v1", "p1", "p2"])
+
+        let reloaded = GalleryViewModel(defaults: defaults)
+        XCTAssertEqual(reloaded.grouping, .month)
+    }
+
+    @MainActor
+    func testToggleSectionSelection() {
+        let vm = GalleryViewModel(defaults: makeDefaults())
+        let a = item("a", date: date("2026-08-20T12:00:00+02:00"))
+        let b = item("b", date: date("2026-08-20T10:00:00+02:00"))
+        let c = item("c", date: date("2026-08-19T12:00:00+02:00"))
+        vm.items = [a, b, c]
+        let firstSection = vm.sections[0]
+        let secondSection = vm.sections[1]
+
+        vm.toggleSectionSelection(firstSection)
+        XCTAssertEqual(vm.selectedIds, ["a", "b"])
+        XCTAssertTrue(vm.isSectionSelected(firstSection))
+        XCTAssertFalse(vm.isSectionSelected(secondSection))
+
+        // Partial selection becomes full selection on tap.
+        vm.selectedIds = ["a"]
+        XCTAssertFalse(vm.isSectionSelected(firstSection))
+        vm.toggleSectionSelection(firstSection)
+        XCTAssertEqual(vm.selectedIds, ["a", "b"])
+
+        // Full selection clears only that section.
+        vm.selectedIds.insert("c")
+        vm.toggleSectionSelection(firstSection)
+        XCTAssertEqual(vm.selectedIds, ["c"])
+    }
+
+    func testScrubberHelpers() {
+        XCTAssertEqual(GalleryViewModel.sectionIndex(forFraction: -0.2, count: 5), 0)
+        XCTAssertEqual(GalleryViewModel.sectionIndex(forFraction: 0.5, count: 5), 2)
+        XCTAssertEqual(GalleryViewModel.sectionIndex(forFraction: 1.4, count: 5), 4)
+        XCTAssertEqual(GalleryViewModel.sectionIndex(forFraction: 0.5, count: 1), 0)
+
+        let singleYear = [
+            GallerySection(id: "m-2026-10", title: "October 2026", monthLabel: "October 2026", year: 2026, items: []),
+            GallerySection(id: "m-2026-08", title: "August 2026", monthLabel: "August 2026", year: 2026, items: [])
+        ]
+        XCTAssertTrue(GalleryViewModel.yearMarks(for: singleYear).isEmpty)
+
+        let multiYear = [
+            GallerySection(id: "d-2026-10-02", title: "Oct 2", monthLabel: "October 2026", year: 2026, items: []),
+            GallerySection(id: "d-2026-10-01", title: "Oct 1", monthLabel: "October 2026", year: 2026, items: []),
+            GallerySection(id: "d-2026-09-01", title: "Sep 1", monthLabel: "September 2026", year: 2026, items: []),
+            GallerySection(id: "d-2025-12-01", title: "Dec 1, 2025", monthLabel: "December 2025", year: 2025, items: []),
+            GallerySection(id: "unknown", title: "Unknown date", monthLabel: "Unknown date", year: nil, items: [])
+        ]
+        let marks = GalleryViewModel.yearMarks(for: multiYear)
+        XCTAssertEqual(marks.map(\.year), [2026, 2025])
+        XCTAssertEqual(marks[0].fraction, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(marks[1].fraction, 0.75, accuracy: 0.0001)
+
+        // Stepping forward jumps from October 2026 to September 2026, then December 2025.
+        XCTAssertEqual(GalleryViewModel.stepMonth(from: 0, direction: 1, in: multiYear), 2)
+        XCTAssertEqual(GalleryViewModel.stepMonth(from: 2, direction: 1, in: multiYear), 3)
+        // Stepping backward from December 2025 lands on the start of September 2026 (index 2).
+        XCTAssertEqual(GalleryViewModel.stepMonth(from: 3, direction: -1, in: multiYear), 2)
+        XCTAssertEqual(GalleryViewModel.stepMonth(from: 2, direction: -1, in: multiYear), 0)
+        // Boundaries stay clamped.
+        XCTAssertEqual(GalleryViewModel.stepMonth(from: 0, direction: -1, in: multiYear), 0)
+        XCTAssertEqual(GalleryViewModel.stepMonth(from: 4, direction: 1, in: multiYear), 4)
+    }
 }

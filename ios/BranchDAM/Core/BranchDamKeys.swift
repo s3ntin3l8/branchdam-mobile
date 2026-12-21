@@ -62,6 +62,10 @@ public enum BranchDamKeys: String {
     /// Empty or absent = all.
     case galleryFilterAlbums = "branchdam_gallery_filter_albums"
 
+    /// Gallery grid grouping: `"day"` or `"month"`. Same key as Android's
+    /// `BranchDamKeys.GALLERY_GROUPING`.
+    case galleryGrouping = "branchdam_gallery_grouping"
+
     /// Whether camera-roll imports may include hidden photos. Defaults to off.
     case includeHiddenPhotos = "branchdam_include_hidden_photos"
 

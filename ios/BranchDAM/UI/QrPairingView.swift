@@ -84,7 +84,7 @@ public struct QrPairingView: View {
 
                 if let deleteDefaultText = Self.deleteDefaultText(deleteDefault) {
                     Section {
-                        Text("Photos deleted in other apps: \(deleteDefaultText)")
+                        Text("Photos deleted in other apps: \(Text(deleteDefaultText))")
                         Text("Change this on the server's Companion page.")
                             .font(.caption)
                             .foregroundColor(.secondary)
