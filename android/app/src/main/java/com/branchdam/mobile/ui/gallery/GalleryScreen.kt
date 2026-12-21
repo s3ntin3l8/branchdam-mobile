@@ -1,21 +1,10 @@
 package com.branchdam.mobile.ui.gallery
 
-import android.net.Uri
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.*
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -23,18 +12,13 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.RemoveCircle
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.MotionPhotosOn
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.*
@@ -46,10 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -66,12 +47,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil.compose.AsyncImage
-import coil.decode.VideoFrameDecoder
-import coil.request.ImageRequest
 import com.branchdam.mobile.MediaAccessLevel
 import com.branchdam.mobile.R
-import com.branchdam.mobile.triage.PendingServerTrash
 import com.branchdam.mobile.ui.components.*
 import com.branchdam.mobile.ui.theme.*
 import kotlinx.coroutines.launch
@@ -758,250 +735,12 @@ private fun CollectionChip(collection: SelectedCollection, onClear: () -> Unit) 
     )
 }
 
-/** "N photos deleted on phone. Also trash on server?" with Trash on server, Keep on server and Review. */
-@Composable
-private fun PendingServerTrashBanner(count: Int, onTrash: () -> Unit, onKeep: () -> Unit, onReview: () -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        modifier = Modifier.fillMaxWidth().testTag(PENDING_SERVER_TRASH_BANNER_TAG),
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-            Text(
-                text = pluralStringResource(R.plurals.gallery_pending_trash_banner, count, count),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                TextButton(onClick = onReview) { Text(stringResource(R.string.gallery_pending_trash_review)) }
-                TextButton(onClick = onKeep) { Text(stringResource(R.string.gallery_pending_trash_keep)) }
-                TextButton(onClick = onTrash) { Text(stringResource(R.string.gallery_pending_trash_trash)) }
-            }
-        }
-    }
-}
-
 internal const val PENDING_SERVER_TRASH_BANNER_TAG = "pending_server_trash_banner"
-/**
- * The delete dialog's two actions: "Delete from phone only" always, and
- * "Also move to server trash" only when [offerServerTrash] (a backed-up
- * original exists). Shared by the grid and detail dialogs.
- */
-@Composable
-internal fun DeleteChoiceButtons(
-    enabled: Boolean,
-    offerServerTrash: Boolean,
-    onPhoneOnly: () -> Unit,
-    onAlsoServer: () -> Unit,
-) {
-    Column(horizontalAlignment = Alignment.End) {
-        Button(
-            enabled = enabled,
-            onClick = onPhoneOnly,
-            modifier = Modifier.testTag(DELETE_PHONE_ONLY_TAG),
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-        ) {
-            Text(stringResource(R.string.gallery_delete_phone_only))
-        }
-        if (offerServerTrash) {
-            Button(
-                onClick = onAlsoServer,
-                modifier = Modifier.testTag(DELETE_ALSO_SERVER_TAG),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-            ) {
-                Text(stringResource(R.string.gallery_delete_also_server))
-            }
-        }
-    }
-}
 
 internal const val DELETE_PHONE_ONLY_TAG = "delete_phone_only"
 internal const val DELETE_ALSO_SERVER_TAG = "delete_also_server"
 
-/**
- * The review list: a thumbnail and a trash/keep choice per item. Items start
- * undecided; [onApply] gets the URIs chosen for each scope, and undecided
- * ones stay pending.
- */
-@Composable
-private fun PendingServerTrashReviewDialog(
-    items: List<PendingServerTrash>,
-    onDismiss: () -> Unit,
-    onApply: (trash: Set<String>, keep: Set<String>) -> Unit,
-) {
-    val context = LocalContext.current
-    val choices = remember { mutableStateMapOf<String, Boolean>() }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.gallery_pending_trash_review_title)) },
-        text = {
-            Column {
-                Text(
-                    stringResource(R.string.gallery_pending_trash_review_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Spacer(Modifier.height(8.dp))
-                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
-                    items(items, key = { it.contentUri }) { item ->
-                        val request = remember(item.contentUri) {
-                            ImageRequest.Builder(context)
-                                .data(Uri.parse(item.contentUri))
-                                .size(160, 160)
-                                .decoderFactory(VideoFrameDecoder.Factory())
-                                .build()
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AsyncImage(
-                                model = request,
-                                contentDescription = item.displayName,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(56.dp),
-                            )
-                            Text(
-                                text = item.displayName,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                            )
-                            Column {
-                                FilterChip(
-                                    selected = choices[item.contentUri] == true,
-                                    onClick = { choices[item.contentUri] = true },
-                                    label = { Text(stringResource(R.string.gallery_pending_trash_item_trash)) },
-                                )
-                                FilterChip(
-                                    selected = choices[item.contentUri] == false,
-                                    onClick = { choices[item.contentUri] = false },
-                                    label = { Text(stringResource(R.string.gallery_pending_trash_item_keep)) },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = choices.isNotEmpty(),
-                onClick = {
-                    onApply(
-                        choices.filterValues { it }.keys.toSet(),
-                        choices.filterValues { !it }.keys.toSet(),
-                    )
-                },
-            ) { Text(stringResource(R.string.gallery_pending_trash_apply)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.gallery_removals_cancel)) }
-        },
-    )
-}
-
-/** "Server trashed N photos. Remove from phone?" with Remove (all) and Review (pick per item). */
-@Composable
-private fun PendingRemovalsBanner(count: Int, onRemove: () -> Unit, onReview: () -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        modifier = Modifier.fillMaxWidth().testTag(PENDING_REMOVALS_BANNER_TAG),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = pluralStringResource(R.plurals.gallery_removals_banner, count, count),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onReview) { Text(stringResource(R.string.gallery_removals_review)) }
-            TextButton(onClick = onRemove) { Text(stringResource(R.string.gallery_removals_remove)) }
-        }
-    }
-}
-
 internal const val PENDING_REMOVALS_BANNER_TAG = "pending_removals_banner"
-
-/** The review list: a thumbnail and a keep/remove choice per item; everything starts as remove. */
-@Composable
-private fun PendingRemovalsReviewDialog(
-    items: List<PendingRemovalItem>,
-    onDismiss: () -> Unit,
-    onConfirm: (Set<Long>) -> Unit,
-) {
-    val context = LocalContext.current
-    val keep = remember { mutableStateListOf<Long>() }
-    val removeIds = items.map { it.id }.filter { it !in keep }.toSet()
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.gallery_removals_review_title)) },
-        text = {
-            Column {
-                Text(
-                    stringResource(R.string.gallery_removals_review_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Spacer(Modifier.height(8.dp))
-                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
-                    items(items, key = { it.id }) { item ->
-                        val removing = item.id !in keep
-                        val request = remember(item.contentUri) {
-                            ImageRequest.Builder(context)
-                                .data(Uri.parse(item.contentUri))
-                                .size(160, 160)
-                                .decoderFactory(VideoFrameDecoder.Factory())
-                                .build()
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AsyncImage(
-                                model = request,
-                                contentDescription = item.fileName,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(56.dp),
-                            )
-                            Text(
-                                text = item.fileName,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-                            )
-                            FilterChip(
-                                selected = removing,
-                                onClick = { if (removing) keep.add(item.id) else keep.remove(item.id) },
-                                label = {
-                                    Text(
-                                        stringResource(
-                                            if (removing) R.string.gallery_removals_item_remove else R.string.gallery_removals_item_keep,
-                                        ),
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = { onConfirm(removeIds) }) {
-                Text(
-                    if (removeIds.isEmpty()) {
-                        stringResource(R.string.gallery_removals_keep_all)
-                    } else {
-                        pluralStringResource(R.plurals.gallery_removals_confirm, removeIds.size, removeIds.size)
-                    },
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.gallery_removals_cancel)) }
-        },
-    )
-}
 
 /** "Aug 10 – 24 · 37 not backed up from this phone · Upload all", or the all-backed-up line. */
 @Composable
@@ -1134,230 +873,6 @@ private fun DateRangeChip(range: GalleryDateRange, onClear: () -> Unit) {
         },
         modifier = Modifier.padding(horizontal = 12.dp),
     )
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun GalleryItemCard(
-    galleryItem: GalleryItem,
-    isSelected: Boolean,
-    isSelectionMode: Boolean,
-    onToggleSelect: () -> Unit,
-    onClick: () -> Unit,
-) {
-    val context = LocalContext.current
-    val currentToggleSelect by rememberUpdatedState(onToggleSelect)
-    val currentClick by rememberUpdatedState(onClick)
-
-    val imageRequest = remember(galleryItem.mediaItem.contentUri, galleryItem.mediaItem.isVideo, galleryItem.mediaItem.orientationDegrees) {
-        val builder = ImageRequest.Builder(context)
-            .data(Uri.parse(galleryItem.mediaItem.contentUri))
-            .size(300, 300)
-            .scale(coil.size.Scale.FILL)
-            .precision(coil.size.Precision.INEXACT)
-            .allowHardware(true)
-            .crossfade(150)
-        if (galleryItem.mediaItem.isVideo) {
-            builder.decoderFactory(VideoFrameDecoder.Factory())
-        } else {
-            ExifOrientationHelper.applyExifOrientation(
-                builder,
-                galleryItem.mediaItem.orientationDegrees,
-                galleryItem.mediaItem.isDng || galleryItem.mediaItem.isRaw
-            )
-        }
-        builder.build()
-    }
-
-    Card(
-        modifier = Modifier
-            .aspectRatio(1f)
-            .clip(RoundedCornerShape(2.dp))
-            .combinedClickable(
-                onClick = {
-                    if (isSelectionMode) {
-                        currentToggleSelect()
-                    } else {
-                        currentClick()
-                    }
-                },
-                onLongClick = {
-                    currentToggleSelect()
-                }
-            ),
-        shape = RoundedCornerShape(2.dp),
-        border = if (isSelected) BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary) else null,
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            AsyncImage(
-                model = imageRequest,
-                contentDescription = galleryItem.mediaItem.displayName,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            if (isSelected) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
-                ) {}
-            }
-
-            // Top-Left Lineage Status Badge (only when paired or non-default)
-            if (galleryItem.lineageStatus != "Unpaired") {
-                Surface(
-                    modifier = Modifier.align(Alignment.TopStart).padding(4.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f),
-                    shape = RoundedCornerShape(4.dp),
-                ) {
-                    Text(
-                        text = galleryItem.lineageStatus,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            // Top-Right Format / Selection Badge
-            if (isSelectionMode || isSelected) {
-                Surface(
-                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
-                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.5f),
-                    shape = CircleShape,
-                ) {
-                    Icon(
-                        imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Outlined.CheckCircle,
-                        contentDescription = stringResource(R.string.gallery_badge_selected),
-                        tint = Color.White,
-                        modifier = Modifier.padding(2.dp).size(18.dp)
-                    )
-                }
-            } else if (galleryItem.mediaItem.isDng) {
-                Surface(
-                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.9f),
-                    shape = RoundedCornerShape(4.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.gallery_badge_raw),
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-            } else if (galleryItem.mediaItem.isVideo) {
-                Surface(
-                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
-                    color = Color.Black.copy(alpha = 0.6f),
-                    shape = RoundedCornerShape(4.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.gallery_badge_video),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-
-            // Bottom-Left Motion Photo Badge (the other corners are taken)
-            if (galleryItem.isMotionPhoto) {
-                Surface(
-                    modifier = Modifier.align(Alignment.BottomStart).padding(4.dp),
-                    color = Color.Black.copy(alpha = 0.5f),
-                    shape = CircleShape,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.MotionPhotosOn,
-                        contentDescription = stringResource(R.string.gallery_badge_motion_photo),
-                        tint = Color.White,
-                        modifier = Modifier.padding(2.dp).size(16.dp)
-                    )
-                }
-            }
-
-            // Bottom-Right Backup / Offload Status Badge
-            if (galleryItem.isOffloaded) {
-                Surface(
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.9f),
-                    shape = RoundedCornerShape(4.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.gallery_badge_offloaded),
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            } else if (galleryItem.isTrashedOnServer) {
-                Surface(
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.9f),
-                    shape = RoundedCornerShape(4.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.gallery_badge_trashed_on_server),
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            } else if (galleryItem.isBackedUp) {
-                Surface(
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
-                    color = Color.Black.copy(alpha = 0.5f),
-                    shape = CircleShape,
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CloudDone,
-                        contentDescription = stringResource(R.string.gallery_badge_backed_up),
-                        tint = Color.White,
-                        modifier = Modifier.padding(3.dp).size(14.dp)
-                    )
-                }
-            } else if (galleryItem.isPendingUpload) {
-                Surface(
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
-                    color = Color.Black.copy(alpha = 0.5f),
-                    shape = CircleShape,
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CloudSync,
-                        contentDescription = stringResource(R.string.gallery_badge_pending),
-                        tint = Color.White,
-                        modifier = Modifier.padding(3.dp).size(14.dp)
-                    )
-                }
-            } else if (galleryItem.isUploadFailed) {
-                Surface(
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.9f),
-                    shape = CircleShape,
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Warning,
-                        contentDescription = stringResource(R.string.gallery_badge_failed),
-                        tint = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(3.dp).size(14.dp)
-                    )
-                }
-            }
-        }
-    }
 }
 
 @Preview(showBackground = true)
