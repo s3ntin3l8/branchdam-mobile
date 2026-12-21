@@ -27,6 +27,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
@@ -210,13 +211,14 @@ class GalleryScrubberTest {
             items, GallerySortProperty.DATE, GalleryGrouping.DAY, zone,
             LocalDate.of(2026, 8, 15), GalleryGroupLabels(), Locale.US,
         )
+        val allBubbles = all.mapNotNull { it.bubble }.toSet()
         var labelLargeLineHeight = 0.dp
         lateinit var state: LazyGridState
         composeRule.setContent {
             val density = LocalDensity.current
             labelLargeLineHeight = with(density) { MaterialTheme.typography.labelLarge.lineHeight.toDp() }
             state = rememberLazyGridState()
-            Box(Modifier.fillMaxWidth().height(600.dp)) {
+            Box(Modifier.fillMaxWidth().height(600.dp).testTag("scrubber_grid")) {
                 GalleryEntriesGrid(
                     entries = all,
                     gridState = state,
@@ -235,6 +237,7 @@ class GalleryScrubberTest {
             }
         }
 
+        val gridBounds = composeRule.onNodeWithTag("scrubber_grid").getUnclippedBoundsInRoot()
         val scrubber = composeRule.onNodeWithTag(GALLERY_SCRUBBER_TAG)
         scrubber.assertIsDisplayed()
         val scrubberBounds = scrubber.getUnclippedBoundsInRoot()
@@ -244,27 +247,72 @@ class GalleryScrubberTest {
             scrubberWidth >= 48.dp,
         )
 
+        fun assertBubble(label: String, checkCentered: Boolean) {
+            composeRule.waitForIdle()
+            val shownBubble = allBubbles.firstOrNull {
+                composeRule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue("expected a seeded month bubble while dragging ($label)", shownBubble != null)
+            val bubbleNode = composeRule.onNodeWithText(shownBubble!!)
+            bubbleNode.assertIsDisplayed()
+            val bubbleBounds = bubbleNode.getUnclippedBoundsInRoot()
+            val thumbBounds = composeRule.onNodeWithTag(GALLERY_SCRUBBER_THUMB_TAG).getUnclippedBoundsInRoot()
+            val bubbleWidth = bubbleBounds.right - bubbleBounds.left
+            val bubbleHeight = bubbleBounds.bottom - bubbleBounds.top
+            assertTrue(
+                "expected bubble '$shownBubble' ($label) height < 2 * $labelLargeLineHeight, was $bubbleHeight",
+                bubbleHeight < labelLargeLineHeight * 2,
+            )
+            assertTrue(
+                "expected bubble '$shownBubble' ($label) width > 36.dp, was $bubbleWidth",
+                bubbleWidth > 36.dp,
+            )
+            assertTrue(
+                "expected 8.dp gap left of thumb ($label): bubble.right=${bubbleBounds.right}, thumb.left=${thumbBounds.left}",
+                bubbleBounds.right <= thumbBounds.left - 8.dp + 1.dp,
+            )
+            assertTrue(
+                "expected bubble top >= grid top ($label): bubble.top=${bubbleBounds.top}, grid.top=${gridBounds.top}",
+                bubbleBounds.top >= gridBounds.top,
+            )
+            assertTrue(
+                "expected bubble bottom <= grid bottom ($label): bubble.bottom=${bubbleBounds.bottom}, grid.bottom=${gridBounds.bottom}",
+                bubbleBounds.bottom <= gridBounds.bottom,
+            )
+            if (checkCentered) {
+                val bubbleCenterY = (bubbleBounds.top + bubbleBounds.bottom) / 2f
+                val thumbCenterY = (thumbBounds.top + thumbBounds.bottom) / 2f
+                assertTrue(
+                    "expected bubble centered on thumb ($label): bubbleCenterY=$bubbleCenterY, thumbCenterY=$thumbCenterY",
+                    kotlin.math.abs((bubbleCenterY - thumbCenterY).value) <= 2f,
+                )
+            }
+        }
+
+        // Top extreme (exercises top clamp).
+        scrubber.performTouchInput {
+            down(topCenter)
+            moveBy(Offset(0f, 40f))
+            moveTo(topCenter)
+        }
+        assertBubble("top", checkCentered = false)
+        scrubber.performTouchInput { up() }
+
+        // Middle (checks vertical centering on the thumb).
         scrubber.performTouchInput {
             down(center)
             moveBy(Offset(0f, 100f))
         }
-        composeRule.waitForIdle()
+        assertBubble("middle", checkCentered = true)
+        scrubber.performTouchInput { up() }
 
-        val expectedBubble = all[state.firstVisibleItemIndex].bubble!!
-        val bubbleNode = composeRule.onNodeWithText(expectedBubble)
-        bubbleNode.assertIsDisplayed()
-        val bubbleBounds = bubbleNode.getUnclippedBoundsInRoot()
-        val bubbleWidth = bubbleBounds.right - bubbleBounds.left
-        val bubbleHeight = bubbleBounds.bottom - bubbleBounds.top
-        assertTrue(
-            "expected bubble '$expectedBubble' height < 2 * $labelLargeLineHeight, was $bubbleHeight",
-            bubbleHeight < labelLargeLineHeight * 2,
-        )
-        assertTrue(
-            "expected bubble '$expectedBubble' width > 36.dp, was $bubbleWidth",
-            bubbleWidth > 36.dp,
-        )
-
+        // Bottom extreme (exercises bottom clamp).
+        scrubber.performTouchInput {
+            down(bottomCenter)
+            moveBy(Offset(0f, -40f))
+            moveTo(bottomCenter)
+        }
+        assertBubble("bottom", checkCentered = false)
         scrubber.performTouchInput { up() }
     }
 }

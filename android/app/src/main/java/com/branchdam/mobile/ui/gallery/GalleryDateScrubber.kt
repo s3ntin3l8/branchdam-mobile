@@ -49,6 +49,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 const val GALLERY_SCRUBBER_TAG = "gallery_date_scrubber"
+internal const val GALLERY_SCRUBBER_THUMB_TAG = "gallery_date_scrubber_thumb"
 
 private const val HIDE_DELAY_MS = 1_500L
 private val SCRUBBER_STRIP_WIDTH = 48.dp
@@ -153,7 +154,7 @@ fun GalleryDateScrubber(
             Box(
                 Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 6.dp)
+                    .padding(end = THUMB_WIDTH + 4.dp)
                     .width(3.dp)
                     .fillMaxHeight()
                     .background(track, RoundedCornerShape(2.dp)),
@@ -164,7 +165,7 @@ fun GalleryDateScrubber(
                     Modifier
                         .align(Alignment.TopEnd)
                         .offset { IntOffset(0, y.roundToInt()) }
-                        .padding(end = 3.dp)
+                        .padding(end = THUMB_WIDTH + 4.dp)
                         .size(width = 9.dp, height = 2.dp)
                         .background(MaterialTheme.colorScheme.onSurfaceVariant),
                 )
@@ -180,6 +181,7 @@ fun GalleryDateScrubber(
                     .align(Alignment.TopEnd)
                     .offset { IntOffset(0, thumbY.roundToInt().coerceAtLeast(0)) }
                     .size(width = THUMB_WIDTH, height = THUMB_HEIGHT)
+                    .testTag(GALLERY_SCRUBBER_THUMB_TAG)
                     .graphicsLayer {
                         scaleX = thumbScale
                         scaleY = thumbScale
