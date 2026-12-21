@@ -23,6 +23,10 @@ public struct GalleryItem: Identifiable, Hashable, Equatable, Sendable {
     /// Uploaded, then trashed in branchDAM: it no longer reads as backed up.
     public var isTrashedOnServer: Bool { serverState == "trashed" && backupStatus == "COMPLETED" }
     public var isBackedUp: Bool { (backupStatus == "COMPLETED" && !isTrashedOnServer) || isOffloaded }
+    /// True for the two states a collection's "Upload all" picks up.
+    public var isMissingFromServer: Bool {
+        !isOffloaded && !isTrashedOnServer && (backupStatus == "NOT_ENQUEUED" || backupStatus == "FAILED")
+    }
     fileprivate var hasResourceMetadata: Bool { !lineageStatus.isEmpty }
     public var isPendingUpload: Bool { backupStatus == "PENDING" || backupStatus == "IN_PROGRESS" }
 
@@ -123,12 +127,17 @@ public struct GalleryDateRange: Equatable, Sendable {
     /// An instant within the last day, for showing and editing it.
     var lastInstant: Date { toExclusive.addingTimeInterval(-1) }
 
+    public var isStartOpen: Bool { from == .distantPast }
+    public var isEndOpen: Bool { toExclusive == .distantFuture }
+    public var isBounded: Bool { !isStartOpen && !isEndOpen }
+
     func contains(_ date: Date?) -> Bool {
         guard let date else { return false }
         return date >= from && date < toExclusive
     }
 
     func label(now: Date = Date(), calendar: Calendar = .current) -> String {
+        if !isBounded { return collectionDateLabel(calendar: calendar) }
         func day(_ date: Date) -> String {
             var style = Date.FormatStyle.dateTime.month(.abbreviated).day()
             style.timeZone = calendar.timeZone
@@ -140,6 +149,117 @@ public struct GalleryDateRange: Equatable, Sendable {
         let last = day(lastInstant)
         return first == last ? first : "\(first) – \(last)"
     }
+
+    /// "Aug 10 – 24" inside one month, "Aug 28 – Sep 3" inside one year,
+    /// with years added across years, and "From <date>" / "Until <date>" for
+    /// open-ended collection bounds.
+    func collectionDateLabel(calendar: Calendar = .current, locale: Locale = .current) -> String {
+        if isStartOpen && isEndOpen { return "" }
+        let monthDay = DateFormatter()
+        monthDay.calendar = calendar
+        monthDay.timeZone = calendar.timeZone
+        monthDay.locale = locale
+        monthDay.setLocalizedDateFormatFromTemplate("MMMd")
+
+        let full = DateFormatter()
+        full.calendar = calendar
+        full.timeZone = calendar.timeZone
+        full.locale = locale
+        full.setLocalizedDateFormatFromTemplate("yMMMd")
+
+        if isStartOpen {
+            let untilDate = full.string(from: lastInstant)
+            return String(localized: "Until \(untilDate)")
+        }
+        if isEndOpen {
+            let fromDate = full.string(from: from)
+            return String(localized: "From \(fromDate)")
+        }
+        let first = from
+        let last = lastInstant
+        if calendar.isDate(first, inSameDayAs: last) {
+            return monthDay.string(from: first)
+        }
+        let firstComps = calendar.dateComponents([.year, .month], from: first)
+        let lastComps = calendar.dateComponents([.year, .month, .day], from: last)
+        if firstComps.year != lastComps.year {
+            return "\(full.string(from: first)) – \(full.string(from: last))"
+        }
+        if firstComps.month != lastComps.month {
+            return "\(monthDay.string(from: first)) – \(monthDay.string(from: last))"
+        }
+        let dayNumber = lastComps.day ?? 0
+        return "\(monthDay.string(from: first)) – \(dayNumber)"
+    }
+}
+
+extension ServerCollection {
+    /// The collection's dates as a Gallery range, or nil when it has none the
+    /// phone can use: an invalid query, neither bound set, a bound that does not
+    /// parse, or an empty/inverted range. A missing bound is open-ended.
+    public func dateRange() -> GalleryDateRange? {
+        guard queryValid else { return nil }
+        let fromBlank = capturedFrom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let toBlank = capturedTo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if fromBlank && toBlank { return nil }
+
+        let from: Date
+        if fromBlank {
+            from = .distantPast
+        } else if let parsed = capturedFromDate {
+            from = parsed
+        } else {
+            return nil
+        }
+
+        let toExclusive: Date
+        if toBlank {
+            toExclusive = .distantFuture
+        } else if let parsed = capturedToDate {
+            toExclusive = parsed
+        } else {
+            return nil
+        }
+
+        return toExclusive > from ? GalleryDateRange(from: from, toExclusive: toExclusive) : nil
+    }
+
+    /// True when the collection can be picked (it has a usable date range).
+    public var hasDateRange: Bool { dateRange() != nil }
+}
+
+/// The server collection the Gallery is scoped to; kept with the other filters.
+public struct SelectedCollection: Equatable, Sendable {
+    public let id: Int64
+    public let name: String
+    public let datesOnly: Bool
+
+    public init(id: Int64, name: String, datesOnly: Bool) {
+        self.id = id
+        self.name = name
+        self.datesOnly = datesOnly
+    }
+}
+
+/// What the filter sheet's "Server collection" section shows.
+public enum CollectionsState: Equatable, Sendable {
+    case idle
+    case loading
+    case loaded([ServerCollection])
+    /// The server has no collections route: it needs an update.
+    case unsupported
+    /// The server rejected the device's credentials: re-pair.
+    case authFailed
+    case failed(String)
+}
+
+/// What the banner above the grid shows while a collection is active.
+public struct CollectionBanner: Equatable, Sendable {
+    public let range: GalleryDateRange
+    /// Items in range that are `NOT_ENQUEUED` or `FAILED`.
+    public let missing: [GalleryItem]
+
+    public var count: Int { missing.count }
 }
 
 /// A user album or smart album offered in the filter sheet.
@@ -288,17 +408,20 @@ public struct GalleryFilters: Equatable, Sendable {
     public var favoritesOnly = false
     public var pairsOnly = false
     public var dateRange: GalleryDateRange?
+    /// The server collection that set `dateRange`, if any.
+    public var selectedCollection: SelectedCollection?
     /// Selected `PHAssetCollection.localIdentifier`s. Empty = all.
     public var albumIds: Set<String> = []
 
     public init(mediaTypes: Set<GalleryMediaTypeFilter> = [], statuses: Set<GalleryBackupStatusFilter> = [],
                 favoritesOnly: Bool = false, pairsOnly: Bool = false, dateRange: GalleryDateRange? = nil,
-                albumIds: Set<String> = []) {
+                selectedCollection: SelectedCollection? = nil, albumIds: Set<String> = []) {
         self.mediaTypes = mediaTypes
         self.statuses = statuses
         self.favoritesOnly = favoritesOnly
         self.pairsOnly = pairsOnly
         self.dateRange = dateRange
+        self.selectedCollection = selectedCollection
         self.albumIds = albumIds
     }
 
@@ -313,12 +436,22 @@ public struct GalleryFilters: Equatable, Sendable {
            let toExclusive = defaults.object(forKey: BranchDamKeys.galleryFilterDateToExclusive.rawValue) as? Date {
             dateRange = GalleryDateRange(from: from, toExclusive: toExclusive)
         }
+        var selectedCollection: SelectedCollection?
+        if dateRange != nil,
+           let idNum = defaults.object(forKey: BranchDamKeys.galleryFilterCollectionId.rawValue) as? NSNumber {
+            selectedCollection = SelectedCollection(
+                id: idNum.int64Value,
+                name: defaults.string(forKey: BranchDamKeys.galleryFilterCollectionName.rawValue) ?? "",
+                datesOnly: defaults.bool(forKey: BranchDamKeys.galleryFilterCollectionDatesOnly.rawValue)
+            )
+        }
         return GalleryFilters(
             mediaTypes: values(.galleryFilterMediaTypes),
             statuses: values(.galleryFilterStatuses),
             favoritesOnly: defaults.bool(forKey: BranchDamKeys.galleryFilterFavorites.rawValue),
             pairsOnly: defaults.bool(forKey: BranchDamKeys.galleryFilterPairs.rawValue),
             dateRange: dateRange,
+            selectedCollection: selectedCollection,
             albumIds: Set(defaults.stringArray(forKey: BranchDamKeys.galleryFilterAlbums.rawValue) ?? [])
         )
     }
@@ -331,6 +464,15 @@ public struct GalleryFilters: Equatable, Sendable {
         defaults.set(albumIds.sorted(), forKey: BranchDamKeys.galleryFilterAlbums.rawValue)
         defaults.set(dateRange?.from, forKey: BranchDamKeys.galleryFilterDateFrom.rawValue)
         defaults.set(dateRange?.toExclusive, forKey: BranchDamKeys.galleryFilterDateToExclusive.rawValue)
+        if let collection = selectedCollection {
+            defaults.set(NSNumber(value: collection.id), forKey: BranchDamKeys.galleryFilterCollectionId.rawValue)
+            defaults.set(collection.name, forKey: BranchDamKeys.galleryFilterCollectionName.rawValue)
+            defaults.set(collection.datesOnly, forKey: BranchDamKeys.galleryFilterCollectionDatesOnly.rawValue)
+        } else {
+            defaults.removeObject(forKey: BranchDamKeys.galleryFilterCollectionId.rawValue)
+            defaults.removeObject(forKey: BranchDamKeys.galleryFilterCollectionName.rawValue)
+            defaults.removeObject(forKey: BranchDamKeys.galleryFilterCollectionDatesOnly.rawValue)
+        }
     }
 }
 
@@ -366,6 +508,8 @@ public class GalleryViewModel: ObservableObject {
     }
     /// Albums the filter sheet offers.
     @Published public private(set) var albums: [GalleryAlbum] = []
+    /// The "Server collection" section of the filter sheet.
+    @Published public private(set) var collectionsState: CollectionsState = .idle
     @Published public var isLoading = true
     /// True until the load has read every item's status and pairing.
     @Published public private(set) var isResolving = false
@@ -377,6 +521,8 @@ public class GalleryViewModel: ObservableObject {
 
     private let defaults: UserDefaults
     private let albumSource: GalleryAlbumSource
+    private let collectionsFetcher: ServerCollectionsFetching
+    private let importAssets: @Sendable ([PendingImportItem], Set<String>) async -> Int
     private var albumTask: Task<Void, Never>?
 
     /// The selected albums that can be read, and their members.
@@ -396,12 +542,77 @@ public class GalleryViewModel: ObservableObject {
     /// True while albums are selected but their members are not yet known.
     var isReadingAlbums: Bool { !filters.albumIds.isEmpty && albumSelection == nil }
 
-    public init(defaults: UserDefaults = .standard, albumSource: GalleryAlbumSource = .photoKit) {
+    /// Banner shown above the grid while a server collection is active:
+    /// items in its date range with status `NOT_ENQUEUED` or `FAILED`.
+    public var collectionBanner: CollectionBanner? {
+        guard filters.selectedCollection != nil, let range = filters.dateRange else { return nil }
+        let missing = items.filter { item in
+            item.hasResourceMetadata && range.contains(item.creationDate) && item.isMissingFromServer
+        }
+        return CollectionBanner(range: range, missing: missing)
+    }
+
+    init(
+        defaults: UserDefaults = .standard,
+        albumSource: GalleryAlbumSource = .photoKit,
+        collectionsFetcher: ServerCollectionsFetching = BranchDamCoreBridge.shared,
+        importAssets: @escaping @Sendable ([PendingImportItem], Set<String>) async -> Int = { items, forceReupload in
+            await AppleCameraRollImportNotifier.shared.importAssets(items, forceReupload: forceReupload)
+        }
+    ) {
         self.defaults = defaults
         self.albumSource = albumSource
+        self.collectionsFetcher = collectionsFetcher
+        self.importAssets = importAssets
         self.grouping = defaults.string(forKey: BranchDamKeys.galleryGrouping.rawValue)
             .flatMap(GalleryGrouping.init(rawValue:)) ?? .day
         self.filters = GalleryFilters.load(from: defaults)
+    }
+
+    /// Scopes the Gallery to `collection`'s dates (a missing bound is
+    /// open-ended) and remembers it with the other filters. A collection
+    /// without usable dates is ignored.
+    public func selectCollection(_ collection: ServerCollection) {
+        guard let range = collection.dateRange() else { return }
+        var next = filters
+        next.dateRange = range
+        next.selectedCollection = SelectedCollection(
+            id: collection.id,
+            name: collection.name,
+            datesOnly: collection.hasOtherFilters
+        )
+        filters = next
+    }
+
+    /// Sets a manual date range (or clears it); either way the collection is dropped.
+    public func setDateRange(_ range: GalleryDateRange?) {
+        var next = filters
+        next.dateRange = range
+        next.selectedCollection = nil
+        filters = next
+    }
+
+    /// Loads the server's collections for the filter sheet.
+    public func loadCollections() async {
+        if collectionsState == .loading { return }
+        collectionsState = .loading
+        do {
+            let list = try await collectionsFetcher.listServerCollections()
+            collectionsState = .loaded(list)
+        } catch {
+            if error is ServerAssetsEngineNotReady {
+                collectionsState = .failed(String(localized: "branchDAM is not ready yet. Try again in a moment."))
+                return
+            }
+            switch coreErrorCode(error.localizedDescription) {
+            case CoreErrorCodes.serverUnsupported:
+                collectionsState = .unsupported
+            case CoreErrorCodes.authFailed:
+                collectionsState = .authFailed
+            default:
+                collectionsState = .failed(error.localizedDescription)
+            }
+        }
     }
 
     private func updateVisibleItems() {
@@ -753,6 +964,21 @@ public class GalleryViewModel: ObservableObject {
     public func batchUpload(includeTrashed: Bool = false) {
         let targets = Self.uploadTargets(selectedItems, includeTrashed: includeTrashed)
         guard !targets.isEmpty else { return }
+        enqueueUpload(targets: targets)
+    }
+
+    /// Uploads exactly the items `collectionBanner` counts (in the active
+    /// collection's date range with status `NOT_ENQUEUED` or `FAILED`).
+    @discardableResult
+    public func uploadCollectionMissing() -> Task<Void, Never>? {
+        guard let banner = collectionBanner, !banner.missing.isEmpty else { return nil }
+        return enqueueUpload(targets: banner.missing)
+    }
+
+    @discardableResult
+    private func enqueueUpload(targets: [GalleryItem]) -> Task<Void, Never> {
+        clearSelection()
+        isSelectionMode = false
         let trashedAssetIDs = targets.filter(\.isTrashedOnServer).map(\.id)
         let requests: [PendingImportItem] = targets.map { item in
             let resources = PHAssetResource.assetResources(for: item.asset)
@@ -762,20 +988,18 @@ public class GalleryViewModel: ObservableObject {
             let unix = BranchDamCoreBridge.captureUnix(creationDate: item.asset.creationDate, filename: filename)
             return PendingImportItem(localId: item.id, filename: filename, capturedAtUnix: unix, createdAtUnix: 0)
         }
-
-        clearSelection()
-        isSelectionMode = false
+        let importer = importAssets
 
         // Each asset is staged to a real file before it is queued (the
         // engine can't read a "ph://" path), off the main actor.
-        Task {
+        return Task {
             // Tell the core first, so the enqueue re-queues the completed row
             // and sends the bytes instead of answering from it.
             if !trashedAssetIDs.isEmpty {
                 let ids = trashedAssetIDs.flatMap { Self.uploadLocalIDs(forAssetID: $0) }
                 await BranchDamCoreBridge.shared.requestReuploadAsync(localIDs: ids)
             }
-            let enqueuedCount = await AppleCameraRollImportNotifier.shared.importAssets(requests, forceReupload: Set(trashedAssetIDs))
+            let enqueuedCount = await importer(requests, Set(trashedAssetIDs))
 
             if enqueuedCount > 0 {
                 BackgroundSyncManager.shared.triggerImmediateSync()
@@ -1123,6 +1347,7 @@ public struct GalleryView: View {
     @StateObject private var viewModel = GalleryViewModel()
     @State private var isShowingFilters = false
     @State private var showTrashedUploadPrompt = false
+    @State private var showCollectionUploadConfirm = false
     @State private var isScrubberVisible = false
     @State private var isDraggingScrubber = false
     @State private var scrubberFraction: CGFloat = 0
@@ -1136,7 +1361,12 @@ public struct GalleryView: View {
     public var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if let range = viewModel.filters.dateRange {
+                if let collection = viewModel.filters.selectedCollection {
+                    collectionChip(collection)
+                    if let banner = viewModel.collectionBanner {
+                        collectionBannerView(banner)
+                    }
+                } else if let range = viewModel.filters.dateRange {
                     dateRangeCapsule(range)
                 }
 
@@ -1253,11 +1483,30 @@ public struct GalleryView: View {
                 }
             }
             .sheet(isPresented: $isShowingFilters) {
-                GalleryFilterSheet(filters: $viewModel.filters, albums: viewModel.albums,
-                                   unavailableAlbumIds: viewModel.unavailableAlbumIds)
+                GalleryFilterSheet(
+                    filters: $viewModel.filters,
+                    albums: viewModel.albums,
+                    unavailableAlbumIds: viewModel.unavailableAlbumIds,
+                    collectionsState: viewModel.collectionsState,
+                    onLoadCollections: { Task { await viewModel.loadCollections() } },
+                    onSelectCollection: { viewModel.selectCollection($0) },
+                    onSetDateRange: { viewModel.setDateRange($0) }
+                )
             }
             .task {
                 await viewModel.load()
+            }
+            .alert("Upload all", isPresented: $showCollectionUploadConfirm) {
+                Button("Upload all") { viewModel.uploadCollectionMissing() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                if let count = viewModel.collectionBanner?.count {
+                    if count == 1 {
+                        Text("Upload 1 item from this collection's dates that is not backed up?")
+                    } else {
+                        Text("Upload \(count) items from this collection's dates that are not backed up?")
+                    }
+                }
             }
             .confirmationDialog("Trashed on server — upload again?",
                                 isPresented: $showTrashedUploadPrompt, titleVisibility: .visible) {
@@ -1268,6 +1517,55 @@ public struct GalleryView: View {
                 Button("Cancel", role: .cancel) {}
             }
         }
+    }
+
+    private func collectionChip(_ collection: SelectedCollection) -> some View {
+        let label = collection.datesOnly
+            ? String(localized: "\(collection.name) (dates only)")
+            : collection.name
+        return Button {
+            viewModel.setDateRange(nil)
+        } label: {
+            HStack(spacing: 6) {
+                Text(verbatim: label)
+                Image(systemName: "xmark.circle.fill")
+            }
+            .font(.caption.bold())
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Color.accentColor.opacity(0.15))
+            .clipShape(Capsule())
+        }
+        .accessibilityLabel(Text("Clear collection"))
+        .accessibilityValue(label)
+        .padding(.vertical, 6)
+    }
+
+    private func collectionBannerView(_ banner: CollectionBanner) -> some View {
+        HStack(spacing: 8) {
+            if banner.count == 0 {
+                Text("Everything in this collection's dates is backed up")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                let dates = banner.range.collectionDateLabel()
+                Text("\(dates) · \(banner.count) not backed up from this phone")
+                    .font(.caption)
+                    .foregroundColor(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Upload all") {
+                    showCollectionUploadConfirm = true
+                }
+                .font(.caption.bold())
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color(UIColor.secondarySystemBackground))
+        .cornerRadius(10)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
     }
 
     private func dateRangeCapsule(_ range: GalleryDateRange) -> some View {
@@ -1623,6 +1921,10 @@ private struct GalleryFilterSheet: View {
     @Binding var filters: GalleryFilters
     let albums: [GalleryAlbum]
     let unavailableAlbumIds: [String]
+    let collectionsState: CollectionsState
+    let onLoadCollections: () -> Void
+    let onSelectCollection: (ServerCollection) -> Void
+    let onSetDateRange: (GalleryDateRange?) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -1656,9 +1958,12 @@ private struct GalleryFilterSheet: View {
                         }
                     }
                 }
+                Section(header: Text("Server collection")) {
+                    collectionSectionContent
+                }
                 Section(header: Text("Date")) {
                     Toggle("Filter by date", isOn: isDateFiltered)
-                    if let range = filters.dateRange {
+                    if let range = filters.dateRange, filters.selectedCollection == nil, range.isBounded {
                         // Moving one end past the other drags the other along.
                         DatePicker("From", selection: Binding(
                             get: { range.from },
@@ -1690,25 +1995,87 @@ private struct GalleryFilterSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .task { onLoadCollections() }
     }
 
-    /// Turning it on starts with the past month.
+    @ViewBuilder
+    private var collectionSectionContent: some View {
+        switch collectionsState {
+        case .idle, .loading:
+            HStack {
+                ProgressView()
+                Text("Loading collections")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            }
+        case .unsupported:
+            Text("Update the branchDAM server to use collections")
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+        case .authFailed:
+            Text("Device not authorised — re-pair it in Settings")
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+        case .failed(let message):
+            HStack {
+                Text("Could not load collections: \(message)")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                Spacer()
+                Button("Retry", action: onLoadCollections)
+            }
+        case .loaded(let collections):
+            if collections.isEmpty {
+                Text("No collections on the server")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            } else {
+                ForEach(collections) { collection in
+                    let usable = collection.hasDateRange
+                    let isSelected = filters.selectedCollection?.id == collection.id
+                    Button {
+                        onSelectCollection(collection)
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: collection.name)
+                                    .foregroundColor(usable ? .primary : .secondary)
+                                if !usable {
+                                    Text("No date range")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                            Spacer()
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                    .disabled(!usable)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    /// Turning it on starts with the past month; either way clears any selected collection.
     private var isDateFiltered: Binding<Bool> {
         Binding(
-            get: { filters.dateRange != nil },
+            get: { filters.dateRange != nil && filters.selectedCollection == nil },
             set: { isOn in
                 if isOn {
                     let now = Date()
                     setDays(first: Calendar.current.date(byAdding: .month, value: -1, to: now) ?? now, last: now)
                 } else {
-                    filters.dateRange = nil
+                    onSetDateRange(nil)
                 }
             }
         )
     }
 
     private func setDays(first: Date, last: Date) {
-        filters.dateRange = .ofLocalDays(first: first, last: last, calendar: .current)
+        onSetDateRange(.ofLocalDays(first: first, last: last, calendar: .current))
     }
 
     private func row(_ title: Text, isOn: Bool, toggle: @escaping () -> Void) -> some View {
