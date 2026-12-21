@@ -405,3 +405,18 @@
 "%@ × %@ (%@ MP)" = "%1$@ × %2$@ (%3$@ MP)";
 "Update the branchDAM server to see more details" = "Update the branchDAM server to see more details";
 "Couldn't load more details from the server." = "Couldn't load more details from the server.";
+
+/* Server Gallery: save a server-only asset to the iPhone */
+"Save to iPhone" = "Save to iPhone";
+"Downloading…" = "Downloading…";
+"Downloading… (%lld%%)" = "Downloading… (%lld%%)";
+"Saving to Photos…" = "Saving to Photos…";
+"Saved to iPhone" = "Saved to iPhone";
+"Save to iPhone on mobile data?" = "Save to iPhone on mobile data?";
+"Sync on Mobile Data is turned off. Download this item using mobile data?" = "Sync on Mobile Data is turned off. Download this item using mobile data?";
+"Download" = "Download";
+"Download cancelled." = "Download cancelled.";
+"Couldn't save this asset to your iPhone." = "Couldn't save this asset to your iPhone.";
+"Update the branchDAM server to download assets." = "Update the branchDAM server to download assets.";
+"This asset was not found on the server." = "This asset was not found on the server.";
+"The downloaded file did not match the server checksum." = "The downloaded file did not match the server checksum.";

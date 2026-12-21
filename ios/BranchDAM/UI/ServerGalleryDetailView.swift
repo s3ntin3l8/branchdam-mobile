@@ -50,15 +50,22 @@ enum ServerAssetDetailFormat {
     }
 }
 
-/// The metadata of one server asset. Display only.
+/// The metadata of one server asset, plus "Save to iPhone" for server-only
+/// and reclaimed assets.
 @MainActor
 struct ServerGalleryDetailView: View {
     let item: ServerAssetItem
     @StateObject private var detail: ServerAssetDetailViewModel
+    @StateObject private var saver: ServerAssetSaveViewModel
 
-    init(item: ServerAssetItem, detailing: ServerAssetDetailing = BranchDamCoreBridge.shared) {
+    init(
+        item: ServerAssetItem,
+        detailing: ServerAssetDetailing = BranchDamCoreBridge.shared,
+        saver: ServerAssetSaveViewModel? = nil
+    ) {
         self.item = item
         _detail = StateObject(wrappedValue: ServerAssetDetailViewModel(detailing: detailing))
+        _saver = StateObject(wrappedValue: saver ?? ServerAssetSaveViewModel())
     }
 
     private var captured: String {
@@ -73,6 +80,22 @@ struct ServerGalleryDetailView: View {
                 ServerAssetPreview(item: item, contentMode: .fit)
                     .frame(maxWidth: .infinity)
                     .frame(height: 280)
+            }
+            if ServerAssetSaveViewModel.canSave(item: item) {
+                Section {
+                    saveControls
+                }
+                if let status = saver.permissionPromptStatus {
+                    Section {
+                        PhotoAuthorizationBanner(
+                            status: status,
+                            onDismiss: { saver.dismissPermissionPrompt() },
+                            onAuthorizationChanged: { saver.handleAuthorizationChanged($0) }
+                        )
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                }
             }
             Section("Server Asset Details") {
                 row("Filename", item.filename)
@@ -93,9 +116,85 @@ struct ServerGalleryDetailView: View {
         }
         .navigationTitle(item.filename)
         .navigationBarTitleDisplayMode(.inline)
+        .alert("Save to iPhone on mobile data?", isPresented: $saver.showCellularConfirm) {
+            Button("Download") { saver.confirmCellularSave(item: item) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Sync on Mobile Data is turned off. Download this item using mobile data?")
+        }
         .task {
             guard !item.nodeUuid.isEmpty else { return }
             await detail.load(nodeUuid: item.nodeUuid)
+        }
+    }
+
+    @ViewBuilder
+    private var saveControls: some View {
+        switch saver.state {
+        case .idle:
+            Button {
+                saver.requestSave(item: item)
+            } label: {
+                Label("Save to iPhone", systemImage: "square.and.arrow.down")
+            }
+        case .downloading(let bytes, let total):
+            VStack(alignment: .leading, spacing: 8) {
+                if total > 0 {
+                    let fraction = min(max(Double(bytes) / Double(total), 0), 1)
+                    let percent = Int((fraction * 100).rounded())
+                    ProgressView(value: fraction)
+                    HStack {
+                        Text(String(localized: "Downloading… (\(percent)%)"))
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Button("Cancel", role: .cancel) { saver.cancel() }
+                            .font(.footnote)
+                    }
+                } else {
+                    HStack {
+                        ProgressView()
+                        Text("Downloading…")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Button("Cancel", role: .cancel) { saver.cancel() }
+                            .font(.footnote)
+                    }
+                }
+            }
+        case .saving:
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("Saving to Photos…")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+        case .saved:
+            Label("Saved to iPhone", systemImage: "checkmark.circle.fill")
+                .foregroundColor(.green)
+        case .cancelled:
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Download cancelled.")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                Button {
+                    saver.requestSave(item: item)
+                } label: {
+                    Label("Save to iPhone", systemImage: "square.and.arrow.down")
+                }
+            }
+        case .failed(let message):
+            VStack(alignment: .leading, spacing: 6) {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundColor(.red)
+                Button {
+                    saver.requestSave(item: item)
+                } label: {
+                    Label("Save to iPhone", systemImage: "square.and.arrow.down")
+                }
+            }
         }
     }
 

@@ -250,4 +250,40 @@ final class PhotoKitObserverTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: legacyDir.path))
         XCTAssertTrue(fm.fileExists(atPath: newDir.path))
     }
+
+    func testPersistDiscoveredAssetDropsCompletedDownloadedCopy() {
+        let asset = DiscoveredAsset(
+            localIdentifier: "SAVED-COPY-1/L0/001",
+            filename: "IMG_0001.JPG",
+            creationDateUnix: 1_700_000_000
+        )
+        var staged = false
+
+        let bulkOutcome = PhotoKitObserver.persistDiscoveredAsset(
+            asset,
+            bulk: [asset.localIdentifier: "COMPLETED"],
+            single: { _ in XCTFail("Bulk status should suffice"); return nil },
+            stage: { _ in staged = true; return .staged }
+        )
+        XCTAssertEqual(bulkOutcome, .alreadyDecided)
+        XCTAssertFalse(staged)
+
+        let singleOutcome = PhotoKitObserver.persistDiscoveredAsset(
+            asset,
+            bulk: nil,
+            single: { id in id == asset.localIdentifier ? "COMPLETED" : "NOT_ENQUEUED" },
+            stage: { _ in staged = true; return .staged }
+        )
+        XCTAssertEqual(singleOutcome, .alreadyDecided)
+        XCTAssertFalse(staged)
+
+        let newOutcome = PhotoKitObserver.persistDiscoveredAsset(
+            asset,
+            bulk: [:],
+            single: { _ in nil },
+            stage: { _ in staged = true; return .staged }
+        )
+        XCTAssertEqual(newOutcome, .persisted)
+        XCTAssertTrue(staged)
+    }
 }

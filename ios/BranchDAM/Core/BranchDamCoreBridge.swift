@@ -233,6 +233,19 @@ public struct ServerAssetsEngineNotReady: Error, Equatable {
     public init() {}
 }
 
+/// Progress reported by `BindingGetServerDownloadProgress`.
+public struct ServerDownloadProgress: Decodable, Equatable, Sendable {
+    public let nodeUuid: String
+    public let bytes: Int64
+    public let total: Int64
+
+    public init(nodeUuid: String, bytes: Int64, total: Int64) {
+        self.nodeUuid = nodeUuid
+        self.bytes = bytes
+        self.total = total
+    }
+}
+
 
 #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
 /// The engine's key store (`BindingSetKeyStore` in the Go binding): stores
@@ -1506,6 +1519,80 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         return try Self.callBindingBool { BranchdamBindingFetchServerThumbnail(nodeUuid, destPath, $0, $1) }
         #else
         return false
+        #endif
+    }
+
+    /// Downloads the server master of `nodeUuid` to `destPath` off the main
+    /// actor and off `queryQueue`/`syncQueue` (the call has no timeout and
+    /// holds the binding read lock). `cancelServerDownload()` aborts it.
+    /// Throws `ServerAssetsEngineNotReady` when the engine is not open.
+    public func downloadServerAsset(nodeUuid: String, expectedBlake3: String, destPath: String) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result {
+                    try self.downloadServerAssetBlocking(
+                        nodeUuid: nodeUuid,
+                        expectedBlake3: expectedBlake3,
+                        destPath: destPath
+                    )
+                })
+            }
+        }
+    }
+
+    private func downloadServerAssetBlocking(nodeUuid: String, expectedBlake3: String, destPath: String) throws {
+        guard isInitialized else { throw ServerAssetsEngineNotReady() }
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        try Self.callBinding {
+            BranchdamBindingDownloadServerAsset(nodeUuid, expectedBlake3, destPath, $0)
+        }
+        #endif
+    }
+
+    /// Aborts the server download in flight, if any (takes no binding lock).
+    public func cancelServerDownload() {
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        BranchdamBindingCancelServerDownload()
+        #endif
+    }
+
+    /// Progress of the server download in flight, or nil when none runs.
+    public func serverDownloadProgress() -> ServerDownloadProgress? {
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        let json = BranchdamBindingGetServerDownloadProgress()
+        guard let data = json.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode(ServerDownloadProgress.self, from: data),
+              !decoded.nodeUuid.isEmpty else {
+            return nil
+        }
+        return decoded
+        #else
+        return nil
+        #endif
+    }
+
+    /// Records a copy saved from the server as backed up (`COMPLETED`, never
+    /// offloaded). Calling it again updates only the baseline.
+    public func recordDownloadedMedia(
+        localID: String,
+        nodeUuid: String,
+        blake3: String,
+        sizeBytes: Int64,
+        modifiedUnix: Int64
+    ) throws {
+        guard isInitialized else { throw ServerAssetsEngineNotReady() }
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        var caught: Error?
+        queryQueue.sync {
+            do {
+                try Self.callBinding {
+                    BranchdamBindingRecordDownloadedMedia(localID, nodeUuid, blake3, sizeBytes, modifiedUnix, $0)
+                }
+            } catch {
+                caught = error
+            }
+        }
+        if let caught { throw caught }
         #endif
     }
 }
