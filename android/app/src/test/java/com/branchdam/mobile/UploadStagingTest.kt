@@ -629,7 +629,7 @@ class UploadStagingTest {
             context = context,
             usesDataPath = false,
             currentStagedBytes = 0L,
-            usableSpaceBytes = UploadStaging.MIN_FREE_SPACE_BYTES + UploadStaging.MAX_STAGING_BYTES,
+            usableSpaceBytes = UploadStaging.MIN_FREE_SPACE_BYTES + 4L * UploadStaging.MAX_STAGING_BYTES,
         )
 
         assertTrue("first item fits", budget.tryReserve(itemSize))
