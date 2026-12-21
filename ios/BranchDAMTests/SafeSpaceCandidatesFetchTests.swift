@@ -180,4 +180,56 @@ final class SafeSpaceCandidatesFetchTests: XCTestCase {
         XCTAssertEqual(candidates.first?.sizeBytes, 0)
         XCTAssertEqual(resultMB, 0)
     }
+
+    func testIneligibleCompanionExcludesAssetAndReportsCompanionReason() {
+        let liveID = "live-photo"
+        let pvID = AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: liveID)
+        let editedID = "edited-photo"
+        let editID = AppleCameraRollImportNotifier.editLocalID(stillLocalID: editedID)
+        let okID = "all-ok-photo"
+        let okAltID = AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: okID)
+
+        let statuses: [String: String] = [
+            liveID: "COMPLETED",
+            pvID: "COMPLETED",
+            editedID: "COMPLETED",
+            editID: "COMPLETED",
+            okID: "COMPLETED",
+            okAltID: "COMPLETED"
+        ]
+        let mockAssets: [SafeSpaceView.MockCandidateAsset] = [
+            SafeSpaceView.MockCandidateAsset(id: liveID, estimatedSize: 12_000_000, modifiedUnix: 111, hasPairedVideo: true),
+            SafeSpaceView.MockCandidateAsset(id: editedID, estimatedSize: 8_000_000, modifiedUnix: 222, hasEdit: true),
+            SafeSpaceView.MockCandidateAsset(id: okID, estimatedSize: 20_000_000, modifiedUnix: 333, hasAlternatePhoto: true)
+        ]
+
+        let checker = FakeVerdictChecker { _ in
+            [
+                SafeSpaceVerdict(localId: liveID, eligible: true),
+                SafeSpaceVerdict(localId: pvID, eligible: false, reason: "VERIFIED_REQUIRED: lifecycle ineligible: TRASHED"),
+                SafeSpaceVerdict(localId: editedID, eligible: true),
+                SafeSpaceVerdict(localId: editID, eligible: false, reason: "VERIFIED_REQUIRED: not verified"),
+                SafeSpaceVerdict(localId: okID, eligible: true),
+                SafeSpaceVerdict(localId: okAltID, eligible: true)
+            ]
+        }
+
+        let result = SafeSpaceView.checkCandidates(
+            statusesProvider: { statuses },
+            verdictChecker: checker,
+            mockAssets: mockAssets
+        )
+
+        XCTAssertEqual(
+            checker.receivedStates.map(\.localId),
+            [liveID, pvID, editedID, editID, okID, okAltID]
+        )
+        XCTAssertEqual(checker.receivedStates.map(\.sizeBytes), [0, 0, 0, 0, 0, 0])
+        XCTAssertEqual(checker.receivedStates.map(\.modifiedUnix), [111, 111, 222, 222, 333, 333])
+        XCTAssertEqual(result?.summary.eligible.map(\.localId), [okID])
+        XCTAssertEqual(result?.summary.reclaimableBytes, 20_000_000)
+        XCTAssertEqual(result?.summary.ineligibleCount, 2)
+        XCTAssertEqual(result?.notYetSafe.map(\.reason), [.notVerified, .trashedOnServer])
+        XCTAssertEqual(result?.notYetSafe.map(\.count), [1, 1])
+    }
 }

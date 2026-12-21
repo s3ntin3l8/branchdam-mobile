@@ -67,6 +67,30 @@ public func parseSafeSpaceVerdicts(_ json: String?) -> [SafeSpaceVerdict] {
     return out
 }
 
+/// Collapses per-resource verdicts into one verdict per candidate asset.
+/// An asset is eligible only when every ID in `requiredIDsByAsset[candidate.localId]`
+/// (defaulting to `[candidate.localId]`) has an explicit `eligible: true` verdict;
+/// otherwise it inherits the first ineligible ID's verdict (bare ID first, then companions).
+public func collapseSafeSpaceVerdicts(
+    candidates: [SafeSpaceCandidate],
+    requiredIDsByAsset: [String: [String]],
+    verdicts: [SafeSpaceVerdict]
+) -> [SafeSpaceVerdict] {
+    let byId = Dictionary(verdicts.map { ($0.localId, $0) }, uniquingKeysWith: { _, latest in latest })
+    return candidates.map { candidate in
+        let ids = requiredIDsByAsset[candidate.localId] ?? [candidate.localId]
+        for id in ids {
+            guard let verdict = byId[id] else {
+                return SafeSpaceVerdict(localId: candidate.localId, eligible: false, reason: nil)
+            }
+            if !verdict.eligible {
+                return SafeSpaceVerdict(localId: candidate.localId, eligible: false, reason: verdict.reason)
+            }
+        }
+        return SafeSpaceVerdict(localId: candidate.localId, eligible: true)
+    }
+}
+
 /// Combines candidates with the engine's verdicts. An item without a verdict is
 /// treated as ineligible: only an explicit `eligible: true` makes something safe.
 public func summarizeSafeSpace(

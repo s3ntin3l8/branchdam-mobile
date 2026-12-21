@@ -329,6 +329,15 @@ public struct SafeSpaceView: View {
     }
 
     private func loadCandidates() {
+        guard isPaired && !needsRepair else {
+            isLoading = false
+            loadError = nil
+            groups = []
+            selectedKeys = []
+            notYetSafe = []
+            notYetSafeCount = 0
+            return
+        }
         isLoading = true
         loadError = nil
         Task {
@@ -390,6 +399,7 @@ public struct SafeSpaceView: View {
         let isVideo: Bool
         let duration: TimeInterval
         let filename: String
+        let resourceIDs: [String]?
 
         init(
             id: String,
@@ -401,7 +411,8 @@ public struct SafeSpaceView: View {
             creationDate: Date? = nil,
             isVideo: Bool = false,
             duration: TimeInterval = 0,
-            filename: String = ""
+            filename: String = "",
+            resourceIDs: [String]? = nil
         ) {
             self.id = id
             self.sizeBytes = max(estimatedSize, 0)
@@ -413,6 +424,7 @@ public struct SafeSpaceView: View {
             self.isVideo = isVideo
             self.duration = duration
             self.filename = filename
+            self.resourceIDs = resourceIDs
         }
     }
 
@@ -442,6 +454,7 @@ public struct SafeSpaceView: View {
 
         var backedUp = [SafeSpaceCandidate]()
         var states = [(localId: String, sizeBytes: Int64, modifiedUnix: Int64)]()
+        var requiredIDsByAsset = [String: [String]]()
 
         let processAsset: (MockCandidateAsset) -> Void = { asset in
             let id = asset.id
@@ -472,8 +485,28 @@ public struct SafeSpaceView: View {
                     duration: asset.duration,
                     filename: asset.filename
                 ))
+                let requiredIDs: [String]
+                if let explicitIDs = asset.resourceIDs, !explicitIDs.isEmpty {
+                    requiredIDs = explicitIDs
+                } else {
+                    var ids = [id]
+                    if asset.hasPairedVideo {
+                        ids.append(AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id))
+                    }
+                    if asset.hasAlternatePhoto {
+                        ids.append(AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: id))
+                    }
+                    if asset.hasEdit {
+                        ids.append(AppleCameraRollImportNotifier.editLocalID(stillLocalID: id))
+                    }
+                    requiredIDs = ids
+                }
+                requiredIDsByAsset[id] = requiredIDs
                 // PhotoKit has no public size key for the core's baseline, so pass 0.
-                states.append((localId: id, sizeBytes: 0, modifiedUnix: asset.modifiedUnix))
+                // Send every resource ID because deleting the PHAsset removes all of them.
+                for reqID in requiredIDs {
+                    states.append((localId: reqID, sizeBytes: 0, modifiedUnix: asset.modifiedUnix))
+                }
             }
         }
 
@@ -490,6 +523,7 @@ public struct SafeSpaceView: View {
                 let hasPairedVideo = types.contains(.pairedVideo) || asset.mediaSubtypes.contains(.photoLive)
                 let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
                 let hasEdit = AssetResourcePlan.editIndex(of: types) != nil
+                let resourceIDs = AssetResourcePlan.localIDs(assetID: id, types: types)
                 let primary = AssetResourcePlan.primaryIndex(of: types).flatMap { resources.indices.contains($0) ? resources[$0] : nil }
                     ?? resources.first
                 let sizeBytes = Self.resourceFileSize(of: resources)
@@ -504,7 +538,8 @@ public struct SafeSpaceView: View {
                     creationDate: asset.creationDate,
                     isVideo: asset.mediaType == .video,
                     duration: asset.duration,
-                    filename: primary?.originalFilename ?? ""
+                    filename: primary?.originalFilename ?? "",
+                    resourceIDs: resourceIDs
                 ))
             }
         }
@@ -515,9 +550,14 @@ public struct SafeSpaceView: View {
                 notYetSafe: []
             )
         }
-        guard let verdicts = verdictChecker.checkSafeSpaceCandidates(states) else {
+        guard let rawVerdicts = verdictChecker.checkSafeSpaceCandidates(states) else {
             return nil
         }
+        let verdicts = collapseSafeSpaceVerdicts(
+            candidates: backedUp,
+            requiredIDsByAsset: requiredIDsByAsset,
+            verdicts: rawVerdicts
+        )
         let summary = summarizeSafeSpace(candidates: backedUp, verdicts: verdicts)
         let notYetSafe = bucketNotYetSafe(candidates: backedUp, verdicts: verdicts)
         return CheckResult(summary: summary, notYetSafe: notYetSafe)
