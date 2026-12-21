@@ -227,6 +227,73 @@ public struct ServerAssetDetail: Decodable, Equatable, Sendable {
     public var tags: [String]?
 }
 
+/// A branchDAM collection (saved search) as `BindingListServerCollections`
+/// reports it. `capturedFrom`/`capturedTo` are RFC 3339 instants of its
+/// half-open capture-date range, `""` when that bound is open.
+public struct ServerCollection: Decodable, Identifiable, Equatable, Sendable {
+    public let id: Int64
+    public let name: String
+    public let shared: Bool
+    public let capturedFrom: String
+    public let capturedTo: String
+    public let hasOtherFilters: Bool
+    public let queryValid: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, shared, capturedFrom, capturedTo, hasOtherFilters, queryValid
+    }
+
+    public init(
+        id: Int64,
+        name: String,
+        shared: Bool = false,
+        capturedFrom: String = "",
+        capturedTo: String = "",
+        hasOtherFilters: Bool = false,
+        queryValid: Bool = true
+    ) {
+        self.id = id
+        self.name = name
+        self.shared = shared
+        self.capturedFrom = capturedFrom
+        self.capturedTo = capturedTo
+        self.hasOtherFilters = hasOtherFilters
+        self.queryValid = queryValid
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int64.self, forKey: .id) ?? 0
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        shared = try c.decodeIfPresent(Bool.self, forKey: .shared) ?? false
+        capturedFrom = try c.decodeIfPresent(String.self, forKey: .capturedFrom) ?? ""
+        capturedTo = try c.decodeIfPresent(String.self, forKey: .capturedTo) ?? ""
+        hasOtherFilters = try c.decodeIfPresent(Bool.self, forKey: .hasOtherFilters) ?? false
+        queryValid = try c.decodeIfPresent(Bool.self, forKey: .queryValid) ?? true
+    }
+
+    /// The parsed `capturedFrom` instant, or nil when open or invalid.
+    public var capturedFromDate: Date? { Self.parseRFC3339(capturedFrom) }
+
+    /// The parsed `capturedTo` instant, or nil when open or invalid.
+    public var capturedToDate: Date? { Self.parseRFC3339(capturedTo) }
+
+    /// Parses an RFC 3339 timestamp with optional fractional seconds.
+    static func parseRFC3339(_ raw: String) -> Date? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: trimmed) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: trimmed)
+    }
+}
+
+protocol ServerCollectionsFetching: Sendable {
+    func listServerCollections() async throws -> [ServerCollection]
+}
+
 /// A server call (the asset list, a thumbnail or an asset's detail) was made
 /// while the engine is not open.
 public struct ServerAssetsEngineNotReady: Error, Equatable {
@@ -1506,6 +1573,27 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         #endif
     }
 
+    /// The server's collections (saved searches) with their capture-date bounds.
+    /// A network call the core bounds to 20 s, run off the main actor and the
+    /// bridge's queues. Throws like `listServerAssets`.
+    public func listServerCollections() async throws -> [ServerCollection] {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result { try self.listServerCollectionsBlocking() })
+            }
+        }
+    }
+
+    private func listServerCollectionsBlocking() throws -> [ServerCollection] {
+        guard isInitialized else { throw ServerAssetsEngineNotReady() }
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        let json = try Self.callBindingString { BranchdamBindingListServerCollections($0) }
+        return try JSONDecoder().decode([ServerCollection].self, from: Data(json.utf8))
+        #else
+        return []
+        #endif
+    }
+
     /// The server's thumbnail of `nodeUuid` as a cached JPEG, or nil when the
     /// server has none. A cached file is returned without calling the core.
     /// Throws like `listServerAssets`.
@@ -1598,3 +1686,4 @@ public class BranchDamCoreBridge: @unchecked Sendable {
 }
 
 extension BranchDamCoreBridge: ServerThumbnailFetching {}
+extension BranchDamCoreBridge: ServerCollectionsFetching {}

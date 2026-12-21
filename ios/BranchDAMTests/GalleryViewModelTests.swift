@@ -648,4 +648,204 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertEqual(GalleryViewModel.stepMonth(from: 0, direction: -1, in: multiYear), 0)
         XCTAssertEqual(GalleryViewModel.stepMonth(from: 4, direction: 1, in: multiYear), 4)
     }
+
+    // MARK: - Server collections
+
+    private struct FakeCollectionsCore: ServerCollectionsFetching {
+        let result: Result<[ServerCollection], Error>
+
+        func listServerCollections() async throws -> [ServerCollection] {
+            try result.get()
+        }
+    }
+
+    private func coreError(_ code: String, _ message: String = "error") -> Error {
+        NSError(domain: "branchdam", code: 1, userInfo: [NSLocalizedDescriptionKey: "branchdam: \(code): \(message)"])
+    }
+
+    private func berlinCalendar() -> Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Europe/Berlin")!
+        return cal
+    }
+
+    private func isoDate(_ value: String) -> Date {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f.date(from: value)!
+    }
+
+    func testServerCollectionDecodingAndDateParsing() throws {
+        let json = """
+        [
+          {
+            "id": 42,
+            "name": "Summer Trip",
+            "shared": true,
+            "capturedFrom": "2026-08-10T00:00:00+02:00",
+            "capturedTo": "2026-08-25T00:00:00+02:00",
+            "hasOtherFilters": true,
+            "queryValid": true
+          },
+          {
+            "id": 43,
+            "name": "No Dates",
+            "shared": false,
+            "capturedFrom": "",
+            "capturedTo": "",
+            "hasOtherFilters": false,
+            "queryValid": true
+          },
+          {
+            "id": 44,
+            "name": "Fractional",
+            "shared": false,
+            "capturedFrom": "2026-08-10T00:00:00.500Z",
+            "capturedTo": "",
+            "hasOtherFilters": false,
+            "queryValid": true
+          }
+        ]
+        """
+        let collections = try JSONDecoder().decode([ServerCollection].self, from: Data(json.utf8))
+        XCTAssertEqual(collections.count, 3)
+        XCTAssertEqual(collections[0].id, 42)
+        XCTAssertEqual(collections[0].name, "Summer Trip")
+        XCTAssertTrue(collections[0].shared)
+        XCTAssertTrue(collections[0].hasOtherFilters)
+        XCTAssertTrue(collections[0].queryValid)
+        XCTAssertEqual(collections[0].capturedFromDate, isoDate("2026-08-10T00:00:00+02:00"))
+        XCTAssertEqual(collections[0].capturedToDate, isoDate("2026-08-25T00:00:00+02:00"))
+        XCTAssertFalse(collections[1].hasDateRange)
+        XCTAssertNotNil(collections[2].capturedFromDate)
+        XCTAssertNil(collections[2].capturedToDate)
+        XCTAssertTrue(collections[2].hasDateRange)
+        XCTAssertEqual(collections[2].dateRange()?.toExclusive, .distantFuture)
+    }
+
+    @MainActor
+    func testCollectionSelectionSetsBerlinRangeAndClearsOnManualRange() {
+        let defaults = makeDefaults()
+        let vm = GalleryViewModel(defaults: defaults)
+        let berlin = berlinCalendar()
+
+        let collection = ServerCollection(
+            id: 7,
+            name: "Berlin Trip",
+            capturedFrom: "2026-08-10T00:00:00+02:00",
+            capturedTo: "2026-08-25T00:00:00+02:00",
+            hasOtherFilters: true,
+            queryValid: true
+        )
+        vm.selectCollection(collection)
+
+        let expectedRange = GalleryDateRange(
+            from: isoDate("2026-08-10T00:00:00+02:00"),
+            toExclusive: isoDate("2026-08-25T00:00:00+02:00")
+        )
+        XCTAssertEqual(vm.filters.dateRange, expectedRange)
+        XCTAssertEqual(vm.filters.selectedCollection, SelectedCollection(id: 7, name: "Berlin Trip", datesOnly: true))
+        XCTAssertTrue(expectedRange.contains(isoDate("2026-08-10T00:00:00+02:00")))
+        XCTAssertTrue(expectedRange.contains(isoDate("2026-08-24T23:59:59+02:00")))
+        XCTAssertFalse(expectedRange.contains(isoDate("2026-08-25T00:00:00+02:00")))
+        XCTAssertEqual(expectedRange.collectionDateLabel(calendar: berlin, locale: Locale(identifier: "en_US_POSIX")), "Aug 10 – 24")
+
+        // Persisted and restored together with the date range.
+        let reloaded = GalleryFilters.load(from: defaults)
+        XCTAssertEqual(reloaded.selectedCollection, SelectedCollection(id: 7, name: "Berlin Trip", datesOnly: true))
+        XCTAssertEqual(reloaded.dateRange, expectedRange)
+
+        // Manual date range clears the collection.
+        let manual = GalleryDateRange(from: isoDate("2026-09-01T00:00:00+02:00"), toExclusive: isoDate("2026-09-02T00:00:00+02:00"))
+        vm.setDateRange(manual)
+        XCTAssertEqual(vm.filters.dateRange, manual)
+        XCTAssertNil(vm.filters.selectedCollection)
+        XCTAssertNil(GalleryFilters.load(from: defaults).selectedCollection)
+    }
+
+    @MainActor
+    func testUnusableCollectionsAreIgnored() {
+        let vm = GalleryViewModel(defaults: makeDefaults())
+        let invalid = [
+            ServerCollection(id: 1, name: "No bounds"),
+            ServerCollection(id: 2, name: "Invalid query", capturedFrom: "2026-08-10T00:00:00+02:00", capturedTo: "2026-08-25T00:00:00+02:00", queryValid: false),
+            ServerCollection(id: 3, name: "Bad date", capturedFrom: "not-a-date", capturedTo: "2026-08-25T00:00:00+02:00"),
+            ServerCollection(id: 4, name: "Inverted", capturedFrom: "2026-08-25T00:00:00+02:00", capturedTo: "2026-08-10T00:00:00+02:00")
+        ]
+        for c in invalid {
+            XCTAssertFalse(c.hasDateRange, c.name)
+            vm.selectCollection(c)
+            XCTAssertNil(vm.filters.dateRange, c.name)
+            XCTAssertNil(vm.filters.selectedCollection, c.name)
+        }
+    }
+
+    @MainActor
+    func testCollectionBannerCountsOnlyMissingInRangeAndUploadAllPassesExactIDs() async {
+        final class Recorder: @unchecked Sendable {
+            var passedIDs: [String] = []
+            var forceReupload: Set<String> = []
+        }
+        let recorder = Recorder()
+        let vm = GalleryViewModel(
+            defaults: makeDefaults(),
+            importAssets: { items, force in
+                recorder.passedIDs = items.map(\.localId)
+                recorder.forceReupload = force
+                return items.count
+            }
+        )
+
+        vm.items = [
+            item("missing-start", status: "NOT_ENQUEUED", date: isoDate("2026-08-10T00:00:00+02:00")),
+            item("failed-end", status: "FAILED", date: isoDate("2026-08-24T23:59:59+02:00")),
+            item("completed-in", status: "COMPLETED", date: isoDate("2026-08-15T12:00:00+02:00")),
+            item("offloaded-in", status: "OFFLOADED", date: isoDate("2026-08-15T12:00:00+02:00")),
+            item("pending-in", status: "PENDING", date: isoDate("2026-08-15T12:00:00+02:00")),
+            item("in-progress-in", status: "IN_PROGRESS", date: isoDate("2026-08-15T12:00:00+02:00")),
+            item("trashed-in", status: "COMPLETED", date: isoDate("2026-08-15T12:00:00+02:00"), serverState: "trashed"),
+            item("unresolved-in", status: "NOT_ENQUEUED", lineage: "", date: isoDate("2026-08-15T12:00:00+02:00")),
+            item("before", status: "NOT_ENQUEUED", date: isoDate("2026-08-09T23:59:59+02:00")),
+            item("aug-25", status: "NOT_ENQUEUED", date: isoDate("2026-08-25T00:00:00+02:00"))
+        ]
+
+        // No banner before a collection is selected.
+        XCTAssertNil(vm.collectionBanner)
+
+        vm.selectCollection(ServerCollection(
+            id: 10,
+            name: "Aug Trip",
+            capturedFrom: "2026-08-10T00:00:00+02:00",
+            capturedTo: "2026-08-25T00:00:00+02:00",
+            hasOtherFilters: false,
+            queryValid: true
+        ))
+
+        // Transient Gallery filters must not change what the collection banner counts.
+        vm.filters.statuses = [.backedUp]
+
+        let banner = vm.collectionBanner
+        XCTAssertEqual(banner?.count, 2)
+        XCTAssertEqual(banner?.missing.map(\.id), ["missing-start", "failed-end"])
+
+        await vm.uploadCollectionMissing()?.value
+        XCTAssertEqual(recorder.passedIDs, ["missing-start", "failed-end"])
+        XCTAssertTrue(recorder.forceReupload.isEmpty)
+    }
+
+    @MainActor
+    func testServerUnsupportedCollectionsState() async {
+        let vm = GalleryViewModel(
+            defaults: makeDefaults(),
+            collectionsFetcher: FakeCollectionsCore(result: .failure(coreError("SERVER_UNSUPPORTED", "no route")))
+        )
+        await vm.loadCollections()
+        XCTAssertEqual(vm.collectionsState, .unsupported)
+
+        // Verify the localized update message matches the spec.
+        XCTAssertEqual(
+            NSLocalizedString("Update the branchDAM server to use collections", comment: ""),
+            "Update the branchDAM server to use collections"
+        )
+    }
 }

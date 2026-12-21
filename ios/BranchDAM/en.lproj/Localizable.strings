@@ -116,6 +116,21 @@
 "Yesterday" = "Yesterday";
 "Unknown date" = "Unknown date";
 "Date scrubber" = "Date scrubber";
+"Server collection" = "Server collection";
+"No date range" = "No date range";
+"No collections on the server" = "No collections on the server";
+"Update the branchDAM server to use collections" = "Update the branchDAM server to use collections";
+"Could not load collections: %@" = "Could not load collections: %@";
+"Loading collections" = "Loading collections";
+"Clear collection" = "Clear collection";
+"%@ (dates only)" = "%@ (dates only)";
+"From %@" = "From %@";
+"Until %@" = "Until %@";
+"Upload all" = "Upload all";
+"Everything in this collection's dates is backed up" = "Everything in this collection's dates is backed up";
+"%@ · %lld not backed up from this phone" = "%1$@ · %2$lld not backed up from this phone";
+"Upload %lld items from this collection's dates that are not backed up?" = "Upload %lld items from this collection's dates that are not backed up?";
+"Upload 1 item from this collection's dates that is not backed up?" = "Upload 1 item from this collection's dates that is not backed up?";
 
 /* Gallery detail */
 "Asset Details" = "Asset Details";

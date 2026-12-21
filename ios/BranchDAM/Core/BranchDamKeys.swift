@@ -58,6 +58,17 @@ public enum BranchDamKeys: String {
     /// Gallery filter: date range end (`Date`, exclusive).
     case galleryFilterDateToExclusive = "branchdam_gallery_filter_date_to_exclusive"
 
+    /// Gallery filter: the server collection that set the date range (id).
+    /// Absent = none.
+    case galleryFilterCollectionId = "branchdam_gallery_filter_collection_id"
+
+    /// Gallery filter: the selected collection's name, for the chip.
+    case galleryFilterCollectionName = "branchdam_gallery_filter_collection_name"
+
+    /// Gallery filter: true when the selected collection has filters the
+    /// phone cannot apply.
+    case galleryFilterCollectionDatesOnly = "branchdam_gallery_filter_collection_dates_only"
+
     /// Gallery filter: selected albums (`PHAssetCollection.localIdentifier`s).
     /// Empty or absent = all.
     case galleryFilterAlbums = "branchdam_gallery_filter_albums"
