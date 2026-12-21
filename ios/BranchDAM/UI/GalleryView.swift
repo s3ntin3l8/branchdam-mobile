@@ -600,6 +600,10 @@ public class GalleryViewModel: ObservableObject {
             let list = try await collectionsFetcher.listServerCollections()
             collectionsState = .loaded(list)
         } catch {
+            if error is ServerAssetsEngineNotReady {
+                collectionsState = .failed(String(localized: "branchDAM is not ready yet. Try again in a moment."))
+                return
+            }
             switch coreErrorCode(error.localizedDescription) {
             case CoreErrorCodes.serverUnsupported:
                 collectionsState = .unsupported
@@ -960,8 +964,6 @@ public class GalleryViewModel: ObservableObject {
     public func batchUpload(includeTrashed: Bool = false) {
         let targets = Self.uploadTargets(selectedItems, includeTrashed: includeTrashed)
         guard !targets.isEmpty else { return }
-        clearSelection()
-        isSelectionMode = false
         enqueueUpload(targets: targets)
     }
 
@@ -975,6 +977,8 @@ public class GalleryViewModel: ObservableObject {
 
     @discardableResult
     private func enqueueUpload(targets: [GalleryItem]) -> Task<Void, Never> {
+        clearSelection()
+        isSelectionMode = false
         let trashedAssetIDs = targets.filter(\.isTrashedOnServer).map(\.id)
         let requests: [PendingImportItem] = targets.map { item in
             let resources = PHAssetResource.assetResources(for: item.asset)

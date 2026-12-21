@@ -828,9 +828,14 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertEqual(banner?.count, 2)
         XCTAssertEqual(banner?.missing.map(\.id), ["missing-start", "failed-end"])
 
+        vm.isSelectionMode = true
+        vm.selectedIds = ["missing-start"]
+
         await vm.uploadCollectionMissing()?.value
         XCTAssertEqual(recorder.passedIDs, ["missing-start", "failed-end"])
         XCTAssertTrue(recorder.forceReupload.isEmpty)
+        XCTAssertTrue(vm.selectedIds.isEmpty)
+        XCTAssertFalse(vm.isSelectionMode)
     }
 
     @MainActor
@@ -842,10 +847,22 @@ final class GalleryViewModelTests: XCTestCase {
         await vm.loadCollections()
         XCTAssertEqual(vm.collectionsState, .unsupported)
 
-        // Verify the localized update message matches the spec.
+        // Verify the update message key exists in Localizable.strings (sentinel detects missing key).
+        let key = "Update the branchDAM server to use collections"
+        let bundle = Bundle(for: GalleryViewModel.self)
         XCTAssertEqual(
-            NSLocalizedString("Update the branchDAM server to use collections", comment: ""),
-            "Update the branchDAM server to use collections"
+            bundle.localizedString(forKey: key, value: "__MISSING__", table: nil),
+            key
         )
+    }
+
+    @MainActor
+    func testCollectionsEngineNotReadyShowsFriendlyMessage() async {
+        let vm = GalleryViewModel(
+            defaults: makeDefaults(),
+            collectionsFetcher: FakeCollectionsCore(result: .failure(ServerAssetsEngineNotReady()))
+        )
+        await vm.loadCollections()
+        XCTAssertEqual(vm.collectionsState, .failed("branchDAM is not ready yet. Try again in a moment."))
     }
 }
