@@ -116,6 +116,12 @@
 "Yesterday" = "Yesterday";
 "Unknown date" = "Unknown date";
 "Date scrubber" = "Date scrubber";
+"%lld of %lld" = "%1$lld of %2$lld";
+"none selected" = "none selected";
+"some selected" = "some selected";
+"all selected" = "all selected";
+"Selects all items in this group" = "Selects all items in this group";
+"Deselects all items in this group" = "Deselects all items in this group";
 "Server collection" = "Server collection";
 "No date range" = "No date range";
 "No collections on the server" = "No collections on the server";
