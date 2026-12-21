@@ -819,21 +819,16 @@ public struct GalleryView: View {
                     sectionHeaderContent(section, selectionState: state)
                 }
                 .buttonStyle(.plain)
-                .contentShape(Rectangle())
                 .accessibilityAddTraits(.isButton)
                 .accessibilityValue(sectionSelectionValue(state))
                 .accessibilityHint(sectionSelectionHint(state))
             } else {
                 sectionHeaderContent(section, selectionState: state)
-                    .contentShape(Rectangle())
                     .onLongPressGesture {
                         viewModel.beginSelection(with: section)
                     }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
         .background(.bar)
         .id(section.id)
     }
@@ -854,8 +849,12 @@ public struct GalleryView: View {
                 }
                 Image(systemName: sectionSelectionIcon(state))
                     .foregroundColor(state == .none ? .secondary : .accentColor)
+                    .accessibilityHidden(true)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
         .contentShape(Rectangle())
     }
 
