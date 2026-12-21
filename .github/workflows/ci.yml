@@ -14,6 +14,14 @@ permissions:
   contents: read
 
 jobs:
+  file-length:
+    name: File length
+    permissions:
+      contents: read
+    uses: s3ntin3l8/.github/.github/workflows/file-length.yml@main
+    with:
+      version: v0.1.0
+
   test-core:
     name: Core (Go build · vet · test)
     runs-on: ubuntu-latest

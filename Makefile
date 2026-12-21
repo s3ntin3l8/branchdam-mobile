@@ -1,4 +1,4 @@
-.PHONY: all check test lint check-libc-overlay contract-sync android android-test ios-test ios-compile-mock mobile-build mobile-build-android mobile-build-ios screenshots screenshots-landing clean
+.PHONY: all check test lint check-libc-overlay contract-sync android android-test ios-test ios-compile-mock mobile-build mobile-build-android mobile-build-ios screenshots screenshots-landing clean file-length file-length-update
 
 UNAME_S := $(shell uname -s)
 
@@ -31,6 +31,14 @@ $(IOS_XCFRAMEWORK): $(IOS_XCFRAMEWORK_SRC)
 BUILD_IOS_XCFRAMEWORK = +@$(MAKE) --no-print-directory $(IOS_XCFRAMEWORK)
 
 all: check
+
+FILELENGTH ?= GOTOOLCHAIN=auto go run github.com/s3ntin3l8/filelength/cmd/filelength@v0.1.0
+
+file-length: ## Check that no file grew past 1200 code lines (ratchet baseline: .filelength-baseline.json)
+	$(FILELENGTH)
+
+file-length-update: ## After a split: lower or drop baseline entries that shrank
+	$(FILELENGTH) -update
 
 check: lint test
 
