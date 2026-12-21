@@ -430,9 +430,15 @@ public class GalleryViewModel: ObservableObject {
         }
     }
 
+    public func beginSelection(with section: GallerySection) {
+        let ids = Set(section.items.map(\.id))
+        guard !ids.isEmpty else { return }
+        isSelectionMode = true
+        selectedIds.formUnion(ids)
+    }
+
     public func isSectionSelected(_ section: GallerySection) -> Bool {
-        let ids = section.items.map(\.id)
-        return !ids.isEmpty && ids.allSatisfy { selectedIds.contains($0) }
+        sectionSelectionState(section: section, selectedIds: selectedIds) == .all
     }
 
     public func selectAll() {

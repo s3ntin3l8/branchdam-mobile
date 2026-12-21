@@ -357,6 +357,23 @@ public struct GallerySection: Identifiable, Equatable, Sendable {
         self.year = year
         self.items = items
     }
+
+    public func selectedCount(_ selectedIds: Set<String>) -> Int {
+        items.reduce(0) { $0 + (selectedIds.contains($1.id) ? 1 : 0) }
+    }
+}
+
+public enum SectionSelection: Equatable, Sendable {
+    case none, partial, all
+}
+
+public func sectionSelectionState(section: GallerySection, selectedIds: Set<String>) -> SectionSelection {
+    guard !section.items.isEmpty else { return .none }
+    switch section.selectedCount(selectedIds) {
+    case 0: return .none
+    case section.items.count: return .all
+    default: return .partial
+    }
 }
 
 public struct GalleryFilters: Equatable, Sendable {
@@ -793,36 +810,74 @@ public struct GalleryView: View {
 
     @ViewBuilder
     private func sectionHeader(_ section: GallerySection) -> some View {
+        let state = sectionSelectionState(section: section, selectedIds: viewModel.selectedIds)
         Group {
             if viewModel.isSelectionMode {
                 Button {
                     viewModel.toggleSectionSelection(section)
                 } label: {
-                    sectionHeaderContent(section)
+                    sectionHeaderContent(section, selectionState: state)
                 }
                 .buttonStyle(.plain)
-                .accessibilityAddTraits(viewModel.isSectionSelected(section) ? .isSelected : [])
+                .accessibilityAddTraits(.isButton)
+                .accessibilityValue(sectionSelectionValue(state))
+                .accessibilityHint(sectionSelectionHint(state))
             } else {
-                sectionHeaderContent(section)
+                sectionHeaderContent(section, selectionState: state)
+                    .onLongPressGesture {
+                        viewModel.beginSelection(with: section)
+                    }
+            }
+        }
+        .background(.bar)
+        .id(section.id)
+    }
+
+    private func sectionHeaderContent(_ section: GallerySection, selectionState state: SectionSelection) -> some View {
+        HStack(spacing: 8) {
+            Text(section.title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(.primary)
+            Spacer()
+            if viewModel.isSelectionMode {
+                if state != .none {
+                    let count = section.selectedCount(viewModel.selectedIds)
+                    Text("\(count) of \(section.items.count)")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .monospacedDigit()
+                }
+                Image(systemName: sectionSelectionIcon(state))
+                    .foregroundColor(state == .none ? .secondary : .accentColor)
+                    .accessibilityHidden(true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(.bar)
-        .id(section.id)
+        .contentShape(Rectangle())
     }
 
-    private func sectionHeaderContent(_ section: GallerySection) -> some View {
-        HStack(spacing: 8) {
-            if viewModel.isSelectionMode {
-                Image(systemName: viewModel.isSectionSelected(section) ? "checkmark.circle.fill" : "circle")
-                    .foregroundColor(viewModel.isSectionSelected(section) ? .accentColor : .secondary)
-            }
-            Text(section.title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundColor(.primary)
-            Spacer()
+    private func sectionSelectionIcon(_ state: SectionSelection) -> String {
+        switch state {
+        case .none: return "circle"
+        case .partial: return "minus.circle.fill"
+        case .all: return "checkmark.circle.fill"
+        }
+    }
+
+    private func sectionSelectionValue(_ state: SectionSelection) -> LocalizedStringKey {
+        switch state {
+        case .none: return "none selected"
+        case .partial: return "some selected"
+        case .all: return "all selected"
+        }
+    }
+
+    private func sectionSelectionHint(_ state: SectionSelection) -> LocalizedStringKey {
+        switch state {
+        case .all: return "Deselects all items in this group"
+        case .none, .partial: return "Selects all items in this group"
         }
     }
 

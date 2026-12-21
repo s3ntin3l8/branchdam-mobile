@@ -587,6 +587,38 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertEqual(reloaded.grouping, .month)
     }
 
+    func testSectionSelectionState() {
+        let a = item("a", date: date("2026-08-20T12:00:00+02:00"))
+        let b = item("b", date: date("2026-08-20T10:00:00+02:00"))
+        let section = GallerySection(id: "d-2026-08-20", title: "Thu, Aug 20", monthLabel: "August 2026", year: 2026, items: [a, b])
+        let empty = GallerySection(id: "empty", title: "Empty", monthLabel: "Empty", year: nil, items: [])
+
+        XCTAssertEqual(sectionSelectionState(section: empty, selectedIds: ["a"]), .none)
+        XCTAssertEqual(sectionSelectionState(section: section, selectedIds: []), .none)
+        XCTAssertEqual(sectionSelectionState(section: section, selectedIds: ["other"]), .none)
+        XCTAssertEqual(sectionSelectionState(section: section, selectedIds: ["a"]), .partial)
+        XCTAssertEqual(sectionSelectionState(section: section, selectedIds: ["a", "other"]), .partial)
+        XCTAssertEqual(sectionSelectionState(section: section, selectedIds: ["a", "b"]), .all)
+        XCTAssertEqual(sectionSelectionState(section: section, selectedIds: ["a", "b", "other"]), .all)
+        XCTAssertEqual(section.selectedCount(["a", "other"]), 1)
+        XCTAssertEqual(section.selectedCount(["a", "b", "other"]), 2)
+    }
+
+    @MainActor
+    func testBeginSelectionWithSection() {
+        let vm = GalleryViewModel(defaults: makeDefaults())
+        let a = item("a", date: date("2026-08-20T12:00:00+02:00"))
+        let b = item("b", date: date("2026-08-20T10:00:00+02:00"))
+        let c = item("c", date: date("2026-08-19T12:00:00+02:00"))
+        vm.items = [a, b, c]
+        let section = GallerySection(id: "d-2026-08-20", title: "Thu, Aug 20", monthLabel: "August 2026", year: 2026, items: [a, b])
+        XCTAssertFalse(vm.isSelectionMode)
+
+        vm.beginSelection(with: section)
+        XCTAssertTrue(vm.isSelectionMode)
+        XCTAssertEqual(vm.selectedIds, ["a", "b"])
+    }
+
     @MainActor
     func testToggleSectionSelection() {
         let vm = GalleryViewModel(defaults: makeDefaults())
