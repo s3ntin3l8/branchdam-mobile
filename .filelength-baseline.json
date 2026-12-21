@@ -1,0 +1,12 @@
+{
+  "limit": 1200,
+  "note": "The ratchet: each file already over the limit is recorded at its code-line count and may only shrink. Entries are lowered or removed with `filelength -update`, never raised. Code lines exclude blank and comment-only lines.",
+  "files": {
+    "android/app/src/main/java/com/branchdam/mobile/ui/gallery/GalleryScreen.kt": 1354,
+    "android/app/src/test/java/com/branchdam/mobile/GalleryViewModelTest.kt": 1828,
+    "core/client/client_test.go": 1250,
+    "core/engine/engine_test.go": 1335,
+    "ios/BranchDAM/Core/BranchDamCoreBridge.swift": 1324,
+    "ios/BranchDAM/UI/GalleryView.swift": 1848
+  }
+}

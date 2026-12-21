@@ -40,6 +40,8 @@ This repo's non-obvious correctness invariants are in `.claude/skills/branchdam-
 - A sqlite or modernc libc bump requires `scripts/update-libc-overlay.sh <version>`. `make lint` fails while the `third_party/` overlay lags `go.mod`.
 - Read `CONTRIBUTING.md` ("Regenerating Screenshots") before running `make screenshots` or `make screenshots-landing`, which need an emulator and a sibling `../branchDAM`.
 
+- **File size:** no source or test file may pass 1200 code lines (blank and comment-only lines excluded; tests count). The files already over are recorded in `.filelength-baseline.json` and may only shrink: put new code in a sibling file, never raise a baseline entry, and run `make file-length-update` after a split. `make file-length` runs in `make lint` (a pre-commit hook) and as the `file-length` CI job, which also refuses an added or raised baseline entry. The tool is https://github.com/s3ntin3l8/filelength; the splits are tracked under epic #552.
+
 ## Commands
 
 ```sh
