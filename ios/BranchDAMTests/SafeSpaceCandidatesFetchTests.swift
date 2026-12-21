@@ -232,4 +232,154 @@ final class SafeSpaceCandidatesFetchTests: XCTestCase {
         XCTAssertEqual(result?.notYetSafe.map(\.reason), [.notVerified, .trashedOnServer])
         XCTAssertEqual(result?.notYetSafe.map(\.count), [1, 1])
     }
+
+    func testUnmappedResourcePlanIsSkippedInsteadOfFallingBack() {
+        let unmappedID = "edited-live-unmapped"
+        let adjustmentOnlyID = "adjustment-no-rendition"
+        let normalID = "normal-photo"
+        let statuses: [String: String] = [
+            unmappedID: "COMPLETED",
+            AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: unmappedID): "COMPLETED",
+            AppleCameraRollImportNotifier.editLocalID(stillLocalID: unmappedID): "COMPLETED",
+            adjustmentOnlyID: "COMPLETED",
+            normalID: "COMPLETED"
+        ]
+        let mockAssets: [SafeSpaceView.MockCandidateAsset] = [
+            SafeSpaceView.MockCandidateAsset(
+                id: unmappedID,
+                estimatedSize: 15_000_000,
+                modifiedUnix: 100,
+                hasPairedVideo: true,
+                hasEdit: true,
+                resourceTypes: [.photo, .fullSizePhoto, .adjustmentBasePhoto, .fullSizePairedVideo, .pairedVideo]
+            ),
+            SafeSpaceView.MockCandidateAsset(
+                id: adjustmentOnlyID,
+                estimatedSize: 5_000_000,
+                modifiedUnix: 200,
+                resourceTypes: [.photo, .adjustmentData]
+            ),
+            SafeSpaceView.MockCandidateAsset(
+                id: normalID,
+                estimatedSize: 10_000_000,
+                modifiedUnix: 300,
+                resourceTypes: [.photo]
+            )
+        ]
+
+        let checker = FakeVerdictChecker { states in
+            states.map { SafeSpaceVerdict(localId: $0.localId, eligible: true) }
+        }
+        let result = SafeSpaceView.checkCandidates(
+            statusesProvider: { statuses },
+            verdictChecker: checker,
+            mockAssets: mockAssets
+        )
+
+        XCTAssertEqual(checker.receivedStates.map(\.localId), [normalID])
+        XCTAssertEqual(result?.summary.eligible.map(\.localId), [normalID])
+        XCTAssertEqual(result?.summary.reclaimableBytes, 10_000_000)
+        XCTAssertEqual(result?.summary.ineligibleCount, 0)
+    }
+
+    func testVersionedEditIDIsCheckedInsteadOfStaleLegacyEditID() {
+        let reEditedOK = "reedited-ok"
+        let reEditedOKLegacy = AppleCameraRollImportNotifier.editLocalID(stillLocalID: reEditedOK)
+        let reEditedOKVersion = "\(reEditedOKLegacy)/" + String(repeating: "a", count: 64)
+
+        let reEditedBad = "reedited-bad"
+        let reEditedBadLegacy = AppleCameraRollImportNotifier.editLocalID(stillLocalID: reEditedBad)
+        let reEditedBadVersion = "\(reEditedBadLegacy)/" + String(repeating: "b", count: 64)
+
+        let reverted = "reverted-edit"
+        let revertedLegacy = AppleCameraRollImportNotifier.editLocalID(stillLocalID: reverted)
+
+        let hashA = String(repeating: "a", count: 64)
+        let hashB = String(repeating: "b", count: 64)
+        let origHash = String(repeating: "0", count: 64)
+        let legacyHash = String(repeating: "1", count: 64)
+
+        let statuses: [String: String] = [
+            reEditedOK: "COMPLETED",
+            reEditedOKLegacy: "COMPLETED",
+            reEditedOKVersion: "COMPLETED",
+            reEditedBad: "COMPLETED",
+            reEditedBadLegacy: "COMPLETED",
+            reEditedBadVersion: "COMPLETED",
+            reverted: "COMPLETED",
+            revertedLegacy: "COMPLETED"
+        ]
+        let mockAssets: [SafeSpaceView.MockCandidateAsset] = [
+            SafeSpaceView.MockCandidateAsset(
+                id: reEditedOK,
+                estimatedSize: 12_000_000,
+                modifiedUnix: 200,
+                hasEdit: true,
+                resourceTypes: [.photo, .fullSizePhoto]
+            ),
+            SafeSpaceView.MockCandidateAsset(
+                id: reEditedBad,
+                estimatedSize: 8_000_000,
+                modifiedUnix: 200,
+                hasEdit: true,
+                resourceTypes: [.photo, .fullSizePhoto]
+            ),
+            SafeSpaceView.MockCandidateAsset(
+                id: reverted,
+                estimatedSize: 6_000_000,
+                modifiedUnix: 200,
+                hasEdit: true,
+                resourceTypes: [.photo, .fullSizePhoto]
+            )
+        ]
+
+        let recorded: [String: String] = [
+            reEditedOK: origHash,
+            reEditedOKLegacy: legacyHash,
+            reEditedOKVersion: hashA,
+            reEditedBad: origHash,
+            reEditedBadLegacy: legacyHash,
+            reEditedBadVersion: hashB,
+            reverted: origHash,
+            revertedLegacy: legacyHash
+        ]
+        let currentEditHashes: [String: String] = [
+            reEditedOK: hashA,
+            reEditedBad: hashB,
+            reverted: origHash
+        ]
+
+        let checker = FakeVerdictChecker { states in
+            states.map { state in
+                switch state.localId {
+                case reEditedOKLegacy:
+                    return SafeSpaceVerdict(localId: state.localId, eligible: false, reason: "VERIFIED_REQUIRED: local-changed: modification time differs")
+                case reEditedBadVersion:
+                    return SafeSpaceVerdict(localId: state.localId, eligible: false, reason: "VERIFIED_REQUIRED: not verified")
+                case revertedLegacy:
+                    return SafeSpaceVerdict(localId: state.localId, eligible: false, reason: "VERIFIED_REQUIRED: lifecycle ineligible: TRASHED")
+                default:
+                    return SafeSpaceVerdict(localId: state.localId, eligible: true)
+                }
+            }
+        }
+
+        let result = SafeSpaceView.checkCandidates(
+            statusesProvider: { statuses },
+            verdictChecker: checker,
+            mockAssets: mockAssets,
+            editHashHandler: { id, _ in currentEditHashes[id] },
+            recordedHashHandler: { recorded[$0] }
+        )
+
+        XCTAssertEqual(
+            checker.receivedStates.map(\.localId),
+            [reEditedOK, reEditedOKVersion, reEditedBad, reEditedBadVersion, reverted]
+        )
+        XCTAssertEqual(result?.summary.eligible.map(\.localId), [reEditedOK, reverted])
+        XCTAssertEqual(result?.summary.reclaimableBytes, 18_000_000)
+        XCTAssertEqual(result?.summary.ineligibleCount, 1)
+        XCTAssertEqual(result?.notYetSafe.map(\.reason), [.notVerified])
+        XCTAssertEqual(result?.notYetSafe.map(\.count), [1])
+    }
 }

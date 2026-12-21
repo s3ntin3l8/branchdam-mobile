@@ -400,6 +400,8 @@ public struct SafeSpaceView: View {
         let duration: TimeInterval
         let filename: String
         let resourceIDs: [String]?
+        let resourceTypes: [PHAssetResourceType]?
+        let snapshot: ReclaimAssetSnapshot?
 
         init(
             id: String,
@@ -412,7 +414,9 @@ public struct SafeSpaceView: View {
             isVideo: Bool = false,
             duration: TimeInterval = 0,
             filename: String = "",
-            resourceIDs: [String]? = nil
+            resourceIDs: [String]? = nil,
+            resourceTypes: [PHAssetResourceType]? = nil,
+            snapshot: ReclaimAssetSnapshot? = nil
         ) {
             self.id = id
             self.sizeBytes = max(estimatedSize, 0)
@@ -425,6 +429,8 @@ public struct SafeSpaceView: View {
             self.duration = duration
             self.filename = filename
             self.resourceIDs = resourceIDs
+            self.resourceTypes = resourceTypes
+            self.snapshot = snapshot
         }
     }
 
@@ -446,7 +452,9 @@ public struct SafeSpaceView: View {
     nonisolated static func checkCandidates(
         statusesProvider: (() -> [String: String]?)? = nil,
         verdictChecker: SafeSpaceCandidateChecking = BranchDamCoreBridge.shared,
-        mockAssets: [MockCandidateAsset]? = nil
+        mockAssets: [MockCandidateAsset]? = nil,
+        editHashHandler: ((String, ReclaimAssetSnapshot) -> String?)? = nil,
+        recordedHashHandler: ((String) -> String?)? = nil
     ) -> CheckResult? {
         guard let allStatuses = statusesProvider?() ?? BranchDamCoreBridge.shared.loadAllMediaStatuses() else {
             return nil
@@ -456,36 +464,66 @@ public struct SafeSpaceView: View {
         var states = [(localId: String, sizeBytes: Int64, modifiedUnix: Int64)]()
         var requiredIDsByAsset = [String: [String]]()
 
+        let statusOf: (String) -> String = { localID in
+            allStatuses[localID] ?? allStatuses["ph://\(localID)"] ?? "NOT_ENQUEUED"
+        }
+        let isDone: (String) -> Bool = { status in
+            status == "COMPLETED" || status == "OFFLOADED"
+        }
+
         let processAsset: (MockCandidateAsset) -> Void = { asset in
             let id = asset.id
-            let metaLocalId = "ph://\(id)"
-            var primaryStatus = allStatuses[id] ?? allStatuses[metaLocalId] ?? "NOT_ENQUEUED"
-            if asset.hasPairedVideo {
-                let pvId = AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id)
-                let pvStatus = allStatuses[pvId] ?? allStatuses["ph://\(pvId)"] ?? "NOT_ENQUEUED"
-                primaryStatus = GalleryViewModel.combinedBackupStatus(primary: primaryStatus, alternate: pvStatus)
-            }
-            let backupStatus = GalleryViewModel.effectiveBackupStatus(
-                id: id,
-                hasAlternatePhoto: asset.hasAlternatePhoto,
-                hasEdit: asset.hasEdit,
-                primaryStatus: primaryStatus,
-                allStatuses: allStatuses
-            )
-            let isBackedUp = backupStatus == "COMPLETED" || backupStatus == "OFFLOADED"
+            let requiredIDs: [String]
+            if let types = asset.resourceTypes {
+                // `nil` from `AssetResourcePlan.localIDs` means the asset has a
+                // resource no local ID stands for (or none), so decideReclaim will
+                // always keep it — skip it instead of synthesizing IDs.
+                guard let mappedIDs = AssetResourcePlan.localIDs(assetID: id, types: types) else {
+                    return
+                }
+                let legacyEditID = AppleCameraRollImportNotifier.editLocalID(stillLocalID: id)
+                // Avoid staging/hashing edits when a non-edit resource is not backed up yet.
+                guard mappedIDs.filter({ $0 != legacyEditID }).allSatisfy({ isDone(statusOf($0)) }) else {
+                    return
+                }
+                if mappedIDs.contains(legacyEditID) {
+                    let snap = asset.snapshot ?? ReclaimAssetSnapshot(
+                        modifiedAt: Date(timeIntervalSince1970: TimeInterval(asset.modifiedUnix)),
+                        resourceTypes: types
+                    )
+                    switch AppleSafeSpaceManager.resolveEditIDs(
+                        bareID: id,
+                        ids: mappedIDs,
+                        snapshot: snap,
+                        editHashHandler: editHashHandler,
+                        recordedHashHandler: recordedHashHandler
+                    ) {
+                    case .keep(let resolved):
+                        requiredIDs = resolved
+                    case .keepAsset:
+                        return
+                    }
+                } else {
+                    requiredIDs = mappedIDs
+                }
+                guard requiredIDs.allSatisfy({ isDone(statusOf($0)) }) else {
+                    return
+                }
+            } else {
+                var primaryStatus = statusOf(id)
+                if asset.hasPairedVideo {
+                    let pvId = AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id)
+                    primaryStatus = GalleryViewModel.combinedBackupStatus(primary: primaryStatus, alternate: statusOf(pvId))
+                }
+                let backupStatus = GalleryViewModel.effectiveBackupStatus(
+                    id: id,
+                    hasAlternatePhoto: asset.hasAlternatePhoto,
+                    hasEdit: asset.hasEdit,
+                    primaryStatus: primaryStatus,
+                    allStatuses: allStatuses
+                )
+                guard isDone(backupStatus) else { return }
 
-            if isBackedUp {
-                // Never mark an item verified here: only an explicit server verdict does.
-                backedUp.append(SafeSpaceCandidate(
-                    localId: id,
-                    sizeBytes: asset.sizeBytes,
-                    isVerified: false,
-                    creationDate: asset.creationDate,
-                    isVideo: asset.isVideo,
-                    duration: asset.duration,
-                    filename: asset.filename
-                ))
-                let requiredIDs: [String]
                 if let explicitIDs = asset.resourceIDs, !explicitIDs.isEmpty {
                     requiredIDs = explicitIDs
                 } else {
@@ -501,12 +539,23 @@ public struct SafeSpaceView: View {
                     }
                     requiredIDs = ids
                 }
-                requiredIDsByAsset[id] = requiredIDs
-                // PhotoKit has no public size key for the core's baseline, so pass 0.
-                // Send every resource ID because deleting the PHAsset removes all of them.
-                for reqID in requiredIDs {
-                    states.append((localId: reqID, sizeBytes: 0, modifiedUnix: asset.modifiedUnix))
-                }
+            }
+
+            // Never mark an item verified here: only an explicit server verdict does.
+            backedUp.append(SafeSpaceCandidate(
+                localId: id,
+                sizeBytes: asset.sizeBytes,
+                isVerified: false,
+                creationDate: asset.creationDate,
+                isVideo: asset.isVideo,
+                duration: asset.duration,
+                filename: asset.filename
+            ))
+            requiredIDsByAsset[id] = requiredIDs
+            // PhotoKit has no public size key for the core's baseline, so pass 0.
+            // Send every resource ID because deleting the PHAsset removes all of them.
+            for reqID in requiredIDs {
+                states.append((localId: reqID, sizeBytes: 0, modifiedUnix: asset.modifiedUnix))
             }
         }
 
@@ -520,14 +569,17 @@ public struct SafeSpaceView: View {
                 let id = asset.localIdentifier
                 let resources = PHAssetResource.assetResources(for: asset)
                 let types = resources.map(\.type)
+                guard !types.isEmpty,
+                      let snapshot = ReclaimAssetSnapshot(asset: asset, resourceTypes: types) else {
+                    return
+                }
                 let hasPairedVideo = types.contains(.pairedVideo) || asset.mediaSubtypes.contains(.photoLive)
                 let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
                 let hasEdit = AssetResourcePlan.editIndex(of: types) != nil
-                let resourceIDs = AssetResourcePlan.localIDs(assetID: id, types: types)
                 let primary = AssetResourcePlan.primaryIndex(of: types).flatMap { resources.indices.contains($0) ? resources[$0] : nil }
                     ?? resources.first
                 let sizeBytes = Self.resourceFileSize(of: resources)
-                let modifiedUnix = (asset.modificationDate ?? asset.creationDate).map { Int64($0.timeIntervalSince1970) } ?? 0
+                let modifiedUnix = Int64(snapshot.modifiedAt.timeIntervalSince1970)
                 processAsset(MockCandidateAsset(
                     id: id,
                     estimatedSize: sizeBytes,
@@ -539,7 +591,8 @@ public struct SafeSpaceView: View {
                     isVideo: asset.mediaType == .video,
                     duration: asset.duration,
                     filename: primary?.originalFilename ?? "",
-                    resourceIDs: resourceIDs
+                    resourceTypes: types,
+                    snapshot: snapshot
                 ))
             }
         }
