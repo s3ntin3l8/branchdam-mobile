@@ -681,6 +681,78 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertEqual(GalleryViewModel.stepMonth(from: 4, direction: 1, in: multiYear), 4)
     }
 
+    func testScrubberIndexForY() {
+        XCTAssertEqual(GalleryDateScrubber.index(forY: 0, height: 400, count: 5), 0)
+        XCTAssertEqual(GalleryDateScrubber.index(forY: 200, height: 400, count: 5), 2)
+        XCTAssertEqual(GalleryDateScrubber.index(forY: 400, height: 400, count: 5), 4)
+        XCTAssertEqual(GalleryDateScrubber.index(forY: -20, height: 400, count: 5), 0)
+        XCTAssertEqual(GalleryDateScrubber.index(forY: 500, height: 400, count: 5), 4)
+        XCTAssertEqual(GalleryDateScrubber.index(forY: 100, height: 0, count: 5), 0)
+        XCTAssertEqual(GalleryDateScrubber.index(forY: 100, height: -50, count: 5), 0)
+        XCTAssertEqual(GalleryDateScrubber.index(forY: 200, height: 400, count: 1), 0)
+        XCTAssertEqual(GalleryDateScrubber.index(forY: 200, height: 400, count: 0), 0)
+    }
+
+    func testScrubberYearTicksMarkFirstSectionOfEachYear() {
+        let sections = [
+            GallerySection(id: "d-2026-10-02", title: "Oct 2", monthLabel: "October 2026", year: 2026, items: []),
+            GallerySection(id: "d-2026-08-01", title: "Aug 1", monthLabel: "August 2026", year: 2026, items: []),
+            GallerySection(id: "d-2025-12-31", title: "Dec 31, 2025", monthLabel: "December 2025", year: 2025, items: []),
+            GallerySection(id: "d-2025-01-01", title: "Jan 1, 2025", monthLabel: "January 2025", year: 2025, items: []),
+            GallerySection(id: "d-2024-06-15", title: "Jun 15, 2024", monthLabel: "June 2024", year: 2024, items: []),
+            GallerySection(id: "unknown", title: "Unknown date", monthLabel: "Unknown date", year: nil, items: [])
+        ]
+        let ticks = GalleryDateScrubber.yearTicks(for: sections)
+        XCTAssertEqual(ticks.map(\.year), [2026, 2025, 2024])
+        XCTAssertEqual(ticks[0].fraction, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(ticks[1].fraction, 0.4, accuracy: 0.0001)
+        XCTAssertEqual(ticks[2].fraction, 0.8, accuracy: 0.0001)
+
+        XCTAssertTrue(GalleryDateScrubber.yearTicks(for: Array(sections.prefix(2))).isEmpty)
+        XCTAssertTrue(GalleryDateScrubber.yearTicks(for: [sections[0]]).isEmpty)
+    }
+
+    func testScrubberBubbleLabelReturnsSectionMonthLabel() {
+        let section = GallerySection(
+            id: "d-2026-08-15",
+            title: "Sat, Aug 15",
+            monthLabel: "August 2026",
+            year: 2026,
+            items: []
+        )
+        XCTAssertEqual(GalleryDateScrubber.bubbleLabel(for: section), "August 2026")
+    }
+
+    func testFirstVisibleSectionIndexFromHeaderGeometry() {
+        let sections = [
+            GallerySection(id: "s0", title: "Today", monthLabel: "October 2026", year: 2026, items: []),
+            GallerySection(id: "s1", title: "Yesterday", monthLabel: "October 2026", year: 2026, items: []),
+            GallerySection(id: "s2", title: "Oct 1", monthLabel: "October 2026", year: 2026, items: [])
+        ]
+        XCTAssertNil(GalleryDateScrubber.firstVisibleSectionIndex(headerMinYs: [:], sections: sections))
+        XCTAssertEqual(
+            GalleryDateScrubber.firstVisibleSectionIndex(
+                headerMinYs: ["s0": 0, "s1": 180, "s2": 360],
+                sections: sections
+            ),
+            0
+        )
+        XCTAssertEqual(
+            GalleryDateScrubber.firstVisibleSectionIndex(
+                headerMinYs: ["s0": -20, "s1": 0, "s2": 220],
+                sections: sections
+            ),
+            1
+        )
+        XCTAssertEqual(
+            GalleryDateScrubber.firstVisibleSectionIndex(
+                headerMinYs: ["s1": 120, "s2": 340],
+                sections: sections
+            ),
+            1
+        )
+    }
+
     // MARK: - Server collections
 
     private struct FakeCollectionsCore: ServerCollectionsFetching {

@@ -456,13 +456,11 @@ public struct GalleryView: View {
     @State private var isShowingFilters = false
     @State private var showTrashedUploadPrompt = false
     @State private var showCollectionUploadConfirm = false
-    @State private var isScrubberVisible = false
     @State private var isDraggingScrubber = false
-    @State private var scrubberFraction: CGFloat = 0
     @State private var activeSectionIndex = 0
-    @State private var scrollViewportHeight: CGFloat = 0
+    @State private var scrollActivityToken = 0
     @State private var lastScrollOffset: CGFloat? = nil
-    @State private var scrubberHideTask: Task<Void, Never>? = nil
+    @State private var hasHeaderGeometry = false
 
     public init() {}
 
@@ -724,85 +722,88 @@ public struct GalleryView: View {
             }
         } else {
             ScrollViewReader { proxy in
-                ZStack(alignment: .trailing) {
-                    ScrollView {
-                        LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: 110), spacing: 2)],
-                            spacing: 2,
-                            pinnedViews: [.sectionHeaders]
-                        ) {
-                            ForEach(viewModel.sections) { section in
-                                Section {
-                                    ForEach(section.items) { item in
-                                        if viewModel.isSelectionMode {
-                                            Button {
-                                                viewModel.toggleSelection(id: item.id)
-                                            } label: {
-                                                galleryCardContent(for: item)
-                                            }
-                                        } else if item.hasResourceMetadata {
-                                            NavigationLink(value: item.id) {
-                                                galleryCardContent(for: item)
-                                            }
-                                        } else {
+                ScrollView {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 110), spacing: 2)],
+                        spacing: 2,
+                        pinnedViews: [.sectionHeaders]
+                    ) {
+                        ForEach(viewModel.sections) { section in
+                            Section {
+                                ForEach(section.items) { item in
+                                    if viewModel.isSelectionMode {
+                                        Button {
+                                            viewModel.toggleSelection(id: item.id)
+                                        } label: {
                                             galleryCardContent(for: item)
                                         }
+                                    } else if item.hasResourceMetadata {
+                                        NavigationLink(value: item.id) {
+                                            galleryCardContent(for: item)
+                                        }
+                                    } else {
+                                        galleryCardContent(for: item)
                                     }
-                                } header: {
-                                    sectionHeader(section)
                                 }
+                            } header: {
+                                sectionHeader(section)
                             }
                         }
-                        .padding(.horizontal, 2)
-                        .background(
-                            GeometryReader { contentProxy in
-                                Color.clear.preference(
-                                    key: GalleryScrollMetricsKey.self,
-                                    value: GalleryScrollMetrics(
-                                        offset: contentProxy.frame(in: .named("galleryScroll")).minY,
-                                        contentHeight: contentProxy.size.height
-                                    )
-                                )
-                            }
-                        )
                     }
-                    .coordinateSpace(name: "galleryScroll")
+                    .padding(.horizontal, 2)
                     .background(
-                        GeometryReader { viewportProxy in
+                        GeometryReader { contentProxy in
                             Color.clear.preference(
-                                key: GalleryViewportHeightKey.self,
-                                value: viewportProxy.size.height
+                                key: GalleryScrollMetricsKey.self,
+                                value: GalleryScrollMetrics(
+                                    offset: contentProxy.frame(in: .named("galleryScroll")).minY,
+                                    contentHeight: contentProxy.size.height
+                                )
                             )
                         }
                     )
-                    .onPreferenceChange(GalleryViewportHeightKey.self) { height in
-                        scrollViewportHeight = height
+                }
+                .coordinateSpace(name: "galleryScroll")
+                .onPreferenceChange(GallerySectionHeaderMinYKey.self) { headerMinYs in
+                    guard !isDraggingScrubber else { return }
+                    if let index = GalleryDateScrubber.firstVisibleSectionIndex(
+                        headerMinYs: headerMinYs,
+                        sections: viewModel.sections
+                    ) {
+                        hasHeaderGeometry = true
+                        activeSectionIndex = index
                     }
-                    .onPreferenceChange(GalleryScrollMetricsKey.self) { metrics in
-                        guard !isDraggingScrubber else { return }
-                        if let last = lastScrollOffset, abs(metrics.offset - last) > 0.5 {
-                            let scrollable = max(metrics.contentHeight - scrollViewportHeight, 1)
-                            let fraction = min(max(-metrics.offset / scrollable, 0), 1)
-                            scrubberFraction = fraction
+                }
+                .onPreferenceChange(GalleryScrollMetricsKey.self) { metrics in
+                    guard !isDraggingScrubber else { return }
+                    if let last = lastScrollOffset, abs(metrics.offset - last) > 0.5 {
+                        if !hasHeaderGeometry && metrics.contentHeight > 0 {
+                            let fraction = min(max(-metrics.offset / metrics.contentHeight, 0), 1)
                             activeSectionIndex = GalleryViewModel.sectionIndex(
                                 forFraction: fraction,
                                 count: viewModel.sections.count
                             )
-                            isScrubberVisible = true
-                            scheduleScrubberHide()
                         }
-                        lastScrollOffset = metrics.offset
+                        scrollActivityToken &+= 1
                     }
-
-                    if viewModel.sections.count > 1 {
-                        dateScrubber(proxy: proxy, sections: viewModel.sections)
+                    lastScrollOffset = metrics.offset
+                }
+                .overlay(alignment: .trailing) {
+                    GalleryDateScrubber(
+                        sections: viewModel.sections,
+                        activeSectionIndex: $activeSectionIndex,
+                        isDragging: $isDraggingScrubber,
+                        scrollActivityToken: scrollActivityToken
+                    ) { section in
+                        var transaction = Transaction()
+                        transaction.disablesAnimations = true
+                        withTransaction(transaction) {
+                            proxy.scrollTo(section.id, anchor: .top)
+                        }
                     }
                 }
             }
             .onDisappear {
-                scrubberHideTask?.cancel()
-                scrubberHideTask = nil
-                isScrubberVisible = false
                 isDraggingScrubber = false
             }
         }
@@ -830,6 +831,14 @@ public struct GalleryView: View {
             }
         }
         .background(.bar)
+        .background(
+            GeometryReader { headerProxy in
+                Color.clear.preference(
+                    key: GallerySectionHeaderMinYKey.self,
+                    value: [section.id: headerProxy.frame(in: .named("galleryScroll")).minY]
+                )
+            }
+        )
         .id(section.id)
     }
 
@@ -878,109 +887,6 @@ public struct GalleryView: View {
         switch state {
         case .all: return "Deselects all items in this group"
         case .none, .partial: return "Selects all items in this group"
-        }
-    }
-
-    private func dateScrubber(proxy: ScrollViewProxy, sections: [GallerySection]) -> some View {
-        let clampedIndex = min(max(activeSectionIndex, 0), sections.count - 1)
-        let activeLabel = sections[clampedIndex].monthLabel
-        let yearMarks = GalleryViewModel.yearMarks(for: sections)
-
-        return GeometryReader { geo in
-            let trackHeight = max(geo.size.height - 32, 1)
-            let thumbY = 16 + min(max(scrubberFraction, 0), 1) * trackHeight
-
-            ZStack(alignment: .trailing) {
-                ForEach(yearMarks, id: \.year) { mark in
-                    let markY = 16 + mark.fraction * trackHeight
-                    HStack(spacing: 4) {
-                        Text(String(mark.year))
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundColor(.secondary)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(.thinMaterial, in: Capsule())
-                        Rectangle()
-                            .fill(Color.secondary.opacity(0.6))
-                            .frame(width: 6, height: 1)
-                    }
-                    .position(x: geo.size.width - 34, y: markY)
-                }
-
-                if isDraggingScrubber {
-                    Text(activeLabel)
-                        .font(.caption.bold())
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(.ultraThickMaterial, in: Capsule())
-                        .shadow(radius: 3)
-                        .fixedSize()
-                        .position(x: geo.size.width - 108, y: thumbY)
-                }
-
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(Color.secondary.opacity(0.25))
-                    .frame(width: 4, height: trackHeight)
-                    .position(x: geo.size.width - 10, y: 16 + trackHeight / 2)
-
-                Capsule()
-                    .fill(Color.accentColor)
-                    .frame(width: 8, height: 32)
-                    .position(x: geo.size.width - 10, y: thumbY)
-            }
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        scrubberHideTask?.cancel()
-                        isScrubberVisible = true
-                        isDraggingScrubber = true
-                        let fraction = min(max((value.location.y - 16) / trackHeight, 0), 1)
-                        scrubberFraction = fraction
-                        let index = GalleryViewModel.sectionIndex(forFraction: fraction, count: sections.count)
-                        activeSectionIndex = index
-                        var transaction = Transaction()
-                        transaction.disablesAnimations = true
-                        withTransaction(transaction) {
-                            proxy.scrollTo(sections[index].id, anchor: .top)
-                        }
-                    }
-                    .onEnded { _ in
-                        isDraggingScrubber = false
-                        scheduleScrubberHide()
-                    }
-            )
-            .opacity(isScrubberVisible || isDraggingScrubber ? 1 : 0)
-            .allowsHitTesting(isScrubberVisible || isDraggingScrubber)
-            .animation(.easeInOut(duration: 0.2), value: isScrubberVisible || isDraggingScrubber)
-        }
-        .frame(width: 44)
-        .padding(.vertical, 8)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Date scrubber")
-        .accessibilityValue(activeLabel)
-        .accessibilityAdjustableAction { direction in
-            let delta = direction == .increment ? 1 : -1
-            let target = GalleryViewModel.stepMonth(from: clampedIndex, direction: delta, in: sections)
-            guard target != clampedIndex else { return }
-            activeSectionIndex = target
-            scrubberFraction = sections.count > 1 ? CGFloat(target) / CGFloat(sections.count - 1) : 0
-            isScrubberVisible = true
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                proxy.scrollTo(sections[target].id, anchor: .top)
-            }
-            scheduleScrubberHide()
-        }
-    }
-
-    private func scheduleScrubberHide() {
-        scrubberHideTask?.cancel()
-        scrubberHideTask = Task {
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            guard !Task.isCancelled else { return }
-            isScrubberVisible = false
         }
     }
 
@@ -1075,10 +981,10 @@ private struct GalleryScrollMetricsKey: PreferenceKey {
     }
 }
 
-private struct GalleryViewportHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
+private struct GallerySectionHeaderMinYKey: PreferenceKey {
+    static let defaultValue: [String: CGFloat] = [:]
+    static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }
 
