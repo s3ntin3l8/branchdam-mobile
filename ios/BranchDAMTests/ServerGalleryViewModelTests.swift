@@ -266,17 +266,35 @@ private final class FakeServerAssetSaving: ServerAssetSaving, @unchecked Sendabl
     var downloadCalls = 0
     var progress: ServerDownloadProgress?
     var onDownload: (@Sendable (String) throws -> Void)?
+    var gatedDownload = false
+    private var downloadWaiters = [CheckedContinuation<Void, Error>]()
 
     func snapshotEvents() -> [String] { lock.withLock { events } }
     func hasPendingImport(_ id: String) -> Bool { lock.withLock { pendingImports.contains(id) } }
     func didCancel() -> Bool { lock.withLock { cancelCalled } }
     func totalDownloads() -> Int { lock.withLock { downloadCalls } }
+    func waitingDownloadCount() -> Int { lock.withLock { downloadWaiters.count } }
+    func setRecordError(_ error: Error?) { lock.withLock { recordError = error } }
+    func setProgress(_ value: ServerDownloadProgress?) { lock.withLock { progress = value } }
+
+    func releaseDownload(_ index: Int = 0, with result: Result<Void, Error>) {
+        let waiter: CheckedContinuation<Void, Error> = lock.withLock {
+            downloadWaiters[index]
+        }
+        waiter.resume(with: result)
+    }
 
     func downloadServerAsset(nodeUuid: String, expectedBlake3: String, destPath: String) async throws {
-        let (err, handler) = lock.withLock {
+        let (isGated, err, handler) = lock.withLock {
             downloadCalls += 1
             events.append("download:\(nodeUuid)")
-            return (downloadError, onDownload)
+            return (gatedDownload, downloadError, onDownload)
+        }
+        if isGated {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                lock.withLock { downloadWaiters.append(cont) }
+            }
+            lock.withLock { events.append("downloadFinished:\(nodeUuid)") }
         }
         if let err { throw err }
         if let handler {
@@ -534,5 +552,189 @@ final class ServerAssetSaveViewModelTests: XCTestCase {
         viewModel.cancel()
         XCTAssertTrue(fake.didCancel())
         XCTAssertEqual(viewModel.state, .cancelled)
+    }
+
+    func testFailedRecordAfterCreateDeletesPendingAndRetriesWithoutDuplicateAsset() async {
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func next() -> Int { lock.withLock { value += 1; return value } }
+            func get() -> Int { lock.withLock { value } }
+        }
+        let item = makeItem()
+        let fake = FakeServerAssetSaving()
+        fake.setRecordError(ServerAssetsEngineNotReady())
+        let createdID = "CREATED-ONCE-ID"
+        let createCount = Counter()
+        let baselineUnix: Int64 = 1_700_000_789
+        let eventLock = NSLock()
+
+        let photoSaver = ServerAssetPhotoSaver(
+            authorizationStatus: { .authorized },
+            createAsset: { _, _, _, _, completion in
+                _ = createCount.next()
+                eventLock.withLock {
+                    fake.pendingImports.insert(createdID)
+                    fake.events.append("create:\(createdID)")
+                }
+                completion(.success(createdID))
+            },
+            fetchModifiedUnix: { _ in baselineUnix }
+        )
+
+        let viewModel = ServerAssetSaveViewModel(
+            saving: fake,
+            photoSaver: photoSaver,
+            cacheDirectory: cacheDir,
+            isOnCellular: { false },
+            allowMobileData: { false }
+        )
+
+        viewModel.requestSave(item: item)
+        await viewModel.saveTask?.value
+
+        if case .failed = viewModel.state {
+            // expected
+        } else {
+            XCTFail("Expected .failed state, got \(viewModel.state)")
+        }
+        XCTAssertEqual(createCount.get(), 1)
+        XCTAssertFalse(fake.hasPendingImport(createdID))
+        let cacheURL = ServerAssetSaveViewModel.downloadCacheURL(nodeUuid: item.nodeUuid, baseDirectory: cacheDir)!
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cacheURL.path))
+        XCTAssertEqual(fake.snapshotEvents(), [
+            "download:\(item.nodeUuid)",
+            "create:\(createdID)",
+            "record:\(createdID):0:0",
+            "deletePending:\(createdID)",
+        ])
+
+        // Retry after recording failure resumes at record without re-downloading
+        // or calling createAsset again.
+        fake.setRecordError(nil)
+        viewModel.requestSave(item: item)
+        await viewModel.saveTask?.value
+
+        XCTAssertEqual(viewModel.state, .saved(localID: createdID))
+        XCTAssertEqual(fake.totalDownloads(), 1)
+        XCTAssertEqual(createCount.get(), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cacheURL.path))
+        XCTAssertEqual(fake.snapshotEvents(), [
+            "download:\(item.nodeUuid)",
+            "create:\(createdID)",
+            "record:\(createdID):0:0",
+            "deletePending:\(createdID)",
+            "record:\(createdID):0:0",
+            "deletePending:\(createdID)",
+            "record:\(createdID):0:\(baselineUnix)",
+        ])
+    }
+
+    func testCancelInFlightDownloadSetsCancelledAndSkipsCreateAndRecord() async {
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func increment() { lock.withLock { value += 1 } }
+            func get() -> Int { lock.withLock { value } }
+        }
+        let item = makeItem()
+        let fake = FakeServerAssetSaving()
+        fake.gatedDownload = true
+        fake.setProgress(ServerDownloadProgress(nodeUuid: item.nodeUuid, bytes: 5, total: 10))
+        let createCount = Counter()
+
+        let photoSaver = ServerAssetPhotoSaver(
+            authorizationStatus: { .authorized },
+            createAsset: { _, _, _, _, completion in
+                createCount.increment()
+                completion(.success("SHOULD-NOT-CREATE"))
+            },
+            fetchModifiedUnix: { _ in 0 }
+        )
+
+        let viewModel = ServerAssetSaveViewModel(
+            saving: fake,
+            photoSaver: photoSaver,
+            cacheDirectory: cacheDir,
+            isOnCellular: { false },
+            allowMobileData: { false }
+        )
+
+        viewModel.requestSave(item: item)
+        let inFlight = viewModel.saveTask
+        for _ in 0..<500 where fake.waitingDownloadCount() < 1 {
+            await Task.yield()
+        }
+        XCTAssertEqual(fake.waitingDownloadCount(), 1)
+
+        viewModel.cancel()
+        XCTAssertTrue(fake.didCancel())
+        XCTAssertEqual(viewModel.state, .cancelled)
+
+        // Even if the unwinding download finishes with success, generation check
+        // drops it and nothing is created or recorded.
+        fake.releaseDownload(0, with: .success(()))
+        await inFlight?.value
+
+        XCTAssertEqual(viewModel.state, .cancelled)
+        XCTAssertEqual(createCount.get(), 0)
+        XCTAssertEqual(fake.snapshotEvents(), [
+            "download:\(item.nodeUuid)",
+            "cancel",
+            "downloadFinished:\(item.nodeUuid)",
+        ])
+    }
+
+    func testCancelThenImmediateRetryWaitsForPreviousDownloadToFinish() async {
+        let item = makeItem()
+        let fake = FakeServerAssetSaving()
+        fake.gatedDownload = true
+        let createdID = "RETRY-AFTER-CANCEL-ID"
+
+        let photoSaver = ServerAssetPhotoSaver(
+            authorizationStatus: { .authorized },
+            createAsset: { _, _, _, _, completion in
+                completion(.success(createdID))
+            },
+            fetchModifiedUnix: { _ in 1_700_000_999 }
+        )
+
+        let viewModel = ServerAssetSaveViewModel(
+            saving: fake,
+            photoSaver: photoSaver,
+            cacheDirectory: cacheDir,
+            isOnCellular: { false },
+            allowMobileData: { false }
+        )
+
+        viewModel.requestSave(item: item)
+        for _ in 0..<500 where fake.waitingDownloadCount() < 1 {
+            await Task.yield()
+        }
+        XCTAssertEqual(fake.totalDownloads(), 1)
+
+        viewModel.cancel()
+        viewModel.requestSave(item: item)
+        let retryTask = viewModel.saveTask
+
+        // Give the retry task a chance to run; it must wait for the first
+        // download to unwind before starting the second one.
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(fake.totalDownloads(), 1)
+
+        fake.releaseDownload(0, with: .failure(NSError(
+            domain: "Branchdam",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "branchdam: \(CoreErrorCodes.contextCanceled): cancelled"]
+        )))
+        for _ in 0..<500 where fake.waitingDownloadCount() < 2 {
+            await Task.yield()
+        }
+        XCTAssertEqual(fake.totalDownloads(), 2)
+
+        fake.releaseDownload(1, with: .success(()))
+        await retryTask?.value
+
+        XCTAssertEqual(viewModel.state, .saved(localID: createdID))
     }
 }

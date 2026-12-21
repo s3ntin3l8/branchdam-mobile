@@ -173,6 +173,10 @@ final class ServerAssetSaveViewModel: ObservableObject {
     private let isOnCellular: @Sendable () -> Bool
     private let allowMobileData: @Sendable () -> Bool
     private(set) var saveTask: Task<Void, Never>?
+    private var previousSaveTask: Task<Void, Never>?
+    private var progressTask: Task<Void, Never>?
+    private var generation = 0
+    private var createdAsset: (nodeUuid: String, localID: String)?
 
     init(
         saving: ServerAssetSaving = BranchDamCoreBridge.shared,
@@ -236,14 +240,27 @@ final class ServerAssetSaveViewModel: ObservableObject {
     }
 
     func cancel() {
+        generation += 1
+        progressTask?.cancel()
+        progressTask = nil
         saving.cancelServerDownload()
-        saveTask?.cancel()
+        if let running = saveTask {
+            previousSaveTask = running
+            running.cancel()
+        }
         saveTask = nil
         state = .cancelled
     }
 
     func startSave(item: ServerAssetItem) {
-        saveTask?.cancel()
+        progressTask?.cancel()
+        progressTask = nil
+        let priorTask = saveTask ?? previousSaveTask
+        priorTask?.cancel()
+        previousSaveTask = nil
+        generation += 1
+        let mine = generation
+
         guard let destURL = Self.downloadCacheURL(nodeUuid: item.nodeUuid, baseDirectory: cacheDirectory) else {
             state = .failed(String(localized: "Couldn't save this asset to your iPhone."))
             return
@@ -257,63 +274,89 @@ final class ServerAssetSaveViewModel: ObservableObject {
             : nil
         let saving = self.saving
         let photoSaver = self.photoSaver
+        let existingLocalID = createdAsset?.nodeUuid == nodeUuid ? createdAsset?.localID : nil
 
-        state = .downloading(bytes: 0, total: item.sizeBytes)
+        state = existingLocalID != nil ? .saving : .downloading(bytes: 0, total: item.sizeBytes)
         saveTask = Task { [weak self] in
-            let dir = destURL.deletingLastPathComponent()
-            do {
-                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            } catch {
-                self?.state = .failed(Self.message(for: error))
-                return
+            if let priorTask {
+                await priorTask.value
             }
+            guard let self, mine == self.generation, !Task.isCancelled else { return }
 
-            let progressTask = Task { [weak self] in
-                while !Task.isCancelled {
-                    if let progress = saving.serverDownloadProgress(),
-                       progress.nodeUuid == nodeUuid {
-                        self?.state = .downloading(bytes: progress.bytes, total: progress.total)
-                    }
-                    try? await Task.sleep(nanoseconds: 200_000_000)
-                }
-            }
-            defer { progressTask.cancel() }
-
-            if !Self.isDownloadedFilePresent(at: destURL) {
+            let localID: String
+            if let existingLocalID {
+                localID = existingLocalID
+            } else {
+                let dir = destURL.deletingLastPathComponent()
                 do {
-                    try await saving.downloadServerAsset(
-                        nodeUuid: nodeUuid,
-                        expectedBlake3: expectedBlake3,
-                        destPath: destURL.path
-                    )
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 } catch {
-                    progressTask.cancel()
-                    if Task.isCancelled || coreErrorCode(error.localizedDescription) == CoreErrorCodes.contextCanceled {
-                        self?.state = .cancelled
-                    } else {
-                        self?.state = .failed(Self.message(for: error))
+                    if mine == self.generation {
+                        self.state = .failed(Self.message(for: error))
                     }
                     return
                 }
-            }
-            progressTask.cancel()
-            guard !Task.isCancelled else {
-                self?.state = .cancelled
-                return
-            }
 
-            self?.state = .saving
-            let localID: String
-            do {
-                localID = try await withCheckedThrowingContinuation { continuation in
-                    photoSaver.createAsset(destURL, resourceType, filename, creationDate) { result in
-                        continuation.resume(with: result)
+                let localProgressTask = Task { [weak self] in
+                    while !Task.isCancelled {
+                        if let progress = saving.serverDownloadProgress(),
+                           progress.nodeUuid == nodeUuid {
+                            guard let self, mine == self.generation else { return }
+                            self.state = .downloading(bytes: progress.bytes, total: progress.total)
+                        }
+                        try? await Task.sleep(nanoseconds: 200_000_000)
                     }
                 }
-            } catch {
-                // Keep the cache file for retry and record nothing in queue.db.
-                self?.state = .failed(Self.message(for: error))
-                return
+                self.progressTask = localProgressTask
+                defer {
+                    localProgressTask.cancel()
+                    if mine == self.generation {
+                        self.progressTask = nil
+                    }
+                }
+
+                if !Self.isDownloadedFilePresent(at: destURL) {
+                    do {
+                        try await saving.downloadServerAsset(
+                            nodeUuid: nodeUuid,
+                            expectedBlake3: expectedBlake3,
+                            destPath: destURL.path
+                        )
+                    } catch {
+                        localProgressTask.cancel()
+                        guard mine == self.generation else { return }
+                        if Task.isCancelled || coreErrorCode(error.localizedDescription) == CoreErrorCodes.contextCanceled {
+                            self.state = .cancelled
+                        } else {
+                            self.state = .failed(Self.message(for: error))
+                        }
+                        return
+                    }
+                }
+                localProgressTask.cancel()
+                guard mine == self.generation, !Task.isCancelled else {
+                    if mine == self.generation {
+                        self.state = .cancelled
+                    }
+                    return
+                }
+
+                self.state = .saving
+                do {
+                    localID = try await withCheckedThrowingContinuation { continuation in
+                        photoSaver.createAsset(destURL, resourceType, filename, creationDate) { result in
+                            continuation.resume(with: result)
+                        }
+                    }
+                } catch {
+                    guard mine == self.generation else { return }
+                    // Keep the cache file for retry and record nothing in queue.db.
+                    self.state = .failed(Self.message(for: error))
+                    return
+                }
+                // Remember the created PHAsset so a retry after a recording
+                // failure resumes recording instead of creating a duplicate.
+                self.createdAsset = (nodeUuid: nodeUuid, localID: localID)
             }
 
             do {
@@ -325,13 +368,18 @@ final class ServerAssetSaveViewModel: ObservableObject {
                     photoSaver: photoSaver
                 )
             } catch {
-                // Keep the cache file if recording failed.
-                self?.state = .failed(Self.message(for: error))
+                guard mine == self.generation else { return }
+                // Keep the cache file and createdAsset so retry finishes recording.
+                self.state = .failed(Self.message(for: error))
                 return
             }
 
+            if self.createdAsset?.nodeUuid == nodeUuid && self.createdAsset?.localID == localID {
+                self.createdAsset = nil
+            }
             try? FileManager.default.removeItem(at: destURL)
-            self?.state = .saved(localID: localID)
+            guard mine == self.generation else { return }
+            self.state = .saved(localID: localID)
         }
     }
 
@@ -379,6 +427,7 @@ final class ServerAssetSaveViewModel: ObservableObject {
                     )
                     continuation.resume()
                 } catch {
+                    _ = saving.deletePendingImport(localID: localID)
                     continuation.resume(throwing: error)
                 }
             }
