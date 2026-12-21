@@ -5,7 +5,6 @@
     "android/app/src/test/java/com/branchdam/mobile/GalleryViewModelTest.kt": 1828,
     "core/client/client_test.go": 1250,
     "core/engine/engine_test.go": 1335,
-    "ios/BranchDAM/Core/BranchDamCoreBridge.swift": 1324,
     "ios/BranchDAM/UI/GalleryView.swift": 1848
   }
 }
