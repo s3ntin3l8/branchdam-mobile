@@ -195,6 +195,10 @@ object UploadStaging {
     /**
      * Per-pass staging budget tracker: reads [stagedBytes] and [usableStagingSpaceBytes]
      * once at the start of a scan pass and updates the totals locally as copies are staged.
+     *
+     * All operations are synchronized so concurrent staging tasks cannot oversubscribe
+     * the budget. Use [tryReserve] before starting a copy and [releaseReservation] if
+     * the copy or enqueue fails.
      */
     internal class PassBudget(
         private val context: Context,
@@ -202,20 +206,36 @@ object UploadStaging {
         private var currentStagedBytes: Long,
         private var usableSpaceBytes: Long,
     ) {
-        fun hasRoom(itemSizeBytes: Long): Boolean =
-            usesDataPath || hasStagingBudget(itemSizeBytes, currentStagedBytes, usableSpaceBytes)
+        private val lock = Any()
 
-        fun recordStaged(itemSizeBytes: Long) {
-            if (usesDataPath) return
-            currentStagedBytes += itemSizeBytes
-            usableSpaceBytes = (usableSpaceBytes - itemSizeBytes).coerceAtLeast(0L)
+        /**
+         * Atomically checks whether [itemSizeBytes] fits in the staging budget
+         * and reserves it before the copy starts. Returns true if reserved.
+         */
+        fun tryReserve(itemSizeBytes: Long): Boolean = synchronized(lock) {
+            if (usesDataPath) return@synchronized true
+            if (!hasStagingBudget(itemSizeBytes, currentStagedBytes, usableSpaceBytes)) {
+                return@synchronized false
+            }
+            if (itemSizeBytes > 0L) {
+                currentStagedBytes += itemSizeBytes
+                usableSpaceBytes = (usableSpaceBytes - itemSizeBytes).coerceAtLeast(0L)
+            }
+            true
         }
 
-        fun refreshAndCheckRoom(itemSizeBytes: Long): Boolean {
-            if (usesDataPath) return true
+        /** Releases bytes previously reserved by [tryReserve] when staging did not complete. */
+        fun releaseReservation(itemSizeBytes: Long) = synchronized(lock) {
+            if (usesDataPath || itemSizeBytes <= 0L) return@synchronized
+            currentStagedBytes = (currentStagedBytes - itemSizeBytes).coerceAtLeast(0L)
+            usableSpaceBytes += itemSizeBytes
+        }
+
+        fun refreshAndCheckRoom(itemSizeBytes: Long): Boolean = synchronized(lock) {
+            if (usesDataPath) return@synchronized true
             currentStagedBytes = stagedBytes(context)
             usableSpaceBytes = usableStagingSpaceBytes(context)
-            return hasStagingBudget(itemSizeBytes, currentStagedBytes, usableSpaceBytes)
+            hasStagingBudget(itemSizeBytes, currentStagedBytes, usableSpaceBytes)
         }
     }
 

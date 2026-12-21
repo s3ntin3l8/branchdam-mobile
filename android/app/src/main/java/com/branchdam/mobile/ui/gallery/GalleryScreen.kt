@@ -161,6 +161,36 @@ fun GalleryScreen(
     var showTrashedUploadDialog by remember { mutableStateOf(false) }
 
     val state = rememberPullToRefreshState()
+    val uploadBatchProgress by viewModel.uploadBatchProgress.collectAsStateWithLifecycle()
+
+    LaunchedEffect(uploadBatchProgress) {
+        val progress = uploadBatchProgress ?: return@LaunchedEffect
+        val message = when {
+            !progress.isDone -> context.resources.getQuantityString(
+                R.plurals.gallery_upload_batch_progress,
+                progress.total,
+                progress.completed,
+                progress.total,
+            )
+            progress.failed > 0 -> context.resources.getQuantityString(
+                R.plurals.gallery_upload_batch_done_with_failures,
+                progress.succeeded,
+                progress.succeeded,
+                progress.failed,
+            )
+            else -> context.resources.getQuantityString(
+                R.plurals.gallery_upload_batch_done,
+                progress.succeeded,
+                progress.succeeded,
+            )
+        }
+        snackbarHostState.currentSnackbarData?.dismiss()
+        val duration = if (progress.isDone) SnackbarDuration.Short else SnackbarDuration.Indefinite
+        snackbarHostState.showSnackbar(message = message, duration = duration)
+        if (progress.isDone) {
+            viewModel.clearUploadBatchProgress()
+        }
+    }
 
     val isSelectionMode = selectedItemIds.isNotEmpty()
 
@@ -253,13 +283,6 @@ fun GalleryScreen(
     }
 
     if (showTrashedUploadDialog) {
-        val enqueued: (Int) -> Unit = { count ->
-            scope.launch {
-                snackbarHostState.showSnackbar(
-                    context.resources.getQuantityString(R.plurals.gallery_enqueued_snackbar, count, count)
-                )
-            }
-        }
         AlertDialog(
             onDismissRequest = { showTrashedUploadDialog = false },
             title = { Text(stringResource(R.string.gallery_trashed_upload_title)) },
@@ -267,13 +290,13 @@ fun GalleryScreen(
             confirmButton = {
                 Button(onClick = {
                     showTrashedUploadDialog = false
-                    viewModel.uploadSelectedItems(context, includeTrashed = true, onComplete = enqueued)
+                    viewModel.uploadSelectedItems(context, includeTrashed = true, onComplete = {})
                 }) { Text(stringResource(R.string.gallery_trashed_upload_confirm)) }
             },
             dismissButton = {
                 OutlinedButton(onClick = {
                     showTrashedUploadDialog = false
-                    viewModel.uploadSelectedItems(context, includeTrashed = false, onComplete = enqueued)
+                    viewModel.uploadSelectedItems(context, includeTrashed = false, onComplete = {})
                 }) { Text(stringResource(R.string.gallery_trashed_upload_skip)) }
             },
         )
@@ -321,13 +344,7 @@ fun GalleryScreen(
             confirmButton = {
                 Button(onClick = {
                     showUploadAllDialog = false
-                    viewModel.uploadCollectionMissing(context) { count ->
-                        scope.launch {
-                            snackbarHostState.showSnackbar(
-                                context.resources.getQuantityString(R.plurals.gallery_enqueued_snackbar, count, count)
-                            )
-                        }
-                    }
+                    viewModel.uploadCollectionMissing(context) {}
                 }) { Text(stringResource(R.string.gallery_collection_upload_all)) }
             },
             dismissButton = {
@@ -385,11 +402,7 @@ fun GalleryScreen(
                                 if (viewModel.selectedTrashedCount() > 0) {
                                     showTrashedUploadDialog = true
                                 } else {
-                                    viewModel.uploadSelectedItems(context) { count ->
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar(context.resources.getQuantityString(R.plurals.gallery_enqueued_snackbar, count, count))
-                                        }
-                                    }
+                                    viewModel.uploadSelectedItems(context) {}
                                 }
                             },
                             modifier = Modifier.padding(end = 8.dp)

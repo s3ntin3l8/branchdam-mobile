@@ -11,6 +11,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
+import com.branchdam.mobile.BranchDamApplication
 import com.branchdam.mobile.BranchDamKeys
 import com.branchdam.mobile.CoreErrorCodes
 import com.branchdam.mobile.EngineHolder
@@ -35,8 +36,12 @@ import com.branchdam.mobile.lineage.MotionPhotoExtractor
 import com.branchdam.mobile.lineage.MotionPhotoIndex
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -202,6 +207,16 @@ data class PendingRemovalItem(
     /** The camera-roll item's content URI. */
     val contentUri: String,
     val fileName: String,
+)
+
+/** Progress of a background Gallery upload-enqueue batch. */
+@Immutable
+data class UploadBatchProgress(
+    val completed: Int,
+    val total: Int,
+    val succeeded: Int,
+    val failed: Int,
+    val isDone: Boolean,
 )
 
 class GalleryViewModel(application: Application) : AndroidViewModel(application) {
@@ -439,6 +454,38 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
      */
     val pendingRemovals: StateFlow<List<PendingRemovalItem>> = _pendingRemovals.asStateFlow()
 
+    private val uploadBatchLock = Any()
+    private var activeUploadBatchId = 0L
+
+    private val _uploadBatchProgress = MutableStateFlow<UploadBatchProgress?>(null)
+    val uploadBatchProgress: StateFlow<UploadBatchProgress?> = _uploadBatchProgress.asStateFlow()
+
+    /** Dismisses a completed upload batch progress message so it is not replayed. */
+    fun clearUploadBatchProgress() {
+        synchronized(uploadBatchLock) {
+            if (_uploadBatchProgress.value?.isDone == true) {
+                _uploadBatchProgress.value = null
+            }
+        }
+    }
+
+    private val fallbackUploadScope: CoroutineScope by lazy {
+        CoroutineScope(SupervisorJob() + ioDispatcher)
+    }
+
+    private val uploadScope: CoroutineScope
+        get() = appScope
+            ?: (getApplication<Application>() as? BranchDamApplication)?.appScope
+            ?: fallbackUploadScope
+
+    private val motionIndex = MotionPhotoIndex(
+        File(application.noBackupFilesDir, MotionPhotoIndex.FILE_NAME),
+    ) { uri -> motionPhotoDetector(application, uri) }
+
+    /** Resolved flags keyed by `uri|modified|size`, so a republished list keeps its badges. */
+    private val motionFlags = ConcurrentHashMap<String, Boolean>()
+    private var motionScanJob: Job? = null
+
     init {
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
         loadItems()
@@ -538,14 +585,6 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             }
         }
     }
-
-    private val motionIndex = MotionPhotoIndex(
-        File(application.noBackupFilesDir, MotionPhotoIndex.FILE_NAME),
-    ) { uri -> motionPhotoDetector(application, uri) }
-
-    /** Resolved flags keyed by `uri|modified|size`, so a republished list keeps its badges. */
-    private val motionFlags = ConcurrentHashMap<String, Boolean>()
-    private var motionScanJob: Job? = null
 
     private fun motionKey(m: MediaItem) = "${m.contentUri}|${m.dateModifiedUnix}|${m.sizeBytes}"
 
@@ -753,26 +792,105 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
-        viewModelScope.launch(ioDispatcher) {
-            val ids = mutableSetOf<Long>()
-            for (item in itemsToUpload) {
-                if (enqueueGalleryItem(context, item, reuploadTrashed && item.isTrashedOnServer)) {
-                    ids.add(item.mediaItem.id)
-                }
+        val appContext = context.applicationContext ?: context
+        val previousStatuses = itemsToUpload.associate { it.mediaItem.id to it.backupStatus }
+        val targetIds = previousStatuses.keys
+        val total = itemsToUpload.size
+
+        clearSelection()
+        _items.update { list ->
+            list.map { item ->
+                if (item.mediaItem.id in targetIds && !item.isOffloaded) {
+                    item.copy(backupStatus = "PENDING")
+                } else item
             }
-            val successCount = ids.size
-            if (successCount > 0) {
-                _items.update { list ->
-                    list.map { item ->
-                        if (item.mediaItem.id in ids && !item.isOffloaded) {
-                            item.copy(backupStatus = "PENDING")
-                        } else item
+        }
+        val batchId = synchronized(uploadBatchLock) {
+            val id = ++activeUploadBatchId
+            _uploadBatchProgress.value = UploadBatchProgress(
+                completed = 0,
+                total = total,
+                succeeded = 0,
+                failed = 0,
+                isDone = false,
+            )
+            id
+        }
+
+        uploadScope.launch(ioDispatcher) {
+            var completed = 0
+            var succeeded = 0
+            var failed = 0
+            val firstSyncTriggered = AtomicBoolean(false)
+
+            coroutineScope {
+                itemsToUpload.map { item ->
+                    async {
+                        uploadEnqueueGate.withPermit {
+                            val reupload = reuploadTrashed && item.isTrashedOnServer
+                            val ok = try {
+                                enqueueItemSuspending?.invoke(appContext, item, reupload)
+                                    ?: enqueueGalleryItem(appContext, item, reupload)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (e: Exception) {
+                                Log.w(TAG, "enqueueGalleryItem failed for ${item.mediaItem.contentUri}", e)
+                                false
+                            }
+
+                            if (ok) {
+                                if (firstSyncTriggered.compareAndSet(false, true)) {
+                                    triggerImmediateSync(appContext)
+                                }
+                            } else {
+                                val prevStatus = previousStatuses[item.mediaItem.id] ?: item.backupStatus
+                                _items.update { list ->
+                                    list.map { cur ->
+                                        if (cur.mediaItem.id == item.mediaItem.id && !cur.isOffloaded) {
+                                            cur.copy(backupStatus = prevStatus)
+                                        } else cur
+                                    }
+                                }
+                            }
+
+                            synchronized(uploadBatchLock) {
+                                if (ok) {
+                                    succeeded++
+                                } else {
+                                    failed++
+                                }
+                                completed++
+                                if (batchId == activeUploadBatchId) {
+                                    _uploadBatchProgress.value = UploadBatchProgress(
+                                        completed = completed,
+                                        total = total,
+                                        succeeded = succeeded,
+                                        failed = failed,
+                                        isDone = false,
+                                    )
+                                }
+                            }
+                        }
                     }
+                }.awaitAll()
+            }
+
+            val (successCount, failCount) = synchronized(uploadBatchLock) { succeeded to failed }
+            if (successCount > 0) {
+                triggerImmediateSync(appContext)
+            }
+            synchronized(uploadBatchLock) {
+                if (batchId == activeUploadBatchId) {
+                    _uploadBatchProgress.value = UploadBatchProgress(
+                        completed = total,
+                        total = total,
+                        succeeded = successCount,
+                        failed = failCount,
+                        isDone = true,
+                    )
                 }
-                SyncScheduler.triggerImmediateSync(context)
             }
             withContext(Dispatchers.Main) {
-                clearSelection()
                 onComplete(successCount)
             }
         }
@@ -791,14 +909,15 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
-        viewModelScope.launch(ioDispatcher) {
+        val appContext = context.applicationContext ?: context
+        uploadScope.launch(ioDispatcher) {
             // The offload lookup is a blocking engine call: keep it off
             // the main thread, on the same dispatcher as the enqueue.
             if (EngineHolder.isMediaOffloaded(mediaItem.contentUri)) {
                 withContext(Dispatchers.Main) { onComplete(false) }
                 return@launch
             }
-            val success = enqueueGalleryItem(context, galleryItem, includeTrashed && galleryItem.isTrashedOnServer)
+            val success = enqueueGalleryItem(appContext, galleryItem, includeTrashed && galleryItem.isTrashedOnServer)
             if (success) {
                 _items.update { list ->
                     list.map { item ->
@@ -807,7 +926,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                         } else item
                     }
                 }
-                SyncScheduler.triggerImmediateSync(context)
+                triggerImmediateSync(appContext)
             }
             withContext(Dispatchers.Main) {
                 onComplete(success)
@@ -1335,6 +1454,17 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
         private const val MOTION_SCAN_CONCURRENCY = 2
         private const val MOTION_PUBLISH_BATCH = 96
+        private const val UPLOAD_ENQUEUE_CONCURRENCY = 3
+        private val uploadEnqueueGate = Semaphore(UPLOAD_ENQUEUE_CONCURRENCY)
+
+        @androidx.annotation.VisibleForTesting
+        internal var appScope: CoroutineScope? = null
+
+        @androidx.annotation.VisibleForTesting
+        internal var triggerImmediateSync: (Context) -> Unit = SyncScheduler::triggerImmediateSync
+
+        @androidx.annotation.VisibleForTesting
+        internal var enqueueItemSuspending: (suspend (Context, GalleryItem, Boolean) -> Boolean)? = null
 
         @androidx.annotation.VisibleForTesting
         internal var motionPhotoDetector: (Context, String) -> Boolean = { ctx, uri ->

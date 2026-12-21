@@ -160,9 +160,17 @@
         <item quantity="one">Deleted %1$d item permanently</item>
         <item quantity="other">Deleted %1$d items permanently</item>
     </plurals>
-    <plurals name="gallery_enqueued_snackbar">
-        <item quantity="one">Enqueued %1$d item for upload</item>
-        <item quantity="other">Enqueued %1$d items for upload</item>
+    <plurals name="gallery_upload_batch_progress">
+        <item quantity="one">Queuing %1$d of %2$d…</item>
+        <item quantity="other">Queuing %1$d of %2$d…</item>
+    </plurals>
+    <plurals name="gallery_upload_batch_done">
+        <item quantity="one">%1$d queued for upload</item>
+        <item quantity="other">%1$d queued for upload</item>
+    </plurals>
+    <plurals name="gallery_upload_batch_done_with_failures">
+        <item quantity="one">%1$d queued, %2$d failed</item>
+        <item quantity="other">%1$d queued, %2$d failed</item>
     </plurals>
 
     <!-- Gallery detail -->

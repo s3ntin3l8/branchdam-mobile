@@ -13,8 +13,17 @@ import com.branchdam.mobile.ui.components.RawPreviewFetcher
 import com.branchdam.mobile.ui.components.ServerThumbnailFetcher
 import com.branchdam.mobile.ui.settings.GalleryFolderPrefs
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 open class BranchDamApplication : Application(), ImageLoaderFactory {
+
+    /**
+     * Application-scoped coroutine scope for work that must outlive any single
+     * screen or ViewModel (such as queuing a Gallery upload selection).
+     */
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
