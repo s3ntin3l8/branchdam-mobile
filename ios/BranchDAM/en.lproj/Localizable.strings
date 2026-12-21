@@ -137,6 +137,10 @@
 "%@ · %lld not backed up from this phone" = "%1$@ · %2$lld not backed up from this phone";
 "Upload %lld items from this collection's dates that are not backed up?" = "Upload %lld items from this collection's dates that are not backed up?";
 "Upload 1 item from this collection's dates that is not backed up?" = "Upload 1 item from this collection's dates that is not backed up?";
+"Queuing %lld of %lld…" = "Queuing %1$lld of %2$lld…";
+"%lld queued for upload" = "%lld queued for upload";
+"%lld queued, %lld failed" = "%1$lld queued, %2$lld failed";
+"Selected items already backed up" = "Selected items already backed up";
 
 /* Gallery detail */
 "Asset Details" = "Asset Details";

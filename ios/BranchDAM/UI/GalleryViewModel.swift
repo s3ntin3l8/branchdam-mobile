@@ -48,7 +48,15 @@ public class GalleryViewModel: ObservableObject {
     private let defaults: UserDefaults
     private let albumSource: GalleryAlbumSource
     private let collectionsFetcher: ServerCollectionsFetching
-    private let importAssets: @Sendable ([PendingImportItem], Set<String>) async -> Int
+    private let importAssets: @Sendable (
+        [PendingImportItem],
+        Set<String>,
+        (@Sendable (_ done: Int, _ total: Int) -> Void)?,
+        (@Sendable () -> Void)?
+    ) async -> Int
+    private let triggerSync: @Sendable () -> Void
+    private let loadMediaStatuses: @Sendable () -> [String: String]?
+    private let loadServerStates: @Sendable () -> [String: String]?
     private var albumTask: Task<Void, Never>?
 
     /// The selected albums that can be read, and their members.
@@ -82,14 +90,36 @@ public class GalleryViewModel: ObservableObject {
         defaults: UserDefaults = .standard,
         albumSource: GalleryAlbumSource = .photoKit,
         collectionsFetcher: ServerCollectionsFetching = BranchDamCoreBridge.shared,
-        importAssets: @escaping @Sendable ([PendingImportItem], Set<String>) async -> Int = { items, forceReupload in
-            await AppleCameraRollImportNotifier.shared.importAssets(items, forceReupload: forceReupload)
+        importAssets: @escaping @Sendable (
+            [PendingImportItem],
+            Set<String>,
+            (@Sendable (_ done: Int, _ total: Int) -> Void)?,
+            (@Sendable () -> Void)?
+        ) async -> Int = { items, forceReupload, progress, onFirstQueued in
+            await AppleCameraRollImportNotifier.shared.importAssets(
+                items,
+                forceReupload: forceReupload,
+                progress: progress,
+                onFirstQueued: onFirstQueued
+            )
+        },
+        triggerSync: @escaping @Sendable () -> Void = {
+            BackgroundSyncManager.shared.triggerImmediateSync()
+        },
+        loadMediaStatuses: @escaping @Sendable () -> [String: String]? = {
+            BranchDamCoreBridge.shared.loadAllMediaStatuses()
+        },
+        loadServerStates: @escaping @Sendable () -> [String: String]? = {
+            BranchDamCoreBridge.shared.loadServerStates()
         }
     ) {
         self.defaults = defaults
         self.albumSource = albumSource
         self.collectionsFetcher = collectionsFetcher
         self.importAssets = importAssets
+        self.triggerSync = triggerSync
+        self.loadMediaStatuses = loadMediaStatuses
+        self.loadServerStates = loadServerStates
         self.grouping = defaults.string(forKey: BranchDamKeys.galleryGrouping.rawValue)
             .flatMap(GalleryGrouping.init(rawValue:)) ?? .day
         self.filters = GalleryFilters.load(from: defaults)
@@ -491,12 +521,28 @@ public class GalleryViewModel: ObservableObject {
     /// Selected items the server trashed (upload asks first).
     var selectedTrashedCount: Int { selectedItems.filter(\.isTrashedOnServer).count }
 
+    nonisolated static func queuingStatusMessage(done: Int, total: Int) -> String {
+        String(localized: "Queuing \(done) of \(total)…")
+    }
+
+    nonisolated static func uploadFinishedMessage(queued: Int, total: Int) -> String {
+        let failed = max(0, total - queued)
+        if queued > 0 && failed > 0 {
+            return String(localized: "\(queued) queued, \(failed) failed")
+        } else if queued > 0 {
+            return String(localized: "\(queued) queued for upload")
+        } else {
+            return String(localized: "Selected items already backed up")
+        }
+    }
+
     /// Uploads the selection. Items trashed on the server are skipped unless
     /// `includeTrashed`; the caller asks the user first.
-    public func batchUpload(includeTrashed: Bool = false) {
+    @discardableResult
+    public func batchUpload(includeTrashed: Bool = false) -> Task<Void, Never>? {
         let targets = Self.uploadTargets(selectedItems, includeTrashed: includeTrashed)
-        guard !targets.isEmpty else { return }
-        enqueueUpload(targets: targets)
+        guard !targets.isEmpty else { return nil }
+        return enqueueUpload(targets: targets)
     }
 
     /// Uploads exactly the items `collectionBanner` counts (in the active
@@ -507,10 +553,89 @@ public class GalleryViewModel: ObservableObject {
         return enqueueUpload(targets: banner.missing)
     }
 
+    private func markItemsPending(_ targetIDs: Set<String>) {
+        items = items.map { item in
+            guard targetIDs.contains(item.id) else { return item }
+            return GalleryItem(
+                id: item.id,
+                asset: item.asset,
+                lineageStatus: item.lineageStatus,
+                isRaw: item.isRaw,
+                isOffloaded: false,
+                backupStatus: "PENDING",
+                derivativeLocalId: item.derivativeLocalId,
+                isVideo: item.isVideo,
+                isFavorite: item.isFavorite,
+                isLivePhoto: item.isLivePhoto,
+                creationDate: item.creationDate,
+                serverState: item.serverState
+            )
+        }
+    }
+
+    private func refreshStatuses(for targets: [PendingImportItem]) async {
+        let targetByID = Dictionary(uniqueKeysWithValues: targets.map { ($0.localId, $0.filename) })
+        let targetIDs = Set(targetByID.keys)
+        let currentItems = items.filter { targetIDs.contains($0.id) }
+        let fetchStatuses = loadMediaStatuses
+        let fetchServerStates = loadServerStates
+
+        let updates: [String: (backupStatus: String, serverState: String?)]? = await Task.detached(priority: .userInitiated) {
+            guard let statuses = fetchStatuses() else { return nil }
+            let serverStates = fetchServerStates()
+            var result: [String: (backupStatus: String, serverState: String?)] = [:]
+            result.reserveCapacity(currentItems.count)
+            for item in currentItems {
+                let resources = PHAssetResource.assetResources(for: item.asset)
+                let types = resources.map(\.type)
+                let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
+                let hasEdit = AssetResourcePlan.editIndex(of: types) != nil
+                let filename = targetByID[item.id] ?? ""
+                let primaryStatus = statuses[item.id]
+                    ?? statuses["ph://\(item.id)"]
+                    ?? (filename.isEmpty ? nil : statuses[filename])
+                    ?? "NOT_ENQUEUED"
+                let backupStatus = Self.effectiveBackupStatus(
+                    id: item.id,
+                    hasAlternatePhoto: hasAlternatePhoto,
+                    hasEdit: hasEdit,
+                    primaryStatus: primaryStatus,
+                    allStatuses: statuses
+                )
+                let serverState = serverStates.map { Self.effectiveServerState(id: item.id, states: $0) }
+                result[item.id] = (backupStatus: backupStatus, serverState: serverState)
+            }
+            return result
+        }.value
+
+        // A failed status read is not an empty map: keep the existing PENDING marks.
+        guard let updates else { return }
+
+        items = items.map { item in
+            guard let update = updates[item.id] else { return item }
+            return GalleryItem(
+                id: item.id,
+                asset: item.asset,
+                lineageStatus: item.lineageStatus,
+                isRaw: item.isRaw,
+                isOffloaded: update.backupStatus == "OFFLOADED",
+                backupStatus: update.backupStatus,
+                derivativeLocalId: item.derivativeLocalId,
+                isVideo: item.isVideo,
+                isFavorite: item.isFavorite,
+                isLivePhoto: item.isLivePhoto,
+                creationDate: item.creationDate,
+                serverState: update.serverState ?? item.serverState
+            )
+        }
+    }
+
     @discardableResult
     private func enqueueUpload(targets: [GalleryItem]) -> Task<Void, Never> {
         clearSelection()
         isSelectionMode = false
+        let targetIDs = Set(targets.map(\.id))
+        let total = targets.count
         let trashedAssetIDs = targets.filter(\.isTrashedOnServer).map(\.id)
         let requests: [PendingImportItem] = targets.map { item in
             let resources = PHAssetResource.assetResources(for: item.asset)
@@ -520,25 +645,45 @@ public class GalleryViewModel: ObservableObject {
             let unix = BranchDamCoreBridge.captureUnix(creationDate: item.asset.creationDate, filename: filename)
             return PendingImportItem(localId: item.id, filename: filename, capturedAtUnix: unix, createdAtUnix: 0)
         }
+        // Mark items queued at once before the async import Task starts.
+        markItemsPending(targetIDs)
+        batchStatusMessage = Self.queuingStatusMessage(done: 0, total: total)
+
         let importer = importAssets
+        let syncTrigger = triggerSync
+        let batchState = UploadBatchState()
 
         // Each asset is staged to a real file before it is queued (the
         // engine can't read a "ph://" path), off the main actor.
-        return Task {
+        return Task { [weak self] in
             // Tell the core first, so the enqueue re-queues the completed row
             // and sends the bytes instead of answering from it.
             if !trashedAssetIDs.isEmpty {
                 let ids = trashedAssetIDs.flatMap { Self.uploadLocalIDs(forAssetID: $0) }
                 await BranchDamCoreBridge.shared.requestReuploadAsync(localIDs: ids)
             }
-            let enqueuedCount = await importer(requests, Set(trashedAssetIDs))
+            let enqueuedCount = await importer(
+                requests,
+                Set(trashedAssetIDs),
+                { [weak self] done, total in
+                    Task { @MainActor in
+                        guard let self, batchState.shouldDisplayProgress(done: done) else { return }
+                        self.batchStatusMessage = Self.queuingStatusMessage(done: done, total: total)
+                    }
+                },
+                {
+                    syncTrigger()
+                }
+            )
+            batchState.markFinished()
+
+            guard let self else { return }
+            await self.refreshStatuses(for: requests)
 
             if enqueuedCount > 0 {
-                BackgroundSyncManager.shared.triggerImmediateSync()
-                self.batchStatusMessage = "Enqueued \(enqueuedCount) items for upload"
-            } else {
-                self.batchStatusMessage = "Selected items already backed up"
+                syncTrigger()
             }
+            self.batchStatusMessage = Self.uploadFinishedMessage(queued: enqueuedCount, total: total)
 
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             self.batchStatusMessage = nil
@@ -834,5 +979,21 @@ public class GalleryViewModel: ObservableObject {
             return "PENDING"
         }
         return "NOT_ENQUEUED"
+    }
+}
+
+@MainActor
+private final class UploadBatchState {
+    private var finished = false
+    private var highestDone = 0
+
+    func shouldDisplayProgress(done: Int) -> Bool {
+        guard !finished, done > highestDone else { return false }
+        highestDone = done
+        return true
+    }
+
+    func markFinished() {
+        finished = true
     }
 }

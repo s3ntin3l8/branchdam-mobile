@@ -821,11 +821,12 @@ final class GalleryViewModelTests: XCTestCase {
         let recorder = Recorder()
         let vm = GalleryViewModel(
             defaults: makeDefaults(),
-            importAssets: { items, force in
+            importAssets: { items, force, _, _ in
                 recorder.passedIDs = items.map(\.localId)
                 recorder.forceReupload = force
                 return items.count
-            }
+            },
+            triggerSync: {}
         )
 
         vm.items = [
@@ -886,6 +887,156 @@ final class GalleryViewModelTests: XCTestCase {
             bundle.localizedString(forKey: key, value: "__MISSING__", table: nil),
             key
         )
+    }
+
+    @MainActor
+    func testBatchUploadMarksTargetsQueuedBeforeImportCompletesAndRefreshesOnFinish() async {
+        final class SyncCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _count = 0
+            func increment() {
+                lock.lock()
+                _count += 1
+                lock.unlock()
+            }
+            var count: Int {
+                lock.lock()
+                defer { lock.unlock() }
+                return _count
+            }
+        }
+        final class Gate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var continuation: CheckedContinuation<Void, Never>?
+            func wait() async {
+                await withCheckedContinuation { cont in
+                    lock.lock()
+                    continuation = cont
+                    lock.unlock()
+                }
+            }
+            func open() {
+                lock.lock()
+                let cont = continuation
+                continuation = nil
+                lock.unlock()
+                cont?.resume()
+            }
+        }
+        final class StatusBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _statuses: [String: String] = [:]
+            func set(_ s: [String: String]) {
+                lock.lock()
+                _statuses = s
+                lock.unlock()
+            }
+            func get() -> [String: String] {
+                lock.lock()
+                defer { lock.unlock() }
+                return _statuses
+            }
+        }
+
+        let syncCounter = SyncCounter()
+        let started = expectation(description: "import started")
+        let gate = Gate()
+        let statusBox = StatusBox()
+
+        let vm = GalleryViewModel(
+            defaults: makeDefaults(),
+            importAssets: { items, _, progress, onFirstQueued in
+                started.fulfill()
+                await gate.wait()
+                progress?(1, items.count)
+                onFirstQueued?()
+                progress?(2, items.count)
+                // Simulate 1 queued, 1 failed.
+                return 1
+            },
+            triggerSync: { syncCounter.increment() },
+            loadMediaStatuses: { statusBox.get() },
+            loadServerStates: { nil }
+        )
+        vm.items = [
+            item("a", status: "NOT_ENQUEUED", lineage: "Unpaired"),
+            item("b", status: "NOT_ENQUEUED", lineage: "Unpaired"),
+            item("c", status: "COMPLETED", lineage: "Unpaired"),
+        ]
+        vm.isSelectionMode = true
+        vm.selectedIds = ["a", "b"]
+
+        let task = vm.batchUpload()
+
+        // Immediately after calling batchUpload (before the import resumes),
+        // targeted items must already be marked PENDING and selection cleared.
+        XCTAssertTrue(vm.selectedIds.isEmpty)
+        XCTAssertFalse(vm.isSelectionMode)
+        XCTAssertEqual(vm.items.first(where: { $0.id == "a" })?.backupStatus, "PENDING")
+        XCTAssertEqual(vm.items.first(where: { $0.id == "b" })?.backupStatus, "PENDING")
+        XCTAssertEqual(vm.items.first(where: { $0.id == "c" })?.backupStatus, "COMPLETED")
+        XCTAssertEqual(vm.batchStatusMessage, "Queuing 0 of 2…")
+
+        await fulfillment(of: [started], timeout: 5)
+        // Still pending while the importer is suspended.
+        XCTAssertEqual(vm.items.first(where: { $0.id == "a" })?.backupStatus, "PENDING")
+        XCTAssertEqual(vm.items.first(where: { $0.id == "b" })?.backupStatus, "PENDING")
+
+        // Engine reports "a" queued and "b" not queued (failed to stage).
+        statusBox.set(["a": "PENDING"])
+        gate.open()
+
+        // Wait until the final message is set (don't wait for the 2.5s clear sleep).
+        let deadline = Date().addingTimeInterval(5)
+        while vm.batchStatusMessage != "1 queued, 1 failed" && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        task?.cancel()
+
+        XCTAssertEqual(vm.batchStatusMessage, "1 queued, 1 failed")
+        XCTAssertEqual(vm.items.first(where: { $0.id == "a" })?.backupStatus, "PENDING")
+        XCTAssertEqual(vm.items.first(where: { $0.id == "b" })?.backupStatus, "NOT_ENQUEUED")
+        XCTAssertEqual(vm.items.first(where: { $0.id == "c" })?.backupStatus, "COMPLETED")
+        // Sync triggered once on first queued item and once at completion.
+        XCTAssertEqual(syncCounter.count, 2)
+    }
+
+    @MainActor
+    func testBatchUploadPreservesPendingMarksWhenStatusReadFails() async {
+        let vm = GalleryViewModel(
+            defaults: makeDefaults(),
+            importAssets: { items, _, progress, onFirstQueued in
+                progress?(items.count, items.count)
+                onFirstQueued?()
+                return items.count
+            },
+            triggerSync: {},
+            loadMediaStatuses: { nil },
+            loadServerStates: { nil }
+        )
+        vm.items = [
+            item("a", status: "NOT_ENQUEUED", lineage: "Unpaired"),
+            item("b", status: "NOT_ENQUEUED", lineage: "Unpaired"),
+        ]
+        vm.isSelectionMode = true
+        vm.selectedIds = ["a", "b"]
+
+        let task = vm.batchUpload()
+        let deadline = Date().addingTimeInterval(5)
+        while vm.batchStatusMessage != "2 queued for upload" && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        task?.cancel()
+
+        XCTAssertEqual(vm.batchStatusMessage, "2 queued for upload")
+        XCTAssertEqual(vm.items.first(where: { $0.id == "a" })?.backupStatus, "PENDING")
+        XCTAssertEqual(vm.items.first(where: { $0.id == "b" })?.backupStatus, "PENDING")
+    }
+
+    func testUploadFinishedMessageCounts() {
+        XCTAssertEqual(GalleryViewModel.uploadFinishedMessage(queued: 62, total: 62), "62 queued for upload")
+        XCTAssertEqual(GalleryViewModel.uploadFinishedMessage(queued: 60, total: 62), "60 queued, 2 failed")
+        XCTAssertEqual(GalleryViewModel.uploadFinishedMessage(queued: 0, total: 2), "Selected items already backed up")
     }
 
     @MainActor

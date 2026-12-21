@@ -516,14 +516,26 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
     /// Imports [items] a chunk at a time; [completion] (on `queue`) gets
     /// how many of them are in the upload queue afterwards (newly queued
     /// or already there). Call on `queue`.
-    private func importItems(_ items: [PendingImportItem], force: Set<String> = [], completion: @escaping @Sendable (Int) -> Void) {
-        importChunk(items[...], force: force, queuedSoFar: 0, completion: completion)
+    private func importItems(
+        _ items: [PendingImportItem],
+        force: Set<String> = [],
+        progress: (@Sendable (_ done: Int, _ total: Int) -> Void)? = nil,
+        onFirstQueued: (@Sendable () -> Void)? = nil,
+        completion: @escaping @Sendable (Int) -> Void
+    ) {
+        let tracker = ImportProgressTracker(
+            total: items.count,
+            progress: progress,
+            onFirstQueued: onFirstQueued
+        )
+        importChunk(items[...], force: force, queuedSoFar: 0, tracker: tracker, completion: completion)
     }
 
     private func importChunk(
         _ remaining: ArraySlice<PendingImportItem>,
         force: Set<String>,
         queuedSoFar: Int,
+        tracker: ImportProgressTracker,
         completion: @escaping @Sendable (Int) -> Void
     ) {
         guard !remaining.isEmpty else {
@@ -537,12 +549,16 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
         for item in chunk {
             group.enter()
             importItem(item, force: force.contains(item.localId)) { result in
-                if result != .failed { counter.increment() }
+                if result != .failed {
+                    counter.increment()
+                    tracker.recordQueued()
+                }
+                tracker.recordCompleted()
                 group.leave()
             }
         }
         group.notify(queue: queue) {
-            self.importChunk(rest, force: force, queuedSoFar: queuedSoFar + counter.value, completion: completion)
+            self.importChunk(rest, force: force, queuedSoFar: queuedSoFar + counter.value, tracker: tracker, completion: completion)
         }
     }
 
@@ -611,10 +627,22 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
     /// queue afterwards, newly or already (a FAILED upload counts once it
     /// has been re-queued). `forceReupload` names the assets (by local ID)
     /// whose completed rows are re-staged and re-queued; others are untouched.
-    public func importAssets(_ items: [PendingImportItem], forceReupload: Set<String> = []) async -> Int {
+    /// `progress` is called once per item as it completes (queued or failed).
+    /// `onFirstQueued` is called once after the first item is queued.
+    public func importAssets(
+        _ items: [PendingImportItem],
+        forceReupload: Set<String> = [],
+        progress: (@Sendable (_ done: Int, _ total: Int) -> Void)? = nil,
+        onFirstQueued: (@Sendable () -> Void)? = nil
+    ) async -> Int {
         await withCheckedContinuation { continuation in
             queue.async {
-                self.importItems(items, force: forceReupload) { queued in
+                self.importItems(
+                    items,
+                    force: forceReupload,
+                    progress: progress,
+                    onFirstQueued: onFirstQueued
+                ) { queued in
                     continuation.resume(returning: queued)
                 }
             }
@@ -786,6 +814,48 @@ enum AssetImportResult: Equatable, Sendable {
     case companionFailed
     /// Nothing.
     case failed
+}
+
+private final class ImportProgressTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private let total: Int
+    private let progress: (@Sendable (_ done: Int, _ total: Int) -> Void)?
+    private let onFirstQueued: (@Sendable () -> Void)?
+    private var completed = 0
+    private var notifiedFirstQueued = false
+
+    init(
+        total: Int,
+        progress: (@Sendable (_ done: Int, _ total: Int) -> Void)?,
+        onFirstQueued: (@Sendable () -> Void)?
+    ) {
+        self.total = total
+        self.progress = progress
+        self.onFirstQueued = onFirstQueued
+    }
+
+    func recordQueued() {
+        let shouldNotify: Bool
+        lock.lock()
+        if !notifiedFirstQueued {
+            notifiedFirstQueued = true
+            shouldNotify = true
+        } else {
+            shouldNotify = false
+        }
+        lock.unlock()
+        if shouldNotify {
+            onFirstQueued?()
+        }
+    }
+
+    func recordCompleted() {
+        lock.lock()
+        completed += 1
+        let done = completed
+        lock.unlock()
+        progress?(done, total)
+    }
 }
 
 private final class QueuedCounter: @unchecked Sendable {

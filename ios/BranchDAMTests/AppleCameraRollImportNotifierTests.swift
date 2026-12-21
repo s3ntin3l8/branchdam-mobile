@@ -256,6 +256,76 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         XCTAssertTrue(engine.enqueued.isEmpty, "an asset whose staging failed is not in the upload queue")
     }
 
+    func testImportAssetsReportsProgressOncePerItemIncludingFailuresAndTriggersFirstQueuedOnce() async {
+        final class ProgressRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _events: [(Int, Int)] = []
+            private var _firstQueuedCalls = 0
+
+            func record(done: Int, total: Int) {
+                lock.lock()
+                _events.append((done, total))
+                lock.unlock()
+            }
+
+            func recordFirstQueued() {
+                lock.lock()
+                _firstQueuedCalls += 1
+                lock.unlock()
+            }
+
+            var events: [(Int, Int)] {
+                lock.lock()
+                defer { lock.unlock() }
+                return _events
+            }
+
+            var firstQueuedCalls: Int {
+                lock.lock()
+                defer { lock.unlock() }
+                return _firstQueuedCalls
+            }
+        }
+
+        let notifier = makeNotifier(failing: ["G/L0/002"])
+        let recorder = ProgressRecorder()
+        let items = [
+            PendingImportItem(localId: "G/L0/001", filename: "1.heic", capturedAtUnix: 1, createdAtUnix: 0),
+            PendingImportItem(localId: "G/L0/002", filename: "2.heic", capturedAtUnix: 2, createdAtUnix: 0),
+            PendingImportItem(localId: "G/L0/003", filename: "3.heic", capturedAtUnix: 3, createdAtUnix: 0),
+        ]
+
+        let queued = await notifier.importAssets(
+            items,
+            progress: { done, total in recorder.record(done: done, total: total) },
+            onFirstQueued: { recorder.recordFirstQueued() }
+        )
+
+        XCTAssertEqual(queued, 2)
+        XCTAssertEqual(recorder.events.count, 3)
+        XCTAssertEqual(recorder.events.map(\.0).sorted(), [1, 2, 3])
+        XCTAssertTrue(recorder.events.allSatisfy { $0.1 == 3 })
+        XCTAssertEqual(recorder.firstQueuedCalls, 1)
+    }
+
+    func testImportAssetsDoesNotCallOnFirstQueuedWhenAllFail() async {
+        let firstQueued = HandledCount()
+        firstQueued.value = 0
+        let notifier = makeNotifier(failing: ["G/L0/001", "G/L0/002"])
+        let items = [
+            PendingImportItem(localId: "G/L0/001", filename: "1.heic", capturedAtUnix: 1, createdAtUnix: 0),
+            PendingImportItem(localId: "G/L0/002", filename: "2.heic", capturedAtUnix: 2, createdAtUnix: 0),
+        ]
+
+        let queued = await notifier.importAssets(
+            items,
+            onFirstQueued: { firstQueued.value += 1 }
+        )
+
+        XCTAssertEqual(queued, 0)
+        XCTAssertEqual(firstQueued.value, 0)
+    }
+
     func testSkipSuppressesAndScansDoNotReofferTheAsset() {
         let notifier = makeNotifier()
         _ = notifier.stagePendingAsset(asset("A/L0/001"))
