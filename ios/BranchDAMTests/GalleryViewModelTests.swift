@@ -969,6 +969,38 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertEqual(syncCounter.count, 2)
     }
 
+    @MainActor
+    func testBatchUploadPreservesPendingMarksWhenStatusReadFails() async {
+        let vm = GalleryViewModel(
+            defaults: makeDefaults(),
+            importAssets: { items, _, progress, onFirstQueued in
+                progress?(items.count, items.count)
+                onFirstQueued?()
+                return items.count
+            },
+            triggerSync: {},
+            loadMediaStatuses: { nil },
+            loadServerStates: { nil }
+        )
+        vm.items = [
+            item("a", status: "NOT_ENQUEUED", lineage: "Unpaired"),
+            item("b", status: "NOT_ENQUEUED", lineage: "Unpaired"),
+        ]
+        vm.isSelectionMode = true
+        vm.selectedIds = ["a", "b"]
+
+        let task = vm.batchUpload()
+        let deadline = Date().addingTimeInterval(5)
+        while vm.batchStatusMessage != "2 queued for upload" && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        task?.cancel()
+
+        XCTAssertEqual(vm.batchStatusMessage, "2 queued for upload")
+        XCTAssertEqual(vm.items.first(where: { $0.id == "a" })?.backupStatus, "PENDING")
+        XCTAssertEqual(vm.items.first(where: { $0.id == "b" })?.backupStatus, "PENDING")
+    }
+
     func testUploadFinishedMessageCounts() {
         XCTAssertEqual(GalleryViewModel.uploadFinishedMessage(queued: 62, total: 62), "62 queued for upload")
         XCTAssertEqual(GalleryViewModel.uploadFinishedMessage(queued: 60, total: 62), "60 queued, 2 failed")

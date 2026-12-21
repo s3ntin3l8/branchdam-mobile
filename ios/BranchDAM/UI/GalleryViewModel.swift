@@ -55,7 +55,7 @@ public class GalleryViewModel: ObservableObject {
         (@Sendable () -> Void)?
     ) async -> Int
     private let triggerSync: @Sendable () -> Void
-    private let loadMediaStatuses: @Sendable () -> [String: String]
+    private let loadMediaStatuses: @Sendable () -> [String: String]?
     private let loadServerStates: @Sendable () -> [String: String]?
     private var albumTask: Task<Void, Never>?
 
@@ -106,8 +106,8 @@ public class GalleryViewModel: ObservableObject {
         triggerSync: @escaping @Sendable () -> Void = {
             BackgroundSyncManager.shared.triggerImmediateSync()
         },
-        loadMediaStatuses: @escaping @Sendable () -> [String: String] = {
-            BranchDamCoreBridge.shared.getAllMediaStatuses()
+        loadMediaStatuses: @escaping @Sendable () -> [String: String]? = {
+            BranchDamCoreBridge.shared.loadAllMediaStatuses()
         },
         loadServerStates: @escaping @Sendable () -> [String: String]? = {
             BranchDamCoreBridge.shared.loadServerStates()
@@ -574,8 +574,8 @@ public class GalleryViewModel: ObservableObject {
         let fetchStatuses = loadMediaStatuses
         let fetchServerStates = loadServerStates
 
-        let updates: [String: (backupStatus: String, serverState: String?)] = await Task.detached(priority: .userInitiated) {
-            let statuses = fetchStatuses()
+        let updates: [String: (backupStatus: String, serverState: String?)]? = await Task.detached(priority: .userInitiated) {
+            guard let statuses = fetchStatuses() else { return nil }
             let serverStates = fetchServerStates()
             var result: [String: (backupStatus: String, serverState: String?)] = [:]
             result.reserveCapacity(currentItems.count)
@@ -601,6 +601,9 @@ public class GalleryViewModel: ObservableObject {
             }
             return result
         }.value
+
+        // A failed status read is not an empty map: keep the existing PENDING marks.
+        guard let updates else { return }
 
         items = items.map { item in
             guard let update = updates[item.id] else { return item }
