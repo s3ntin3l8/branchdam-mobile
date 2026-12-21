@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.7.24](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.23...branchdam-mobile-v0.7.24) (2026-12-21)
+
+
+### Features
+
+* **android:** offer Media management access so deletes skip Android's confirmation dialog ([ff5257e](https://github.com/s3ntin3l8/branchdam-mobile/commit/ff5257e05c94a76c0957d5251a615392d0e2070d))
+* **android:** open the Sync tab when the camera roll sync notification is tapped ([28a3876](https://github.com/s3ntin3l8/branchdam-mobile/commit/28a3876d25d3f8554ef67e3cde3a5496052f7ecb))
+* **android:** select or deselect a whole day or month from its Gallery group header ([6bfaa2a](https://github.com/s3ntin3l8/branchdam-mobile/commit/6bfaa2aaf79d1c944ba8d6ad1c6106e3e5bb75df))
+* **ios:** filter the Gallery by a server collection's dates and upload what is missing ([5be4060](https://github.com/s3ntin3l8/branchdam-mobile/commit/5be40605357c43259cca5394170292d34922430c))
+* **ios:** group the Gallery by day or month with a date scrubber ([e76dfe0](https://github.com/s3ntin3l8/branchdam-mobile/commit/e76dfe08ac4a4ecf4f0c6679311f6f0570d18904))
+* **ios:** open the Sync tab when the new-photos notification is tapped ([514ae5a](https://github.com/s3ntin3l8/branchdam-mobile/commit/514ae5ae61c43262f233ad85208b728b79dcebe7))
+* **ios:** save a server-only asset to the iPhone ([a7c3591](https://github.com/s3ntin3l8/branchdam-mobile/commit/a7c35917f16c031448a8e5daaf123818ec552503))
+
+
+### Bug Fixes
+
+* **android:** keep a tab's scroll position when coming back from a detail screen ([f9b7381](https://github.com/s3ntin3l8/branchdam-mobile/commit/f9b73810c76c8fb0b001ff04e69ba9d80b440e1f))
+* **android:** show the Gallery date scrubber's bubble on one line and make its thumb bigger ([73a859f](https://github.com/s3ntin3l8/branchdam-mobile/commit/73a859fe988a52e48df6d2ae1aa25c2edb741a83))
+
+
+### Performance Improvements
+
+* **android:** queue a Gallery upload selection in the background, in parallel, with progress ([19a84c0](https://github.com/s3ntin3l8/branchdam-mobile/commit/19a84c084d90d29978530291ee9472f52344f683))
+
 ## [0.7.23](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.22...branchdam-mobile-v0.7.23) (2026-12-20)
 
 
