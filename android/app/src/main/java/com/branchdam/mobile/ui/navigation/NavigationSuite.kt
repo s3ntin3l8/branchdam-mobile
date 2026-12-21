@@ -9,6 +9,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 
+/**
+ * Hosts the app's top-level navigation chrome around [content].
+ *
+ * Within a single layout type (BottomBar, Rail, or Drawer), [content] must be composed exactly
+ * once and in the same place in the composition for every value of [currentRoute]. Only the
+ * navigation chrome itself is shown or hidden when navigating to or from a route outside
+ * [bottomNavRoutes]. Moving [content] to a different branch disposes the `NavHost` and discards
+ * every back stack entry's `SaveableStateHolder` state (scroll positions, `rememberSaveable`
+ * values).
+ *
+ * A change of window size class (for example rotation or folding/unfolding) can still move
+ * [content] between layout types; preserving state across layout-type changes is out of scope
+ * here.
+ */
 @Composable
 fun NavigationSuiteScaffold(
     windowSizeClass: WindowSizeClass,
@@ -24,12 +38,15 @@ fun NavigationSuiteScaffold(
         else -> NavigationLayoutType.BottomBar
     }
 
-    // Only show navigation for bottom nav routes
+    // Only show navigation chrome for bottom nav routes; keep content() in a fixed slot.
     val showNavigation = currentRoute in bottomNavRoutes && currentRoute != Screen.Onboarding.route
 
-    if (!showNavigation) {
-        content()
-        return
+    val insetsModifier = if (showNavigation) {
+        Modifier.windowInsetsPadding(
+            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical)
+        )
+    } else {
+        Modifier
     }
 
     when (layoutType) {
@@ -37,21 +54,23 @@ fun NavigationSuiteScaffold(
             Scaffold(
                 modifier = modifier,
                 bottomBar = {
-                    NavigationBar {
-                        navigationItems.forEach { item ->
-                            val isSelected = currentRoute == item.route
-                            NavigationBarItem(
-                                icon = {
-                                    Icon(
-                                        imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
-                                        contentDescription = null
-                                    )
-                                },
-                                label = { Text(stringResource(item.labelRes)) },
-                                selected = isSelected,
-                                onClick = { if (!isSelected) onNavigate(item.route) },
-                                alwaysShowLabel = true
-                            )
+                    if (showNavigation) {
+                        NavigationBar {
+                            navigationItems.forEach { item ->
+                                val isSelected = currentRoute == item.route
+                                NavigationBarItem(
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    label = { Text(stringResource(item.labelRes)) },
+                                    selected = isSelected,
+                                    onClick = { if (!isSelected) onNavigate(item.route) },
+                                    alwaysShowLabel = true
+                                )
+                            }
                         }
                     }
                 },
@@ -66,26 +85,28 @@ fun NavigationSuiteScaffold(
             Row(
                 modifier = modifier
                     .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical))
+                    .then(insetsModifier)
             ) {
-                NavigationRail {
-                    Spacer(Modifier.weight(1f))
-                    navigationItems.forEach { item ->
-                        val isSelected = currentRoute == item.route
-                        NavigationRailItem(
-                            icon = {
-                                Icon(
-                                    imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
-                                    contentDescription = null
-                                )
-                            },
-                            label = { Text(stringResource(item.labelRes)) },
-                            selected = isSelected,
-                            onClick = { if (!isSelected) onNavigate(item.route) },
-                            alwaysShowLabel = true
-                        )
+                if (showNavigation) {
+                    NavigationRail {
+                        Spacer(Modifier.weight(1f))
+                        navigationItems.forEach { item ->
+                            val isSelected = currentRoute == item.route
+                            NavigationRailItem(
+                                icon = {
+                                    Icon(
+                                        imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+                                        contentDescription = null
+                                    )
+                                },
+                                label = { Text(stringResource(item.labelRes)) },
+                                selected = isSelected,
+                                onClick = { if (!isSelected) onNavigate(item.route) },
+                                alwaysShowLabel = true
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
                     }
-                    Spacer(Modifier.weight(1f))
                 }
                 Box(modifier = Modifier.weight(1f)) {
                     content()
@@ -94,24 +115,26 @@ fun NavigationSuiteScaffold(
         }
         NavigationLayoutType.Drawer -> {
             PermanentNavigationDrawer(
-                modifier = modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical)),
+                modifier = modifier.then(insetsModifier),
                 drawerContent = {
-                    PermanentDrawerSheet(modifier = Modifier.width(240.dp)) {
-                        Spacer(Modifier.height(12.dp))
-                        navigationItems.forEach { item ->
-                            val isSelected = currentRoute == item.route
-                            NavigationDrawerItem(
-                                label = { Text(stringResource(item.labelRes)) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
-                                        contentDescription = null
-                                    )
-                                },
-                                selected = isSelected,
-                                onClick = { if (!isSelected) onNavigate(item.route) },
-                                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
-                            )
+                    if (showNavigation) {
+                        PermanentDrawerSheet(modifier = Modifier.width(240.dp)) {
+                            Spacer(Modifier.height(12.dp))
+                            navigationItems.forEach { item ->
+                                val isSelected = currentRoute == item.route
+                                NavigationDrawerItem(
+                                    label = { Text(stringResource(item.labelRes)) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    selected = isSelected,
+                                    onClick = { if (!isSelected) onNavigate(item.route) },
+                                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                                )
+                            }
                         }
                     }
                 }
