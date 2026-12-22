@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.7.25](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.24...branchdam-mobile-v0.7.25) (2026-12-22)
+
+
+### Features
+
+* **ios:** add a draggable date scrubber to the Gallery ([f4ace4e](https://github.com/s3ntin3l8/branchdam-mobile/commit/f4ace4e3d06fb7083d62e68b4e0154c3962db16c))
+* **ios:** group the Gallery by day or month and select or deselect a whole group from its header ([6241749](https://github.com/s3ntin3l8/branchdam-mobile/commit/6241749b791ef866a46ba3a41b3c57a05cd76684))
+* **ios:** show queuing progress and mark items queued at once for a Gallery upload selection ([6a04ebd](https://github.com/s3ntin3l8/branchdam-mobile/commit/6a04ebd3fc8cb4e32ee6ce881b26949633722e1f))
+* **ios:** show what Safe Space would free, grouped and selectable, after a server check ([e094f90](https://github.com/s3ntin3l8/branchdam-mobile/commit/e094f904cb3ca1f5f3000828a4f5b85ad78d2519))
+
 ## [0.7.24](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.23...branchdam-mobile-v0.7.24) (2026-12-21)
 
 
