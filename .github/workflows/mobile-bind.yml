@@ -78,6 +78,9 @@ jobs:
           go-version-file: core/go.mod
           cache-dependency-path: core/go.sum
 
+      - name: Select Xcode 16.4
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+
       - name: Build BranchDam.xcframework
         run: ./scripts/build-mobile.sh --ios-only
 
