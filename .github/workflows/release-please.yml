@@ -44,6 +44,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Build the tagged source, not the dispatched branch's HEAD: the
+          # outputs are signed and overwrite that release's assets. The
+          # refs/tags/ prefix makes a missing tag fail here (a same-named
+          # branch is not used instead). No tag = build-only test of the
+          # triggering commit.
+          ref: ${{ (needs.release-please.outputs.tag_name || inputs.release-tag) && format('refs/tags/{0}', needs.release-please.outputs.tag_name || inputs.release-tag) || github.sha }}
 
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -187,6 +194,13 @@ jobs:
       GOTOOLCHAIN: auto
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Build the tagged source, not the dispatched branch's HEAD: the
+          # outputs are signed and overwrite that release's assets. The
+          # refs/tags/ prefix makes a missing tag fail here (a same-named
+          # branch is not used instead). No tag = build-only test of the
+          # triggering commit.
+          ref: ${{ (needs.release-please.outputs.tag_name || inputs.release-tag) && format('refs/tags/{0}', needs.release-please.outputs.tag_name || inputs.release-tag) || github.sha }}
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
