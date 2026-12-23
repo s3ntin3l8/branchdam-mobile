@@ -105,3 +105,6 @@ docs/superpowers/
 
 # Kotlin compiler daemon state (written by Gradle builds)
 android/.kotlin/
+
+# Audit evidence (captures, raw output) is regenerable and stays local.
+/docs/audit/assets/
