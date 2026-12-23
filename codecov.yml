@@ -23,6 +23,9 @@ flags:
   android:
     paths:
       - android/
+  binding:
+    paths:
+      - "^[^/]+\\.go$"
 
 comment:
   layout: "reach, diff, flags, files"
