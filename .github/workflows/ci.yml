@@ -25,6 +25,8 @@ jobs:
 
   test-core:
     name: Core (Go build · vet · test)
+    # Release pull requests only bump versions; their code was tested on main.
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -150,6 +152,8 @@ jobs:
     name: Mobile CI (Android)
     uses: s3ntin3l8/.github/.github/workflows/ci-mobile.yml@main
     with:
+      # Off on release pull requests.
+      run-android: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
       run-ios: false
       java-version: '21'
       android-ndk-version: '25.1.8937393'
@@ -167,7 +171,8 @@ jobs:
     with:
       run-android: false
       # Empty on pushes (`changes` is skipped) and on a failed detection: both run iOS.
-      run-ios: ${{ needs.changes.outputs.ios != 'false' }}
+      # Off on release pull requests.
+      run-ios: ${{ needs.changes.outputs.ios != 'false' && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
       xcode-version: '/Applications/Xcode_16.4.app/Contents/Developer'
       ios-scheme: 'BranchDamApp'
       ios-project: 'ios/BranchDamApp.xcodeproj'
@@ -175,7 +180,7 @@ jobs:
   compile-ios-mock:
     name: Mobile CI (iOS mock compile)
     needs: [changes]
-    if: ${{ !cancelled() && needs.changes.outputs.ios != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.ios != 'false' && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
     runs-on: macos-15
     env:
       GOTOOLCHAIN: auto
@@ -200,6 +205,7 @@ jobs:
   verify-elf-alignment:
     name: Verify 16KB ELF Alignment
     needs: [test-android]
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
