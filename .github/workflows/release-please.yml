@@ -12,13 +12,19 @@ on:
         type: string
         default: ""
 
+# Read-only by default, so the build jobs (which run third-party Gradle and Go
+# dependencies) cannot write to the repository. A job that has to write grants
+# that itself.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   release-please:
     runs-on: ubuntu-latest
+    # Both are needed while the token below falls back to GITHUB_TOKEN.
+    permissions:
+      contents: write
+      pull-requests: write
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
