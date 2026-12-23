@@ -2,17 +2,19 @@ name: mobile-bind
 
 # Optional workflow that builds the gomobile-bound branchdam library and
 # uploads the artifacts (AAR + xcframework) for the commit. Not a required
-# check; opt in by adding the `mobile-bind` label to a PR.
+# check; opt in by adding the `mobile-bind` label to a PR, or run it by hand
+# (workflow_dispatch). It does not run on pushes to main: ci.yml already
+# builds both targets there with the same script arguments (it uploads the
+# AAR, not the xcframework).
 #
 # Why: producing the iOS xcframework requires macOS, and the AAR build needs
 # the Android NDK. These are not part of the standard `make check` flow, but
 # are useful to validate on demand.
 
 on:
-  push:
-    branches: [main]
   pull_request:
     types: [labeled]
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -24,7 +26,7 @@ permissions:
 jobs:
   mobile-bind-android:
     name: Android AAR
-    if: github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'mobile-bind')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'mobile-bind')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,7 +65,7 @@ jobs:
 
   mobile-bind-ios:
     name: iOS xcframework
-    if: github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'mobile-bind')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'mobile-bind')
     runs-on: macos-15
     env:
       GOTOOLCHAIN: auto
