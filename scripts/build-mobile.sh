@@ -31,15 +31,25 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PUBLIC_PKG="github.com/s3ntin3l8/branchdam-mobile"
-# Must match the pseudo-version pinned in go.mod's tool directive.
-GOMOBILE_REV="v0.0.0-20260821190718-4776eadac327"
-
-GOPATH_BIN="$(go env GOPATH)/bin"
-export PATH="${GOPATH_BIN}:${PATH}"
 export GOTOOLCHAIN=auto
+# Read from go.mod so a Dependabot bump of golang.org/x/mobile is picked up.
+GOMOBILE_REV="$(go -C "${REPO_ROOT}" list -m -f '{{.Version}}' golang.org/x/mobile)"
 
-if ! command -v gomobile >/dev/null 2>&1; then
-    echo "gomobile not found in PATH. Installing gomobile and gobind at ${GOMOBILE_REV}..."
+GO_BIN="$(go env GOBIN)"
+GO_BIN="${GO_BIN:-$(go env GOPATH)/bin}"
+export PATH="${GO_BIN}:${PATH}"
+
+# Prints the golang.org/x/mobile version a binary on PATH was built from, or
+# nothing if it is missing or carries no build info.
+tool_rev() {
+    local bin
+    bin="$(command -v "$1")" || return 0
+    go version -m "${bin}" 2>/dev/null |
+        awk '$1 == "mod" && $2 == "golang.org/x/mobile" { print $3 }' || true
+}
+
+if [[ "$(tool_rev gomobile)" != "${GOMOBILE_REV}" || "$(tool_rev gobind)" != "${GOMOBILE_REV}" ]]; then
+    echo "gomobile/gobind missing or not at ${GOMOBILE_REV}. Installing..."
     go install "golang.org/x/mobile/cmd/gomobile@${GOMOBILE_REV}"
     go install "golang.org/x/mobile/cmd/gobind@${GOMOBILE_REV}"
 fi
