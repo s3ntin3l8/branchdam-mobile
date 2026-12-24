@@ -127,7 +127,7 @@ make mobile-build-ios       # xcframework (requires macOS + Xcode)
 
 `scripts/build-mobile.sh` is the single source of truth. It installs `gomobile` + `gobind` into `$GOBIN` (default `$GOPATH/bin`) when they are missing or not at the version in `go.mod`, asserts the required toolchain is available for the target you ask for, and prints the output path on success.
 
-CI runs `make mobile-build` for the target platform as part of `ci.yml` (the `test-android` and `test-ios` jobs build the artifact before running the shell's unit tests). An optional `.github/workflows/mobile-bind.yml` workflow builds both targets and uploads the artifacts; opt in by adding the `mobile-bind` label to a PR.
+CI runs `make mobile-build` for the target platform as part of `ci.yml` (the `test-android` and `test-ios` jobs build the artifact before running the shell's unit tests). An optional `.github/workflows/mobile-bind.yml` workflow builds both targets and uploads the artifacts; opt in by adding the `mobile-bind` label to a PR, or run it by hand from the Actions tab. It does not run on pushes to `main`.
 
 ---
 
