@@ -562,6 +562,11 @@ object UploadStaging {
         data object Failed : BackfillStageOutcome()
     }
 
+    // sdkInt is injectable for tests, so lint cannot follow this check.
+    @SuppressLint("NewApi")
+    private fun originalUri(uri: Uri, sdkInt: Int): Uri =
+        if (sdkInt >= Build.VERSION_CODES.Q) MediaStore.setRequireOriginal(uri) else uri
+
     /**
      * Stages [item] for camera-roll backfill without ever falling back to a
      * location-redacted copy. On API 29+ requires `ACCESS_MEDIA_LOCATION` and
@@ -574,14 +579,7 @@ object UploadStaging {
         hasMediaLocation: Boolean = hasMediaLocationPermission(context),
         usableSpaceProvider: (Context) -> Long = ::usableStagingSpaceBytes,
         openOriginal: (Uri) -> InputStream? = { uri ->
-            // sdkInt is injectable for tests, so lint cannot follow this check.
-            @SuppressLint("NewApi")
-            val readUri = if (sdkInt >= Build.VERSION_CODES.Q) {
-                MediaStore.setRequireOriginal(uri)
-            } else {
-                uri
-            }
-            context.contentResolver.openInputStream(readUri)
+            context.contentResolver.openInputStream(originalUri(uri, sdkInt))
         },
     ): BackfillStageOutcome {
         val baseline = queryLocalFileState(context, item.contentUri)
