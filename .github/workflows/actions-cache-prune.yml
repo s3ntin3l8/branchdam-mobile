@@ -1,0 +1,42 @@
+# Prunes this repository's Actions caches so they stay under GitHub's 10 GB limit: it deletes the
+# caches of closed pull requests, entries unused for `max-age-days`, and all but the `keep` most
+# recently used entries of each listed prefix per ref. The rules live in the shared workflow in
+# s3ntin3l8/.github (actions-cache-prune.yml); this file only chooses the settings.
+#
+# A manual run is a dry run unless `dry-run` is unticked. The weekly and closed-pull-request runs
+# delete.
+#
+# `keep` is 5 because three jobs share the `gradle-transforms-v2-` prefix and `test-android` writes
+# most often, so a smaller number would soon drop the entries of the other two.
+#
+# The other `gradle-*` prefixes are left out on purpose: `gradle-dependencies-v2-` and
+# `gradle-wrapper-zips-v2-` have few entries and those are in use, and the rest are small.
+name: Actions cache prune
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: "Only log what would be deleted"
+        type: boolean
+        default: true
+
+jobs:
+  prune:
+    # A fork's or Dependabot's closed-PR run may get a read-only token; the weekly run covers it.
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
+    permissions:
+      actions: write
+      pull-requests: read
+    uses: s3ntin3l8/.github/.github/workflows/actions-cache-prune.yml@main
+    with:
+      prune-prefixes: |
+        gradle-transforms-v2-
+        codeql-overlay-base-database-
+      keep: 5
+      max-age-days: 7
+      dry-run: ${{ inputs.dry-run || false }}
