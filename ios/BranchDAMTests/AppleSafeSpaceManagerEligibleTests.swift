@@ -42,8 +42,8 @@ final class AppleSafeSpaceManagerEligibleTests: XCTestCase {
                 SafeSpaceCandidate(localId: "ph://verified-2", sizeBytes: Int64(30_000_000), isVerified: true),
             ],
             engineReclaimHandler: { _ in (eligible: true, reason: "") },
-            deletionHandler: { localId in
-                deleted.add(localId)
+            deletionHandler: { localIds in
+                deleted.addObjects(from: localIds)
                 return true
             },
             snapshotHandler: { _ in ReclaimAssetSnapshot(modifiedAt: Date(timeIntervalSince1970: 1_000), resourceTypes: [.photo]) }
@@ -196,7 +196,7 @@ final class AppleSafeSpaceManagerEligibleTests: XCTestCase {
         let report = AppleSafeSpaceManager.reclaimSafeSpace(
             candidates: preview,
             engineReclaimHandler: { id in id == "c" ? (eligible: false, reason: "no-local-hash") : (eligible: true, reason: "") },
-            deletionHandler: { id in deleted.append(id); return true },
+            deletionHandler: { ids in deleted.append(contentsOf: ids); return true },
             snapshotHandler: { _ in ReclaimAssetSnapshot(modifiedAt: Date(timeIntervalSince1970: 1_000), resourceTypes: [.video]) }
         )
         XCTAssertEqual(report.totalCandidates, preview.count)
@@ -208,7 +208,7 @@ final class AppleSafeSpaceManagerEligibleTests: XCTestCase {
         _ = AppleSafeSpaceManager.reclaimSafeSpace(
             candidates: all,
             engineReclaimHandler: { _ in (eligible: true, reason: "") },
-            deletionHandler: { id in sent.append(id); return true },
+            deletionHandler: { ids in sent.append(contentsOf: ids); return true },
             snapshotHandler: { _ in ReclaimAssetSnapshot(modifiedAt: Date(timeIntervalSince1970: 1_000), resourceTypes: [.video]) }
         )
         XCTAssertEqual(sent.sorted(), all.map(\.localId).sorted())

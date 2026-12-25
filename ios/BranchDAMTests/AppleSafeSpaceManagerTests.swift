@@ -40,8 +40,8 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
                 _ = BranchDamCoreBridge.shared.setMediaOffloaded(localID: id, isOffloaded: true)
                 return (eligible: true, reason: "")
             },
-            deletionHandler: { id in
-                deletedIDs.append(id)
+            deletionHandler: { ids in
+                deletedIDs.append(contentsOf: ids)
                 return true
             },
             snapshotHandler: { id in
@@ -324,6 +324,59 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
         )
     }
 
+    func testBatchReclaimDeletesEveryEligibleAssetInOneCall() {
+        let ids = (1...3).map { "one-prompt-\($0)" }
+        var calls = [[String]]()
+        let report = AppleSafeSpaceManager.reclaimSafeSpace(
+            candidates: ids.map { SafeSpaceCandidate(localId: $0, sizeBytes: 10, isVerified: true) },
+            engineReclaimHandler: passingGate,
+            deletionHandler: {
+                calls.append($0)
+                return true
+            },
+            snapshotHandler: { _ in self.original }
+        )
+        XCTAssertEqual(calls, [ids])
+        XCTAssertEqual(report.reclaimedCount, 3)
+        XCTAssertEqual(report.estimatedBytesFreed, 30)
+        for id in ids {
+            XCTAssertTrue(isOffloaded(id))
+        }
+    }
+
+    func testCancelledBatchLeavesNoFlagAndKeepsEachReason() {
+        let ids = ["cancel-live", "cancel-changed", "cancel-photo"]
+        var changedSnapshot = original
+        var calls = 0
+        let report = AppleSafeSpaceManager.reclaimSafeSpace(
+            candidates: ids.map { SafeSpaceCandidate(localId: $0, sizeBytes: 10, isVerified: true) },
+            engineReclaimHandler: { id in
+                // The second asset changes after it was approved.
+                if id == "cancel-photo" { changedSnapshot = self.snapshot([.photo, .fullSizePhoto]) }
+                return self.passingGate(id)
+            },
+            deletionHandler: { _ in
+                calls += 1
+                return false
+            },
+            snapshotHandler: { id in
+                switch id {
+                case "cancel-live": return self.snapshot([.photo, .pairedVideo])
+                case "cancel-changed": return changedSnapshot
+                default: return self.original
+                }
+            }
+        )
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(report.reclaimedCount, 0)
+        XCTAssertEqual(report.estimatedBytesFreed, 0)
+        let cancelled = String(localized: "Deletion was cancelled or failed")
+        XCTAssertEqual(report.keptReasons, [cancelled, AppleSafeSpaceManager.assetChangedReason, cancelled])
+        for id in ids + ["cancel-live" + AssetResourcePlan.pairedVideoSuffix] {
+            XCTAssertFalse(isOffloaded(id))
+        }
+    }
+
     func testKeptAssetDoesNotBlockOthersInBatch() {
         var deleted = [String]()
         let report = AppleSafeSpaceManager.reclaimSafeSpace(
@@ -332,7 +385,7 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
             },
             engineReclaimHandler: passingGate,
             deletionHandler: {
-                deleted.append($0)
+                deleted.append(contentsOf: $0)
                 return true
             },
             snapshotHandler: { self.snapshot($0 == "batch-kept" ? [.photo, .adjustmentData] : [.photo]) }
