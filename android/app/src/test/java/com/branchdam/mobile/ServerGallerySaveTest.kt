@@ -2,6 +2,7 @@ package com.branchdam.mobile
 
 import android.app.Application
 import android.net.Uri
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.branchdam.mobile.servergallery.SaveEngine
 import com.branchdam.mobile.servergallery.SaveMediaSink
@@ -17,6 +18,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.resetMain
@@ -62,10 +64,30 @@ class ServerGallerySaveTest {
         cacheDir = java.nio.file.Files.createTempDirectory("vmsave").toFile()
     }
 
+    /** Every view model and engine a test made, for [tearDown] to stop. */
+    private val viewModels = mutableListOf<ServerGalleryViewModel>()
+    private val engines = mutableListOf<FakeEngine>()
+
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
-        cacheDir.deleteRecursively()
+        try {
+            stopViewModels()
+        } finally {
+            Dispatchers.resetMain()
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    /**
+     * Cancels each view model's scope and waits for it to finish. Cancelling is
+     * not enough: a `withContext` on the real IO dispatcher still resumes onto
+     * Main when its block returns, which must not race [resetMain].
+     */
+    private fun stopViewModels() {
+        val jobs = viewModels.map { it.viewModelScope.coroutineContext.job }
+        jobs.forEach { it.cancel() }
+        engines.forEach { it.release.countDown() }
+        settle { jobs.all { it.isCompleted } }
     }
 
     private class FakeEngine : SaveEngine {
@@ -120,11 +142,13 @@ class ServerGallerySaveTest {
             onSaved = { saved++ },
             progressIntervalMs = 300L,
         )
+        viewModels += vm
+        engines += engine
         scheduler.advanceUntilIdle()
         return Harness(vm, { listCalls }, { saved })
     }
 
-    /** The save runs on a real IO thread; let it hand back to the test dispatcher. */
+    /** Loads and saves run on a real IO thread; let them hand back to the test dispatcher. */
     private fun settle(until: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 5_000
         while (!until() && System.currentTimeMillis() < deadline) {
