@@ -49,10 +49,14 @@ class MediaDeleteCoordinator(
     /**
      * Starts deleting [uris]. Returns false (and never calls [onDone]) if
      * another delete is still waiting on the user.
+     * [beforeStart] runs on [dispatcher] before anything is deleted or a
+     * confirmation is exposed: the place to persist what must survive a
+     * process death behind the system dialog.
      */
     fun delete(
         deleter: MediaStoreDeleter,
         uris: List<String>,
+        beforeStart: () -> Unit = {},
         onDone: suspend (DeleteStep.Done) -> Unit,
     ): Boolean {
         val op = Active(deleter, onDone)
@@ -60,7 +64,10 @@ class MediaDeleteCoordinator(
             if (active != null) return false
             active = op
         }
-        scope.launch(dispatcher()) { advance(op, deleter.start(uris)) }
+        scope.launch(dispatcher()) {
+            beforeStart()
+            advance(op, deleter.start(uris))
+        }
         return true
     }
 

@@ -24,8 +24,16 @@ import com.branchdam.mobile.lineage.PairDetector
 import com.branchdam.mobile.observer.MediaItem
 import com.branchdam.mobile.observer.MediaScanner
 import com.branchdam.mobile.observer.UploadStaging
+import com.branchdam.mobile.triage.GalleryDeleteJournal
+import com.branchdam.mobile.triage.canProveDeletion
+import com.branchdam.mobile.triage.mediaMayExist
+import com.branchdam.mobile.triage.mediaStoreStamp
+import com.branchdam.mobile.triage.mediaVolumeName
+import com.branchdam.mobile.triage.recoverDeletes
+import com.branchdam.mobile.triage.reportDeletedMedia
 import com.branchdam.mobile.service.SyncScheduler
 import com.branchdam.mobile.triage.MediaDeleteCoordinator
+import com.branchdam.mobile.triage.MediaStoreStamp
 import com.branchdam.mobile.triage.MediaStoreDeleter
 import com.branchdam.mobile.triage.PendingDeleteConsent
 import com.branchdam.mobile.triage.PendingServerTrash
@@ -440,6 +448,11 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     val loadError: StateFlow<String?> = _loadError.asStateFlow()
 
     private val deleteCoordinator = MediaDeleteCoordinator(viewModelScope) { ioDispatcher }
+    private val deleteJournal = GalleryDeleteJournal(prefs)
+
+    /** The URIs of the latest user delete, to hand to recovery if this ViewModel dies first. */
+    @Volatile
+    private var journaledUris: List<String> = emptyList()
 
     private val _selectedItemIds = MutableStateFlow<Set<Long>>(emptySet())
     val selectedItemIds: StateFlow<Set<Long>> = _selectedItemIds.asStateFlow()
@@ -532,6 +545,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     override fun onCleared() {
         super.onCleared()
         motionScanJob?.cancel()
+        deleteJournal.release(journaledUris)
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
     }
 
@@ -1341,36 +1355,23 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             listOfNotNull(item.primaryMediaItem.contentUri, item.companionMediaItem?.contentUri)
         }
 
-        val accepted = deleteCoordinator.delete(deleterFactory(context), uris) { done ->
-            for (uri in uris) {
-                if (uri !in done.deleted) continue
-                // A copy saved from the server is not the server master:
-                // deleting it removes the local file only. A check that
-                // can't answer fails toward keeping the master.
-                val downloaded = try {
-                    isDownloadedCopy(uri)
-                } catch (e: Exception) {
-                    Log.w(TAG, "downloaded-copy check failed, keeping the server master: $uri", e)
-                    continue
+        val accepted = deleteCoordinator.delete(
+            deleterFactory(context),
+            uris,
+            // On record before the system dialog: see [recoverInterruptedDeletes].
+            beforeStart = {
+                journaledUris = uris
+                val app = getApplication<Application>()
+                deleteJournal.record(uris, scope, currentMediaStoreStamp(app)) { deletedMediaVolume(app, it) }
+            },
+        ) { done ->
+            try {
+                for (uri in uris) {
+                    // Not deleted owes no event; an unreported one stays for recovery.
+                    if (uri !in done.deleted || reportDeleted(uri, scope)) deleteJournal.remove(uri)
                 }
-                if (downloaded) {
-                    // The file is gone, so its saved-copy row would keep
-                    // reporting a dead local ID as backed up. Best effort.
-                    try {
-                        forgetDownloadedMedia(uri)
-                    } catch (e: Exception) {
-                        Log.w(TAG, "forgetting the deleted saved copy failed: $uri", e)
-                    }
-                    continue
-                }
-                if (enqueueDeleteEvent(uri, scope).isEmpty()) {
-                    // The file is gone from the device, but the delete event
-                    // was not recorded (the engine is not open yet): the
-                    // server keeps the copy. A trashed item is picked up
-                    // again by the trash observer; nothing here retries the
-                    // rest, so say so.
-                    Log.w(TAG, "delete event not recorded: $uri")
-                }
+            } finally {
+                deleteJournal.release(uris)
             }
             val deletedItems = items.filter { it.primaryMediaItem.contentUri in done.deleted }
             val failedItems = items.filter { it.primaryMediaItem.contentUri !in done.deleted }
@@ -1415,6 +1416,50 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         /** The scope of a delete the user chose in the app: `everywhere` or `here`. */
         internal fun deleteScope(alsoOnServer: Boolean): String =
             if (alsoOnServer) TrashSyncObserver.SCOPE_EVERYWHERE else TrashSyncObserver.SCOPE_HERE
+
+        private fun reportDeleted(uri: String, scope: String): Boolean =
+            reportDeletedMedia(uri, scope, isDownloadedCopy, forgetDownloadedMedia, enqueueDeleteEvent)
+
+        /**
+         * Queues the events of user deletes that an earlier process confirmed
+         * but never reported. Blocking: call it off the main thread, and only
+         * while no system delete dialog is on screen (the activity is
+         * resumed), or a file the user is about to delete reads as kept.
+         */
+        fun recoverInterruptedDeletes(context: Context) = synchronized(recoveryLock) {
+            val app = context.applicationContext
+            val journal = GalleryDeleteJournal(app.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE))
+            if (journal.interrupted().isEmpty()) return@synchronized
+            EngineHolder.awaitInitialized(RECOVERY_ENGINE_WAIT_MS)
+            val reported = recoverDeletes(
+                journal = journal,
+                current = currentMediaStoreStamp(app),
+                hasFullAccess = canProveDeletion(Build.VERSION.SDK_INT) {
+                    ContextCompat.checkSelfPermission(app, it) == PackageManager.PERMISSION_GRANTED
+                },
+                mayExist = { deletedMediaMayExist(app, it) },
+                report = ::reportDeleted,
+            )
+            if (reported > 0) {
+                try {
+                    triggerImmediateSync(app)
+                } catch (e: Exception) {
+                    Log.w(TAG, "triggerImmediateSync failed", e)
+                }
+            }
+        }
+
+        private val recoveryLock = Any()
+        private const val RECOVERY_ENGINE_WAIT_MS = 30_000L
+
+        @androidx.annotation.VisibleForTesting
+        internal var currentMediaStoreStamp: (Context) -> MediaStoreStamp? = ::mediaStoreStamp
+
+        @androidx.annotation.VisibleForTesting
+        internal var deletedMediaMayExist: (Context, String) -> Boolean = ::mediaMayExist
+
+        @androidx.annotation.VisibleForTesting
+        internal var deletedMediaVolume: (Context, String) -> String? = ::mediaVolumeName
 
         @androidx.annotation.VisibleForTesting
         internal var ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO

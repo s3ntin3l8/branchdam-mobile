@@ -35,9 +35,11 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import com.branchdam.mobile.otg.OtgIngestManager
 import com.branchdam.mobile.otg.OtgState
 import com.branchdam.mobile.ui.OtgCardAccessDialog
+import com.branchdam.mobile.ui.gallery.GalleryViewModel
 import com.branchdam.mobile.ui.OtgImportConfirmationDialog
 import com.branchdam.mobile.ui.OtgIngestCompletedDialog
 import com.branchdam.mobile.ui.OtgIngestErrorDialog
@@ -217,6 +219,11 @@ class MainActivity : ComponentActivity() {
                 // settings at any time; re-read it whenever we come back.
                 LifecycleResumeEffect(Unit) {
                     mediaAccess = mediaAccessLevel(Build.VERSION.SDK_INT, hasPermission)
+                    // Resumed means no system delete dialog is on top, so a
+                    // delete the last process never reported can be settled.
+                    (application as? BranchDamApplication)?.appScope?.launch {
+                        GalleryViewModel.recoverInterruptedDeletes(applicationContext)
+                    }
                     onPauseOrDispose { }
                 }
 
