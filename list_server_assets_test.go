@@ -429,13 +429,19 @@ func TestBindingCancel_WorksWhileCloseIsWaiting(t *testing.T) {
 			case <-time.After(3 * time.Second):
 				t.Error("cancel blocked behind the waiting BindingClose")
 			}
-			// Ends the listing for the sync-flag case, which does not.
-			BindingCancelListServerAssets()
+			// The sync flag does not end a listing, so end it here. The listing
+			// case gets no second cancel: a no-op one has to fail the test.
+			if tc.name == "sync flag" {
+				BindingCancelListServerAssets()
+			}
 
 			select {
-			case <-listed:
-			case <-time.After(40 * time.Second):
-				t.Fatal("listing did not return")
+			case err := <-listed:
+				if err == nil || !strings.Contains(err.Error(), CodeContextCanceled) {
+					t.Errorf("listing err = %v, want CONTEXT_CANCELED", err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("listing did not return after cancel")
 			}
 			if err := <-closed; err != nil {
 				t.Fatalf("BindingClose: %v", err)
