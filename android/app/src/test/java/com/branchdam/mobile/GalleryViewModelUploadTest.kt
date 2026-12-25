@@ -479,4 +479,58 @@ internal class GalleryViewModelUploadTest : GalleryViewModelTestSupport() {
             injectedScope.cancel()
         }
     }
+    @Test
+    fun testUpload_pairFailsWhenEitherHalfFailsButStillSyncsTheQueuedHalf() = runTest(testDispatcher) {
+        val jpegUri = Uri.parse("content://media/external/images/media/701")
+        val rawUri = Uri.parse("content://media/external/images/media/702")
+        val context = contextWithMockResolver(
+            mapOf(jpegUri to "JPEG".toByteArray(), rawUri to "RAW".toByteArray())
+        )
+        val jpeg = galleryItem(701L).primaryMediaItem.copy(contentUri = jpegUri.toString(), filePath = "")
+        val raw = jpeg.copy(
+            id = 702L, contentUri = rawUri.toString(), displayName = "PXL_701.dng",
+            mimeType = "image/x-adobe-dng", isRaw = true,
+        )
+        val pair = GalleryItem(primaryMediaItem = jpeg, companionMediaItem = raw, companionConfidence = 1.00)
+        val injectedScope = CoroutineScope(SupervisorJob() + testDispatcher)
+        try {
+            GalleryViewModel.appScope = injectedScope
+            val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+            advanceUntilIdle()
+
+            for (failing in listOf(rawUri.toString(), jpegUri.toString())) {
+                var syncCalls = 0
+                val lineageEvents = mutableListOf<String>()
+                GalleryViewModel.triggerImmediateSync = { syncCalls++ }
+                GalleryViewModel.enqueueMedia = { _, _, _, localId, _ -> if (localId == failing) 0L else 5L }
+                GalleryViewModel.enqueueLineageEvent = { parent, _, _, _, _ -> lineageEvents += parent; "evt" }
+                viewModel.setItemsForTesting(listOf(pair))
+
+                var single: Boolean? = null
+                viewModel.uploadItem(context, jpeg) { single = it }
+                advanceUntilIdle()
+
+                assertEquals(failing, false, single)
+                assertEquals(failing, "NOT_ENQUEUED", viewModel.items.value.single().backupStatus)
+                assertEquals(failing, 1, syncCalls)
+
+                viewModel.toggleSelection(701L)
+                var count = -1
+                viewModel.uploadSelectedItems(context) { count = it }
+                advanceUntilIdle()
+
+                assertEquals(failing, 0, count)
+                assertEquals(failing, "NOT_ENQUEUED", viewModel.items.value.single().backupStatus)
+                assertEquals(
+                    failing,
+                    UploadBatchProgress(completed = 1, total = 1, succeeded = 0, failed = 1, isDone = true),
+                    viewModel.uploadBatchProgress.value,
+                )
+                assertEquals(failing, 2, syncCalls)
+                assertTrue(failing, lineageEvents.isEmpty())
+            }
+        } finally {
+            injectedScope.cancel()
+        }
+    }
 }
