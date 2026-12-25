@@ -682,7 +682,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
         _ = try writeCandidate("DCIM/IMG_0006.JPG")
         _ = try writeCandidate("DCIM/NOTES.XYZ")
         let scanResult = AppleOtgCardScanner.scanDirectory(at: tempDir, deviceLabel: "CARD")
-        let manager = AppleOtgIngestManager(engine: FakeOtgEngine(), stagingRoot: stagingRoot)
+        let manager = makeManager()
         let done = expectation(description: "Import completion")
         var reported: AppleOtgOtherFiles?
         let cancellable = manager.$state.sink { state in
@@ -702,7 +702,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
     @MainActor func testPickedFolderWithOnlySkippedFilesNamesThemInTheError() throws {
         _ = try writeCandidate("CARD/NOTES.XYZ")
         _ = try writeCandidate("CARD/a.wav")
-        let manager = AppleOtgIngestManager(engine: FakeOtgEngine(), stagingRoot: stagingRoot)
+        let manager = makeManager()
         let reported = expectation(description: "error state")
         var errorMessage = ""
         let cancellable = manager.$state.sink { state in
