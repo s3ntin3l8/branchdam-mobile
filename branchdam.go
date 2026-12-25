@@ -706,8 +706,9 @@ type SyncResult struct {
 // The in-process cancel flag (B.2.2, SetCancelFlag) stops the batch and
 // aborts an upload in flight. Whatever stops a batch early -- the cancel
 // flag, the timeout, or the server rejecting the device's credentials
-// (AUTH_FAILED) -- every queued item it had claimed but not finished goes
-// back to the queue without using a retry.
+// (AUTH_FAILED) or giving no response at all (NETWORK_ERROR) -- every queued
+// item it had claimed but not finished goes back to the queue without using a
+// retry.
 func (e *Engine) SyncBatch(opts SyncOptions) (SyncResult, error) {
 	if err := e.requireOpen(); err != nil {
 		return SyncResult{}, err
@@ -900,6 +901,30 @@ func (e *Engine) SetCancelFlag() error {
 	}
 	e.engine.RequestCancel()
 	return nil
+}
+
+// CountFailedUploads returns how many uploads used up their retries.
+func (e *Engine) CountFailedUploads() (int64, error) {
+	if err := e.requireOpen(); err != nil {
+		return 0, err
+	}
+	n, err := e.engine.CountFailedUploads()
+	if err != nil {
+		return 0, newError(CodeDBError, "count failed uploads: %v", err)
+	}
+	return n, nil
+}
+
+// CountFailedEvents returns how many events are FAILED.
+func (e *Engine) CountFailedEvents() (int64, error) {
+	if err := e.requireOpen(); err != nil {
+		return 0, err
+	}
+	n, err := e.engine.CountFailedEvents()
+	if err != nil {
+		return 0, newError(CodeDBError, "count failed events: %v", err)
+	}
+	return n, nil
 }
 
 // ResetFailedUploads resets all FAILED upload items back to PENDING.

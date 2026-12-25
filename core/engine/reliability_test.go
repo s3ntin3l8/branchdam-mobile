@@ -573,3 +573,81 @@ func TestSyncEvents_DeadlineMidRequestDoesNotBurnRetry(t *testing.T) {
 		}
 	}
 }
+
+// closedPortClient points at a port nothing listens on.
+func closedPortClient(t *testing.T) *client.Client {
+	t.Helper()
+	ts := httptest.NewServer(http.NotFoundHandler())
+	ts.Close()
+	return client.New(client.Config{BaseURL: ts.URL, APIKey: "k", AgentID: "pixel"})
+}
+
+func assertUnreachable(t *testing.T, err error) {
+	t.Helper()
+	var ce *client.ClientError
+	if !errors.Is(err, ErrServerUnreachable) || !errors.As(err, &ce) || ce.Code != client.CodeNetworkError {
+		t.Fatalf("error = %v, want NETWORK_ERROR wrapping ErrServerUnreachable", err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v reads as a cancelled batch", err)
+	}
+}
+
+// TestSync_UnreachableServerUsesNoRetry: any number of syncs against a closed
+// port leave uploads and events PENDING with no retry used.
+func TestSync_UnreachableServerUsesNoRetry(t *testing.T) {
+	for name, tusThreshold := range map[string]int64{"single request": 0, "tus": 1} {
+		t.Run(name, func(t *testing.T) {
+			eng, q, dir := newUploadTestEngine(t, &uploadServer{})
+			eng.tusThreshold = tusThreshold
+			a := enqueueFile(t, eng, dir, "a.dng", []byte("aaaa"))
+			b := enqueueFile(t, eng, dir, "b.dng", []byte("bbbb"))
+			recordMedia(t, q, "item", parentNodeUUID)
+			id := enqueueDelete(t, q, "item")
+			eng.c = closedPortClient(t)
+
+			for i := 0; i < 5; i++ {
+				n, err := eng.SyncUploads(context.Background(), 10)
+				if n != 0 {
+					t.Fatalf("uploaded = %d", n)
+				}
+				assertUnreachable(t, err)
+				n, err = eng.SyncEvents(context.Background(), 10)
+				if n != 0 {
+					t.Fatalf("sent = %d", n)
+				}
+				assertUnreachable(t, err)
+			}
+			assertNoInProgress(t, q)
+			assertUploadsPendingUntouched(t, q, a, b)
+			if ev := eventRow(t, q, id); ev.Status != queue.EventPending || ev.RetryCount != 0 {
+				t.Errorf("event = %s/%d, want PENDING/0", ev.Status, ev.RetryCount)
+			}
+		})
+	}
+}
+
+// TestSyncUploads_ConnectionBreakingFileStaysBounded: a file whose upload
+// always drops the connection, on a server that otherwise answers, uses its
+// retries and does not hold up the files behind it.
+func TestSyncUploads_ConnectionBreakingFileStaysBounded(t *testing.T) {
+	srv := &uploadServer{onUpload: func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Header.Get("X-Filename") == "bad.dng" {
+			panic(http.ErrAbortHandler)
+		}
+		return false
+	}}
+	eng, q, dir := newUploadTestEngine(t, srv)
+	bad := enqueueFile(t, eng, dir, "bad.dng", []byte("bad"))
+	good := enqueueFile(t, eng, dir, "good.dng", []byte("good"))
+
+	if n, err := eng.SyncUploads(context.Background(), 10); n != 1 || err != nil {
+		t.Fatalf("SyncUploads = %d, %v; want the good file uploaded", n, err)
+	}
+	if row := uploadRow(t, q, bad.ID); row.Status != queue.UploadPending || row.RetryCount != 1 {
+		t.Errorf("bad row = %s/%d, want PENDING/1", row.Status, row.RetryCount)
+	}
+	if row := uploadRow(t, q, good.ID); row.Status != queue.UploadCompleted {
+		t.Errorf("good row = %s, want COMPLETED", row.Status)
+	}
+}
