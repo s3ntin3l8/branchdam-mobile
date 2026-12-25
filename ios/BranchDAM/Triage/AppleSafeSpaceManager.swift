@@ -445,8 +445,11 @@ public class AppleSafeSpaceManager {
         ).firstObject
     }
 
+    /// `changed` holds the `localId` of every asset the change block left out because it no longer matched its approval.
+    typealias DeleteResult = (deleted: Int, kept: Int, failure: String?, changed: Set<String>)
+
     /// Re-fetch each asset inside the PhotoKit change block. Run off the main actor.
-    static func deleteApproved(_ approvals: [ReclaimAssetApproval]) -> (deleted: Int, kept: Int, failure: String?) {
+    static func deleteApproved(_ approvals: [ReclaimAssetApproval]) -> DeleteResult {
         deletionLock.withLock {
             deleteApproved(
                 approvals,
@@ -466,11 +469,11 @@ public class AppleSafeSpaceManager {
         performChanges: (_ changes: @escaping () -> Void) throws -> Void,
         readAsset: @escaping (String) -> (Asset, ReclaimAssetSnapshot)?,
         deleteAssets: @escaping ([Asset]) -> Void
-    ) -> (deleted: Int, kept: Int, failure: String?) {
-        guard !approvals.isEmpty else { return (0, 0, nil) }
+    ) -> DeleteResult {
+        guard !approvals.isEmpty else { return (0, 0, nil, []) }
         var ready = [ReclaimAssetApproval]()
         var keptIDs = [String]()
-        var kept = 0
+        var changed = Set<String>()
         do {
             try performChanges {
                 var assets = [Asset]()
@@ -478,7 +481,7 @@ public class AppleSafeSpaceManager {
                     guard let (asset, snapshot) = readAsset(approval.localId),
                           snapshot == approval.snapshot else {
                         keptIDs.append(contentsOf: approval.ids)
-                        kept += 1
+                        changed.insert(approval.localId)
                         return false
                     }
                     assets.append(asset)
@@ -490,32 +493,32 @@ public class AppleSafeSpaceManager {
             }
         } catch {
             finishReclaim(ids: approvals.flatMap(\.ids), deleted: false)
-            return (0, kept, error.localizedDescription)
+            return (0, changed.count, error.localizedDescription, changed)
         }
         finishReclaim(ids: keptIDs, deleted: false)
         finishReclaim(ids: ready.flatMap(\.ids), deleted: true)
-        return (ready.count, kept, nil)
+        return (ready.count, changed.count, nil, changed)
     }
 
-    /// Executes safe space reclaim on iOS.
+    /// Executes safe space reclaim on iOS. Every candidate is decided first, then all approvals are
+    /// deleted in one change block, so iOS asks for confirmation once. `deletionHandler` replaces
+    /// PhotoKit's delete in tests.
     public static func reclaimSafeSpace(
         candidates: [SafeSpaceCandidate],
         engineReclaimHandler: ((_ localId: String) -> (eligible: Bool, reason: String))? = nil,
-        deletionHandler: ((_ localId: String) -> Bool)? = nil,
+        deletionHandler: ((_ localIds: [String]) -> Bool)? = nil,
         snapshotHandler: ((_ localId: String) -> ReclaimAssetSnapshot?)? = nil,
         editHashHandler: ((String, ReclaimAssetSnapshot) -> String?)? = nil,
         recordedHashHandler: ((String) -> String?)? = nil
     ) -> AppleSafeSpaceReport {
         var verifiedCount = 0
-        var reclaimedCount = 0
-        var bytesFreed: Int64 = 0
         var keptReasons = [String]()
+        var approved = [(approval: ReclaimAssetApproval, sizeBytes: Int64)]()
 
         for candidate in candidates {
             guard candidate.isVerified else { continue }
             verifiedCount += 1
 
-            let approval: ReclaimAssetApproval
             switch decideReclaim(
                 localId: candidate.localId,
                 engineReclaimHandler: engineReclaimHandler,
@@ -525,30 +528,26 @@ public class AppleSafeSpaceManager {
             ) {
             case .keep(let reason):
                 keptReasons.append(reason)
-                continue
-            case .delete(let approved):
-                approval = approved
+            case .delete(let approval):
+                approved.append((approval, candidate.sizeBytes))
             }
+        }
 
-            let deleted: Bool
-            let changed: Bool
-            if let customDelete = deletionHandler {
-                let bareID = bareLocalID(approval.localId)
-                let current = snapshotHandler.map { $0(bareID) } ?? readSnapshot(localId: bareID)
-                changed = current != approval.snapshot
-                deleted = !changed && customDelete(approval.localId)
-                finishReclaim(ids: approval.ids, deleted: deleted)
+        let approvals = approved.map(\.approval)
+        let result = deletionHandler.map { delete in
+            deleteApproved(approvals, using: delete, snapshotHandler: snapshotHandler)
+        } ?? deleteApproved(approvals)
+
+        var reclaimedCount = 0
+        var bytesFreed: Int64 = 0
+        for (approval, sizeBytes) in approved {
+            if result.changed.contains(approval.localId) {
+                keptReasons.append(assetChangedReason)
+            } else if result.failure != nil {
+                keptReasons.append(String(localized: "Deletion was cancelled or failed"))
             } else {
-                let result = deleteApproved([approval])
-                changed = result.kept > 0
-                deleted = result.deleted == 1
-            }
-
-            if deleted {
                 reclaimedCount += 1
-                bytesFreed += candidate.sizeBytes
-            } else {
-                keptReasons.append(changed ? assetChangedReason : String(localized: "Deletion was cancelled or failed"))
+                bytesFreed += sizeBytes
             }
         }
 
@@ -558,6 +557,28 @@ public class AppleSafeSpaceManager {
             reclaimedCount: reclaimedCount,
             estimatedBytesFreed: bytesFreed,
             keptReasons: keptReasons
+        )
+    }
+
+    /// `deleteApproved` with an injected delete in place of PhotoKit; `false` stands for a cancelled prompt.
+    private static func deleteApproved(
+        _ approvals: [ReclaimAssetApproval],
+        using delete: @escaping ([String]) -> Bool,
+        snapshotHandler: ((_ localId: String) -> ReclaimAssetSnapshot?)?
+    ) -> DeleteResult {
+        var succeeded = true
+        return deleteApproved(
+            approvals,
+            performChanges: { changes in
+                changes()
+                if !succeeded { throw CocoaError(.userCancelled) }
+            },
+            readAsset: { localId -> (String, ReclaimAssetSnapshot)? in
+                let bareID = bareLocalID(localId)
+                let current = snapshotHandler.map { $0(bareID) } ?? readSnapshot(localId: bareID)
+                return current.map { (localId, $0) }
+            },
+            deleteAssets: { succeeded = delete($0) }
         )
     }
 }
