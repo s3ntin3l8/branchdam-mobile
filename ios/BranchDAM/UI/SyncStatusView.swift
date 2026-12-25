@@ -58,7 +58,11 @@ final class SyncStatusViewModel: ObservableObject {
             await BranchDamCoreBridge.shared.countFailedUploadsAsync()
         },
         importer: AppleCameraRollImportNotifier = .shared,
-        notificationsDenied: @escaping @Sendable () async -> Bool = SyncStatusViewModel.systemNotificationsDenied
+        // A closure, not the method reference: Xcode 16.4 rejects the
+        // reference as non-Sendable.
+        notificationsDenied: @escaping @Sendable () async -> Bool = {
+            await SyncStatusViewModel.systemNotificationsDenied()
+        }
     ) {
         self.defaults = defaults
         self.readRequiredClientVersion = readRequiredClientVersion
