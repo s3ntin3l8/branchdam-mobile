@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import com.branchdam.mobile.EngineHolder
 import com.branchdam.mobile.ServerStorage
 import org.junit.Assert.assertEquals
@@ -50,6 +52,15 @@ class SyncStatusServerStorageTest {
         show(ServerStorage.UNKNOWN)
         composeRule.onNodeWithTag(SERVER_STORAGE_FULL_BANNER_TAG).assertDoesNotExist()
         composeRule.onNodeWithTag(SERVER_FREE_SPACE_TAG).assertDoesNotExist()
+    }
+
+    @Test
+    fun failedUploadsRowShowsTheCountAndRetries() {
+        var retries = 0
+        composeRule.setContent { FailedUploadsRow(count = 3L, retryEnabled = true, onRetry = { retries++ }) }
+        composeRule.onNodeWithText("3 uploads failed").assertExists()
+        composeRule.onNodeWithTag(FAILED_UPLOADS_RETRY_TAG).performClick()
+        assertEquals(1, retries)
     }
 
     @Test

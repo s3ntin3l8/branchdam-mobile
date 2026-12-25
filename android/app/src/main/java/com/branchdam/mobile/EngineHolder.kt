@@ -604,6 +604,17 @@ object EngineHolder {
         }
     }
 
+    /** Uploads that used up their retries; [countPendingUploads] excludes them. */
+    fun countFailedUploads(): Long {
+        if (!nativeAvailable.get() || !isInitialized) return 0L
+        return try {
+            queryExecutor.submit(Callable { Branchdam.bindingCountFailedUploads() }).get()
+        } catch (t: Throwable) {
+            Log.w(TAG, "countFailedUploads failed: $t")
+            0L
+        }
+    }
+
     fun resetFailedUploads(): Long {
         if (!nativeAvailable.get() || !isInitialized) return 0L
         return try {

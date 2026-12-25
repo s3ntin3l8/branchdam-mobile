@@ -33,6 +33,7 @@ data class SyncStatusUiState(
     val lastSyncTime: Long = 0L,
     val workerState: String = "Idle",
     val pendingUploadsCount: Long = 0L,
+    val failedUploadsCount: Long = 0L,
     val activeUploadProgress: ActiveUploadProgress? = null,
     val workerNeedsRepair: Boolean = false,
     val connectionAuthFailed: Boolean = false,
@@ -75,6 +76,7 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                 val activeProgress = withContext(ioDispatcher) {
                     EngineHolder.getActiveUploadProgress()
                 }
+                val failedCount = withContext(ioDispatcher) { failedUploadsCountFn() }
                 val pendingCount = if (activeProgress != null || _uiState.value.isSyncing) {
                     withContext(ioDispatcher) { EngineHolder.countPendingUploads() }
                 } else {
@@ -85,6 +87,7 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                     current.copy(
                         activeUploadProgress = activeProgress,
                         pendingUploadsCount = pendingCount,
+                        failedUploadsCount = failedCount,
                         serverStorage = storage,
                     )
                 }
@@ -132,9 +135,11 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                 val isSyncing = snapshot.isSyncing
                 val pendingUploads = withContext(ioDispatcher) { EngineHolder.countPendingUploads() }
                 val storage = withContext(ioDispatcher) { serverStorageFn() }
+                val failedUploads = withContext(ioDispatcher) { failedUploadsCountFn() }
                 _uiState.update { current ->
                     current.copy(
                         serverStorage = storage,
+                        failedUploadsCount = failedUploads,
                         isConnected = engineReady,
                         isSyncing = isSyncing,
                         lastSyncTime = snapshot.lastSyncTime,
@@ -198,9 +203,11 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             val pendingUploads = withContext(ioDispatcher) { EngineHolder.countPendingUploads() }
             val storage = withContext(ioDispatcher) { serverStorageFn() }
+            val failedUploads = withContext(ioDispatcher) { failedUploadsCountFn() }
             _uiState.update { current ->
                 current.copy(
                     serverStorage = storage,
+                    failedUploadsCount = failedUploads,
                     isConnected = EngineHolder.isInitialized(),
                     lastSyncTime = prefs.getLong(BranchDamKeys.LAST_SYNC_TIME, 0L),
                     pendingUploadsCount = pendingUploads,
@@ -211,7 +218,7 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     /**
-     * "Sync Now": retries FAILED uploads and explicitly restarts an immediate
+     * "Sync Now", and "Retry" on the failed uploads row: retries FAILED uploads and explicitly restarts an immediate
      * sync through [SyncScheduler.restartImmediateSync] (`REPLACE`), so it
      * honours the "sync on mobile data" setting (Wi-Fi only unless the user
      * opted in) like every other immediate sync.
@@ -219,10 +226,11 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
     fun triggerSync() {
         val app = getApplication<Application>()
         viewModelScope.launch {
-            withContext(ioDispatcher) { EngineHolder.resetFailedUploads() }
+            withContext(ioDispatcher) { resetFailedUploadsFn() }
             // "Sync Now" is the manual retry: it lifts the server-full pause.
             val storage = withContext(ioDispatcher) { serverStorageFn() }
-            _uiState.update { it.copy(serverStorage = storage) }
+            val failedUploads = withContext(ioDispatcher) { failedUploadsCountFn() }
+            _uiState.update { it.copy(serverStorage = storage, failedUploadsCount = failedUploads) }
             SyncScheduler.restartImmediateSync(app)
             pollActiveUploadProgress()
         }
@@ -326,6 +334,14 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
         /** Test seam: the server's free space and upload pause. */
         @androidx.annotation.VisibleForTesting
         var serverStorageFn: () -> ServerStorage = { EngineHolder.serverStorage() }
+
+        /** Test seam: the number of uploads that ran out of retries. */
+        @androidx.annotation.VisibleForTesting
+        var failedUploadsCountFn: () -> Long = { EngineHolder.countFailedUploads() }
+
+        /** Test seam: puts the failed uploads back in the queue. */
+        @androidx.annotation.VisibleForTesting
+        var resetFailedUploadsFn: () -> Long = { EngineHolder.resetFailedUploads() }
 
         /**
          * Test seam: the dispatcher used for the blocking handshake.

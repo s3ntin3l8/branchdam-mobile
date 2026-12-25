@@ -199,7 +199,7 @@
     <string name="gallery_detail_status_offloaded">Offloaded (Stored on branchDAM node)</string>
     <string name="gallery_detail_status_backed_up">Backed up to branchDAM</string>
     <string name="gallery_detail_status_pending">Pending upload to branchDAM</string>
-    <string name="gallery_detail_status_failed">Upload failed (Will retry)</string>
+    <string name="gallery_detail_status_failed">Upload failed (needs a retry)</string>
     <string name="gallery_detail_status_local">Not backed up (Local only)</string>
     <string name="gallery_detail_backup_status">Backup Status</string>
     <string name="gallery_detail_primary_name">Primary File Name</string>
@@ -265,6 +265,8 @@
     <string name="sync_server_storage_full">Server storage full: uploads paused</string>
     <string name="sync_server_storage_full_hint">Uploads resume on their own once the server has room. Sync now retries right away.</string>
     <string name="sync_pending_uploads_label">Pending Uploads</string>
+    <string name="sync_failed_uploads_label">Failed Uploads</string>
+    <string name="sync_failed_uploads_retry">Retry</string>
     <string name="sync_never_synced">Never synced</string>
     <string name="sync_last_sync">Last Sync</string>
     <string name="sync_syncing">Syncing…</string>
@@ -273,6 +275,10 @@
     <plurals name="sync_pending_uploads">
         <item quantity="one">%1$d item pending upload</item>
         <item quantity="other">%1$d items pending upload</item>
+    </plurals>
+    <plurals name="sync_failed_uploads">
+        <item quantity="one">%1$d upload failed</item>
+        <item quantity="other">%1$d uploads failed</item>
     </plurals>
 
     <!-- Onboarding -->
