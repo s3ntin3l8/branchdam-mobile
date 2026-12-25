@@ -161,6 +161,61 @@ final class PhotoKitObserverTests: XCTestCase {
         ))
     }
 
+    func testRetriesLetAWaitingScanRunBetweenThem() {
+        let store = makeStore { Date(timeIntervalSince1970: 1_000_000) }
+        // Listed and due: an attempt that failed long ago.
+        let past = CameraRollCursorStore(defaults: store.defaults, now: { .distantPast })
+        for id in ["a", "b", "removed"] { past.attemptUpdate(id) { _ in false } }
+        let observer = PhotoKitObserver(cursor: store)
+        var order = [String]()
+        let done = expectation(description: "retries finished")
+
+        observer.scanQueue.sync {
+            observer.scheduleUpdateRetries(canRun: { true }, record: { id in
+                order.append(id)
+                if id == "a" {
+                    observer.scanQueue.async {
+                        order.append("scan")
+                        store.removeUpdateRetries(["removed"])
+                        // A scan during the chain must not start a second one.
+                        observer.scheduleUpdateRetries(canRun: { true }, record: { _ in
+                            XCTFail("A chain is already running")
+                            return true
+                        })
+                    }
+                } else {
+                    done.fulfill()
+                }
+                return true
+            })
+        }
+        wait(for: [done], timeout: 5)
+        observer.scanQueue.sync {}
+        observer.scanQueue.sync {
+            XCTAssertEqual(order, ["a", "scan", "b"])
+            XCTAssertEqual(store.updateRetryCount, 0)
+        }
+    }
+
+    func testRecordedRemovalClearsThePendingRetry() {
+        let dbPath = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(UUID().uuidString).db").path
+        XCTAssertTrue(BranchDamCoreBridge.shared.initialize(
+            dbPath: dbPath, baseURL: "http://localhost:8080", devCleartextHosts: "localhost"
+        ))
+        addTeardownBlock {
+            BranchDamCoreBridge.shared.shutdown()
+            try? FileManager.default.removeItem(atPath: dbPath)
+        }
+        let store = makeStore()
+        let id = "removed-\(UUID().uuidString)/L0/001"
+        store.attemptUpdate(id) { _ in false }
+        XCTAssertEqual(store.updateRetryCount, 1)
+
+        XCTAssertTrue(PhotoKitObserver(cursor: store).recordRemovals([id]))
+        XCTAssertEqual(store.updateRetryCount, 0)
+    }
+
     private func makeStore(now: @escaping () -> Date = Date.init) -> CameraRollCursorStore {
         let suite = "PhotoKitObserverTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

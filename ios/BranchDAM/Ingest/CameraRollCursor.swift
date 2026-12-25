@@ -14,7 +14,7 @@ import Foundation
 /// The token is stored as opaque archived data so this type has no
 /// PhotoKit dependency and can be unit-tested with any `UserDefaults`.
 public final class CameraRollCursorStore: @unchecked Sendable {
-    fileprivate let defaults: UserDefaults
+    let defaults: UserDefaults
     fileprivate let now: () -> Date
     fileprivate let lock = NSLock()
 

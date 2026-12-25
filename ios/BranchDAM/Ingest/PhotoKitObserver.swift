@@ -74,7 +74,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
 
     /// Serialises scans: PhotoKit delivers change callbacks on arbitrary
     /// queues, and two overlapping scans would race on the cursor.
-    private let scanQueue = DispatchQueue(label: "com.branchdam.mobile.photokit-scan", qos: .utility)
+    let scanQueue = DispatchQueue(label: "com.branchdam.mobile.photokit-scan", qos: .utility)
 
     /// Every asset, kept current from each PHChange so assets removed
     /// during this session can be read from `changeDetails(for:)` when
@@ -84,6 +84,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     /// nil when that read failed (persistIntent then asks per asset);
     /// scanQueue only.
     private var queuedStatuses: [String: String]?
+    /// True while a chain of edit retries is running; scanQueue only.
+    private var retryingUpdates = false
 
     public init(
         cursor: CameraRollCursorStore = CameraRollCursorStore(),
@@ -200,14 +202,33 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         finishScan(persisted: result.persisted)
     }
 
-    /// Retries the listed edits whose backoff is over. Each is its own
-    /// block, so a scan already waiting on the queue runs between them.
-    private func scheduleUpdateRetries() {
-        for id in cursor.dueUpdateRetryIDs {
-            scanQueue.async {
-                guard Self.libraryReadable, BranchDamCoreBridge.shared.isInitialized else { return }
-                self.cursor.attemptUpdate(id, record: self.recordUpdatedAsset)
+    /// Retries the listed edits whose backoff is over, one block at a
+    /// time. The next one is queued only when the last has finished, so a
+    /// scan that arrived meanwhile runs between them.
+    func scheduleUpdateRetries(
+        canRun: @escaping () -> Bool = { PhotoKitObserver.libraryReadable && BranchDamCoreBridge.shared.isInitialized },
+        record: ((String) -> Bool)? = nil
+    ) {
+        guard !retryingUpdates else { return }
+        retryingUpdates = true
+        retryUpdates(cursor.dueUpdateRetryIDs[...], canRun: canRun, record: record ?? recordUpdatedAsset)
+    }
+
+    private func retryUpdates(
+        _ ids: ArraySlice<String>,
+        canRun: @escaping () -> Bool,
+        record: @escaping (String) -> Bool
+    ) {
+        scanQueue.async {
+            guard let id = ids.first, canRun() else {
+                self.retryingUpdates = false
+                return
             }
+            // A scan in between may have attempted or removed this entry.
+            if self.cursor.dueUpdateRetryIDs.contains(id) {
+                self.cursor.attemptUpdate(id, record: record)
+            }
+            self.retryUpdates(ids.dropFirst(), canRun: canRun, record: record)
         }
     }
 
@@ -477,7 +498,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         }
     }
 
-    private func recordRemovals(_ localIdentifiers: [String]) -> Bool {
+    func recordRemovals(_ localIdentifiers: [String]) -> Bool {
         guard !localIdentifiers.isEmpty else { return true }
         return AppleSafeSpaceManager.deletionLock.withLock {
             let bridge = BranchDamCoreBridge.shared
@@ -526,7 +547,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         }
     }
 
-    private static var libraryReadable: Bool {
+    static var libraryReadable: Bool {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         return status == .authorized || status == .limited
     }
