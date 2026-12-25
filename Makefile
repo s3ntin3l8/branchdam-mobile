@@ -54,7 +54,7 @@ else
 endif
 
 # BRANCHDAM points at a branchDAM checkout (default: a sibling directory).
-BRANCHDAM ?= ../branchdam
+BRANCHDAM ?= ../branchDAM
 # Refresh core/client/testdata/contract from branchDAM's generated
 # agent-API fixtures, then run the conformance tests against them.
 # contract-sync copies the fixtures of a clean branchDAM checkout, records
@@ -94,8 +94,7 @@ android-test:
 	cd android && if [ -f "./gradlew" ]; then ./gradlew testDebugUnitTest compileReleaseKotlin; fi
 
 # Build the gomobile-bound branchdam library (Android AAR + iOS xcframework).
-# Produces android/app/libs/branchdam.aar and ios/Frameworks/BranchDam.xcframework.
-# Sub-issue A replaces the legacy ios-framework target; old name removed.
+# Produces android/app/libs/branchdam.aar and ios/Frameworks/branchdam.xcframework.
 mobile-build:
 	./scripts/build-mobile.sh
 
@@ -141,6 +140,5 @@ clean:
 	rm -rf dist/ coverage.txt core/coverage.txt \
 		android/app/libs/branchdam.aar \
 		ios/Frameworks/branchdam.xcframework \
-		ios/Frameworks/BranchDam.xcframework \
 		ios/BranchDamCore.xcframework
 	cd android && if [ -f "./gradlew" ]; then ./gradlew clean; fi

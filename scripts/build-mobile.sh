@@ -25,9 +25,7 @@ set -euo pipefail
 # of the consumer's minSdk; the AAR links against API 21 stubs that
 # are no-ops on devices above 21).
 #
-# Sub-issue A ships this as the single source of truth for the mobile
-# library build. Sub-issues B+ add the real Engine API; this script does
-# not change.
+# This script is the single source of truth for the mobile library build.
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PUBLIC_PKG="github.com/s3ntin3l8/branchdam-mobile"
