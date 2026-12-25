@@ -689,9 +689,11 @@ type SyncOptions struct {
 	IncludeUploads bool
 }
 
-// SyncResult reports what SyncBatch did. Counts are best-effort; if the
-// batch is cancelled mid-flight the partial counts are returned with
-// CONTEXT_CANCELED.
+// SyncResult reports what SyncBatch did. Counts are best-effort. A batch
+// stopped by the cancel flag (SetCancelFlag) returns them with a nil
+// error, so they do not tell a cancelled run from a finished one. If the
+// batch timeout is what stops the upload or event phase, the partial counts
+// are returned with CONTEXT_CANCELED.
 type SyncResult struct {
 	Uploaded   int64
 	EventsSent int64
@@ -703,12 +705,23 @@ type SyncResult struct {
 // is complex and the SyncOptions already carry the equivalent
 // information).
 //
-// The in-process cancel flag (B.2.2, SetCancelFlag) stops the batch and
-// aborts an upload in flight. Whatever stops a batch early -- the cancel
-// flag, the timeout, or the server rejecting the device's credentials
-// (AUTH_FAILED) or giving no response at all (NETWORK_ERROR) -- every queued
-// item it had claimed but not finished goes back to the queue without using a
-// retry.
+// The in-process cancel flag (B.2.2, SetCancelFlag) ends one sync phase and
+// aborts an upload in flight. It is not an error: SyncBatch goes on to the
+// rest of the cycle (events, server state refresh, removals, telemetry) and
+// returns success. The upload and event sync phases each consume a flag they
+// find set when they start and then do nothing; server state refresh,
+// removals and telemetry do not check the flag. So a flag set during the
+// upload phase is still set when the event phase starts, and no events are
+// sent in that run; a flag set before the upload phase makes that phase a
+// no-op, and events are still sent. A flag set during the event phase stops
+// that batch before its next event but not the later phases (server state
+// refresh, removals, telemetry). A flag set during the event phase or later
+// stays set for the next sync.
+//
+// Whatever stops a batch early -- the cancel flag, the timeout, or the server
+// rejecting the device's credentials (AUTH_FAILED) or giving no response at
+// all (NETWORK_ERROR) -- every queued item it had claimed but not finished
+// goes back to the queue without using a retry.
 func (e *Engine) SyncBatch(opts SyncOptions) (SyncResult, error) {
 	if err := e.requireOpen(); err != nil {
 		return SyncResult{}, err
@@ -892,9 +905,11 @@ func (e *Engine) ReportTelemetry() error {
 }
 
 // SetCancelFlag requests an in-flight SyncBatch to stop at the next
-// per-item checkpoint. The flag is captured and reset at the start of
-// each SyncBatch, so a single SetCancelFlag only affects the in-flight
-// sync; subsequent syncs are unaffected. (B.2.2)
+// per-item checkpoint and aborts an upload in flight; see SyncBatch for
+// what it then returns. The flag stays set until a sync phase starts and
+// consumes it. Set while no sync is running, it makes the next upload phase
+// (or the event phase, in an events-only sync) a no-op. The same happens to
+// the next sync if no later phase of the current one consumes it. (B.2.2)
 func (e *Engine) SetCancelFlag() error {
 	if e.engine == nil {
 		return newError(CodeDBError, "engine not open")

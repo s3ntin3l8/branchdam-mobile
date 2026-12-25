@@ -298,7 +298,9 @@ func BindingSetMediaOffloaded(localID string, isOffloaded bool) error {
 	return e.SetMediaOffloaded(localID, isOffloaded)
 }
 
-// BindingSetCancelFlag requests cancellation of the current sync batch.
+// BindingSetCancelFlag requests cancellation of the current sync batch,
+// which still returns success. With no sync running, the next one's upload
+// phase does nothing. See Engine.SetCancelFlag.
 func BindingSetCancelFlag() error {
 	e, release, err := acquireBindingEngine()
 	if err != nil {
