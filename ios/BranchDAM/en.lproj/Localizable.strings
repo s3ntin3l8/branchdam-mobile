@@ -284,11 +284,6 @@
 "60 s" = "60 s";
 "120 s" = "120 s";
 "300 s" = "300 s";
-"Observer Debounce" = "Observer Debounce";
-"Delay before processing camera roll changes." = "Delay before processing camera roll changes.";
-"250 ms" = "250 ms";
-"500 ms" = "500 ms";
-"1000 ms" = "1000 ms";
 
 /* QR scanner */
 "Scanner Unavailable" = "Scanner Unavailable";

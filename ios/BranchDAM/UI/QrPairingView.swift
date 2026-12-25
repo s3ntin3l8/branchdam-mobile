@@ -464,7 +464,6 @@ private struct AppearanceSettingsView: View {
 private struct AdvancedSettingsView: View {
     @AppStorage(BranchDamKeys.uploadBatchSize.rawValue) private var uploadBatchSize = 10
     @AppStorage(BranchDamKeys.syncTimeoutSecs.rawValue) private var syncTimeoutSecs = 120
-    @AppStorage(BranchDamKeys.observerDebounceMs.rawValue) private var observerDebounceMs = 500
 
     var body: some View {
         Form {
@@ -486,16 +485,6 @@ private struct AdvancedSettingsView: View {
                     Text("300 s").tag(300)
                 }
                 Text("Max seconds to wait for a sync batch.")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-            Section {
-                Picker("Observer Debounce", selection: $observerDebounceMs) {
-                    Text("250 ms").tag(250)
-                    Text("500 ms").tag(500)
-                    Text("1000 ms").tag(1000)
-                }
-                Text("Delay before processing camera roll changes.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }

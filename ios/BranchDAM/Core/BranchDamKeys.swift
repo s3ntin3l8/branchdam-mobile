@@ -119,10 +119,6 @@ public enum BranchDamKeys: String {
     /// `BranchDamCoreBridge.syncBatchOutcome` by `BackgroundSyncManager`.
     case syncTimeoutSecs = "branchdam_sync_timeout_secs"
 
-    /// Debounce window (milliseconds) for PhotoKit change callbacks.
-    /// Read by `PhotoKitObserver` when coalescing rapid library changes.
-    case observerDebounceMs = "branchdam_observer_debounce_ms"
-
     /// Camera-roll scan date cursor (seconds since epoch, a Double):
     /// assets created after it are new. Read and written by
     /// `CameraRollCursorStore`. Same key and unit as the Android
@@ -218,7 +214,6 @@ extension BranchDamKeys {
         public static let SYNC_ONLY_WHILE_CHARGING = "branchdam_sync_only_while_charging"
         public static let UPLOAD_BATCH_SIZE = "branchdam_upload_batch_size"
         public static let SYNC_TIMEOUT_SECS = "branchdam_sync_timeout_secs"
-        public static let OBSERVER_DEBOUNCE_MS = "branchdam_observer_debounce_ms"
         public static let OBSERVER_LAST_SCANNED_TIMESTAMP = "branchdam_observer_last_scanned_timestamp"
         public static let THEME_MODE = "branchdam_theme_mode"
         public static let LAST_SYNC_TIME = "branchdam_last_sync_time"
