@@ -2,6 +2,44 @@ import SwiftUI
 import UserNotifications
 import Photos
 
+/// What opening the app does with the engine and the camera roll. The engine
+/// opens whatever the photo access is: pairing, the Server tab and card
+/// imports work without it (#612). Only observing the library needs access.
+enum EngineLaunch {
+    static func canObserveLibrary(_ status: PHAuthorizationStatus) -> Bool {
+        status == .authorized || status == .limited
+    }
+
+    /// At launch: the engine is open before the first view reads it.
+    static func launch(
+        status: PHAuthorizationStatus,
+        openEngine: () -> Void = { BranchDamCoreBridge.shared.startEngineIfNeeded() },
+        startObserving: () -> Void = { PhotoKitObserver.shared.startObserving() }
+    ) {
+        openEngine()
+        if canObserveLibrary(status) {
+            startObserving()
+        }
+    }
+
+    /// On return to the foreground. Opening blocks, so it runs off the main actor.
+    @MainActor
+    static func foreground(
+        status: PHAuthorizationStatus,
+        openEngine: () async -> Void = { await BranchDamCoreBridge.shared.startEngineIfNeededAsync() },
+        startObserving: () -> Void = { PhotoKitObserver.shared.startObserving() },
+        scanForChanges: () -> Void = { PhotoKitObserver.shared.scanForChanges() }
+    ) async {
+        await openEngine()
+        if canObserveLibrary(status) {
+            startObserving()
+            // startObserving() is a no-op once observing, and a scan
+            // skipped while the engine was closed must run.
+            scanForChanges()
+        }
+    }
+}
+
 @main
 struct BranchDAMApp: App {
 
@@ -11,15 +49,9 @@ struct BranchDAMApp: App {
         // paired.
         PairingStatus.migrateIfNeeded()
 
-        let authorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-
-        // Only initialize engine and start observing if camera-roll
-        // access has already been granted. WelcomeView handles the
-        // first-launch permission request flow.
-        if authorizationStatus == .authorized || authorizationStatus == .limited {
-            BranchDamCoreBridge.shared.startEngineIfNeeded()
-            PhotoKitObserver.shared.startObserving()
-        }
+        // Observes only if camera-roll access has already been granted.
+        // WelcomeView handles the first-launch permission request flow.
+        EngineLaunch.launch(status: PHPhotoLibrary.authorizationStatus(for: .readWrite))
 
         BackgroundSyncManager.shared.registerBackgroundTasks()
         // Notification actions are only delivered to the center's

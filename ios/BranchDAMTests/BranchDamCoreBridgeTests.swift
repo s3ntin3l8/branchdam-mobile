@@ -1,4 +1,5 @@
 import ImageIO
+import Photos
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
@@ -63,6 +64,40 @@ final class BranchDamCoreBridgeTests: XCTestCase {
 
         XCTAssertTrue(bridge.startEngineIfNeeded())
         XCTAssertEqual(bridge.configuredBaseURL, "https://dam.example.com")
+    }
+
+    @MainActor
+    func testLaunchWithDeniedPhotoAccessOpensThePairedEngine() async {
+        let defaults = UserDefaults.standard
+        let keys = [BranchDamKeys.serverUrl.rawValue, BranchDamKeys.pairedServerUrl.rawValue]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { zip(keys, saved).forEach { defaults.set($1, forKey: $0) } }
+        keys.forEach { defaults.set("https://dam.example.com", forKey: $0) }
+        let bridge = BranchDamCoreBridge.shared
+        var observed = 0
+
+        bridge.shutdown()
+        EngineLaunch.launch(status: .denied, startObserving: { observed += 1 })
+        XCTAssertTrue(bridge.isInitialized)
+
+        bridge.shutdown()
+        await EngineLaunch.foreground(
+            status: .denied,
+            startObserving: { observed += 1 },
+            scanForChanges: { observed += 1 }
+        )
+        XCTAssertTrue(bridge.isInitialized)
+        XCTAssertEqual(observed, 0)
+    }
+
+    func testLaunchObservesOnlyWithPhotoAccess() {
+        for status: PHAuthorizationStatus in [.notDetermined, .restricted, .denied, .authorized, .limited] {
+            var opened = 0
+            var observed = 0
+            EngineLaunch.launch(status: status, openEngine: { opened += 1 }, startObserving: { observed += 1 })
+            XCTAssertEqual(opened, 1, "status \(status.rawValue)")
+            XCTAssertEqual(observed, status == .authorized || status == .limited ? 1 : 0, "status \(status.rawValue)")
+        }
     }
 
     func testEnqueueMediaMock() {

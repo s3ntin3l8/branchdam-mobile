@@ -177,16 +177,11 @@ public struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             authorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-            // If the user granted access in Settings while the app was
-            // backgrounded, start the engine + observer now.
-            if authorizationStatus == .authorized || authorizationStatus == .limited {
-                Task {
-                    await BranchDamCoreBridge.shared.startEngineIfNeededAsync()
-                    PhotoKitObserver.shared.startObserving()
-                    // startObserving() is a no-op once observing, and a
-                    // scan skipped while the engine was closed must run.
-                    PhotoKitObserver.shared.scanForChanges()
-                }
+            // Opens the engine whatever the access; if it was granted in
+            // Settings while backgrounded, starts the observer too.
+            let status = authorizationStatus
+            Task {
+                await EngineLaunch.foreground(status: status)
             }
         }
     }
