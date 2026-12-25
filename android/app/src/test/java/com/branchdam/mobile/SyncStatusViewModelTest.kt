@@ -81,6 +81,32 @@ class SyncStatusViewModelTest {
         SyncStatusViewModel.ioDispatcher = kotlinx.coroutines.Dispatchers.IO
         SyncStatusViewModel.reachabilityTimeoutMs = 5_000L
         SyncStatusViewModel.serverStorageFn = { com.branchdam.mobile.EngineHolder.serverStorage() }
+        SyncStatusViewModel.failedUploadsCountFn = { com.branchdam.mobile.EngineHolder.countFailedUploads() }
+        SyncStatusViewModel.resetFailedUploadsFn = { com.branchdam.mobile.EngineHolder.resetFailedUploads() }
+    }
+
+    @Test
+    fun testFailedUploadsAreShownAndRetryResetsThem() = runTest(testDispatcher) {
+        SyncStatusViewModel.testConnectionFn = { true }
+        var failed = 2L
+        var resets = 0
+        SyncStatusViewModel.failedUploadsCountFn = { failed }
+        SyncStatusViewModel.resetFailedUploadsFn = {
+            resets++
+            failed.also { failed = 0L }
+        }
+
+        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        assertEquals(2L, viewModel.uiState.value.failedUploadsCount)
+
+        viewModel.triggerSync()
+        // runCurrent: the enqueued sync keeps the progress poll re-arming.
+        runCurrent()
+        viewModel.viewModelScope.cancel()
+
+        assertEquals(1, resets)
+        assertEquals(0L, viewModel.uiState.value.failedUploadsCount)
     }
 
     @Test

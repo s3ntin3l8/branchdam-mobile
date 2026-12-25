@@ -252,7 +252,8 @@ fun SyncStatusScreen(
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent)
                         ) {
                             Text(
-                                text = if (uiState.pendingUploadsCount == 0L) {
+                                // Failed uploads aren't pending, but they aren't backed up either.
+                                text = if (uiState.pendingUploadsCount == 0L && uiState.failedUploadsCount == 0L) {
                                     stringResource(R.string.sync_all_backed_up)
                                 } else {
                                     quantityStringResource(
@@ -269,6 +270,18 @@ fun SyncStatusScreen(
                             thickness = 0.5.dp,
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                         )
+                        if (uiState.failedUploadsCount > 0L) {
+                            FailedUploadsRow(
+                                count = uiState.failedUploadsCount,
+                                retryEnabled = uiState.isServerReachable && !uiState.isSyncing,
+                                onRetry = { viewModel.triggerSync() },
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                        }
                         if (uiState.serverStorage.known) {
                             ServerFreeSpaceRow(uiState.serverStorage)
                             HorizontalDivider(
@@ -354,8 +367,35 @@ fun SyncStatusScreen(
     }
 }
 
+const val FAILED_UPLOADS_RETRY_TAG = "sync_failed_uploads_retry"
 const val SERVER_FREE_SPACE_TAG = "sync_server_free_space"
 const val SERVER_STORAGE_FULL_BANNER_TAG = "sync_server_storage_full_banner"
+
+/** The uploads that ran out of retries, with the manual retry. */
+@Composable
+internal fun FailedUploadsRow(count: Long, retryEnabled: Boolean, onRetry: () -> Unit) {
+    ListItem(
+        overlineContent = { Text(stringResource(R.string.sync_failed_uploads_label)) },
+        trailingContent = {
+            TextButton(
+                onClick = onRetry,
+                enabled = retryEnabled,
+                modifier = Modifier.testTag(FAILED_UPLOADS_RETRY_TAG),
+            ) { Text(stringResource(R.string.sync_failed_uploads_retry)) }
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    ) {
+        Text(
+            quantityStringResource(
+                R.plurals.sync_failed_uploads,
+                count.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                count,
+            ),
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+}
 
 /** "Server: 1.2 TB free", shown while the server's free space is known. */
 @Composable

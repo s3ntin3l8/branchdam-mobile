@@ -296,6 +296,21 @@ class SyncWorkerDrainLoopTest {
     }
 
     @Test
+    fun testNetworkFailureAsksForRetryAndLeavesLastSyncTimeUnchanged() = kotlinx.coroutines.runBlocking {
+        prefs.edit().putLong(BranchDamKeys.LAST_SYNC_TIME, 12_345L).commit()
+        var calls = 0
+        SyncWorker.pendingCountFn = { 5L }
+        SyncWorker.syncBatchFn = { _, _ ->
+            calls++
+            SyncBatchOutcome.Failed("NETWORK_ERROR", "branchdam: NETWORK_ERROR: server unreachable")
+        }
+
+        assertEquals(androidx.work.ListenableWorker.Result.retry(), buildWorker().doWork())
+        assertEquals(1, calls)
+        assertEquals(12_345L, prefs.getLong(BranchDamKeys.LAST_SYNC_TIME, 0L))
+    }
+
+    @Test
     fun testContextCanceledContinuesOnlyWhenPendingCountDropped() = kotlinx.coroutines.runBlocking {
         var pending = 15L
         var calls = 0
