@@ -261,6 +261,50 @@ func TestSyncEvents_NoDeleteEventForServerRemoval(t *testing.T) {
 	}
 }
 
+// An item restored on the phone keeps its upload record and is not enqueued
+// again, so the restore itself forgets the removal.
+func TestSyncEvents_DeleteReportedAfterRestoreOfServerRemoval(t *testing.T) {
+	for _, acked := range []bool{true, false} {
+		eng, q, srv := newEventTestEngine(t)
+		const uri = "content://media/external/images/media/78"
+		recordMedia(t, q, uri, parentNodeUUID)
+		if _, err := q.SyncServerRemovals([]queue.RemovalIn{{ID: 9, NodeUUID: parentNodeUUID}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := q.RecordRemovalResults(map[int64]string{1: "removed"}); err != nil {
+			t.Fatal(err)
+		}
+		if acked {
+			if err := q.MarkRemovalsAcked([]int64{9}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		enqueueDelete(t, q, uri)
+		syncEvents(t, eng, 10)
+
+		restore(t, eng, uri)
+
+		if removed, err := q.IsRemovedByServer(uri); err != nil || removed {
+			t.Fatalf("acked=%v: IsRemovedByServer = %v, %v after the restore, want false", acked, removed, err)
+		}
+		unacked, err := q.ListUnackedRemovals(10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if acked && len(unacked) != 0 {
+			t.Errorf("unacked = %+v, want none", unacked)
+		}
+		if !acked && (len(unacked) != 1 || unacked[0] != (queue.RemovalAnswer{RemovalID: 9, Result: "removed"})) {
+			t.Errorf("acked=%v: unacked = %+v, want removal 9 still to be acked removed", acked, unacked)
+		}
+		id := enqueueDelete(t, q, uri)
+		syncEvents(t, eng, 10)
+		if got := eventRow(t, q, id).Status; got != queue.EventSent || len(srv.sent()) != 1 {
+			t.Errorf("acked=%v: status = %s, sent = %d, want the delete sent", acked, got, len(srv.sent()))
+		}
+	}
+}
+
 // The delete echo stays suppressed when the item is uploaded again before the
 // queued delete was dispatched, also when the server revived the same node,
 // and a removal not acked yet is still acked.
