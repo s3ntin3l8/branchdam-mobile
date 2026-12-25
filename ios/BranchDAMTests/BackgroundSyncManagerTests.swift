@@ -312,7 +312,14 @@ final class BackgroundSyncManagerTests: XCTestCase {
 
         let finished = expectation(description: "drain finished")
         if background {
-            manager.runBackgroundSync(isOnCellular: false, complete: { _ in finished.fulfill() }, cancel: {})
+            // Not the default .background queue: a loaded runner may not
+            // schedule it in time, and the drain then stays active and
+            // swallows the triggers of later tests.
+            manager.runBackgroundSync(
+                isOnCellular: false,
+                queue: .global(qos: .userInitiated),
+                complete: { _ in finished.fulfill() },
+                cancel: {})
         } else {
             manager.triggerImmediateSync(isOnCellular: false) { _ in finished.fulfill() }
         }
