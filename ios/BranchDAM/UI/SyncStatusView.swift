@@ -99,8 +99,9 @@ final class SyncStatusViewModel: ObservableObject {
                 let now = Date()
                 self.defaults.set(now.timeIntervalSince1970, forKey: Self.lastSyncTimeKey)
                 self.lastSyncTime = now
-                self.needsRepair = self.defaults.double(forKey: BranchDamKeys.syncAuthFailedAt.rawValue) > 0
                 self.accountDisabled = self.defaults.double(forKey: BranchDamKeys.syncAccountDisabledAt.rawValue) > 0
+                self.needsRepair = !self.accountDisabled
+                    && self.defaults.double(forKey: BranchDamKeys.syncAuthFailedAt.rawValue) > 0
                 self.isSyncing = false
                 self.activeProgress = nil
 
