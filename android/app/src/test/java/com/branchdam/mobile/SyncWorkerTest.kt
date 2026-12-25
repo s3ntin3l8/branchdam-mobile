@@ -91,6 +91,15 @@ class SyncWorkerOutcomeTest {
     }
 
     @Test
+    fun testServerPathRejectionsAreNotRetried() {
+        for (code in listOf(CoreErrorCodes.PATH_RESERVED, CoreErrorCodes.PATH_CONFLICT)) {
+            val rejected = SyncBatchOutcome.Failed(code, "branchdam: $code: rejected")
+            assertEquals(code, coreErrorCode(rejected.message))
+            assertEquals(SyncWorker.Decision.FAILURE, SyncWorker.decide(rejected, 0, SyncWorker.MAX_ATTEMPTS))
+        }
+    }
+
+    @Test
     fun testCancelledBatchGetsOneAttemptBeyondTheTransientBudget() {
         val cancelled = SyncBatchOutcome.Failed(CoreErrorCodes.CONTEXT_CANCELED, "branchdam: CONTEXT_CANCELED: sync uploads cancelled")
         val max = SyncWorker.MAX_ATTEMPTS
