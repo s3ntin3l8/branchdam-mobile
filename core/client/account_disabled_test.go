@@ -66,8 +66,13 @@ func TestAccountDisabled_EveryRequestPath(t *testing.T) {
 			t.Errorf("%s: a disabled account must not reject the upload", name)
 		}
 		disabled = false
-		if err := call(); IsAccountDisabledError(err) {
-			t.Errorf("%s: plain 403 read as ACCOUNT_DISABLED: %v", name, err)
+		err = call()
+		if strings.HasPrefix(name, "tus ") {
+			if !errors.Is(err, ErrTusUploadRejected) || IsAccountDisabledError(err) {
+				t.Errorf("%s: plain 403 = %v, want ErrTusUploadRejected", name, err)
+			}
+		} else if !errors.As(err, &ce) || ce.Code != CodeAuthFailed {
+			t.Errorf("%s: plain 403 = %v, want AUTH_FAILED", name, err)
 		}
 	}
 }

@@ -219,7 +219,19 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                 if (isSyncing) {
                     pollActiveUploadProgress()
                 }
+                onWorkerState(latest?.state)
             }
+        }
+    }
+
+    /**
+     * A successful sync can mean an admin re-enabled the account since the
+     * connection check was refused, so ask again. WorkManager also replays
+     * old successes, so the server's answer decides, not the state.
+     */
+    internal fun onWorkerState(state: WorkInfo.State?) {
+        if (state == WorkInfo.State.SUCCEEDED && _uiState.value.connectionAccountDisabled) {
+            checkConnection()
         }
     }
 

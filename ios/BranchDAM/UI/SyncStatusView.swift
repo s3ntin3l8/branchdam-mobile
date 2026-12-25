@@ -40,9 +40,10 @@ final class SyncStatusViewModel: ObservableObject {
         isEngineReady = BranchDamCoreBridge.shared.isInitialized
         let ts = defaults.double(forKey: Self.lastSyncTimeKey)
         lastSyncTime = ts > 0 ? Date(timeIntervalSince1970: ts) : nil
-        needsRepair = defaults.double(forKey: BranchDamKeys.syncAuthFailedAt.rawValue) > 0
         retryingEditCount = CameraRollCursorStore(defaults: defaults).updateRetryCount
         accountDisabled = defaults.double(forKey: BranchDamKeys.syncAccountDisabledAt.rawValue) > 0
+        // Re-pairing can't help a disabled account.
+        needsRepair = !accountDisabled && defaults.double(forKey: BranchDamKeys.syncAuthFailedAt.rawValue) > 0
         refreshQueueMetrics()
     }
 
@@ -176,6 +177,9 @@ final class SyncStatusViewModel: ObservableObject {
             return
         }
         if coreErrorCode(error) == CoreErrorCodes.accountDisabled {
+            // Persisted as a sync records it, so it survives `refresh()`.
+            defaults.set(Date().timeIntervalSince1970, forKey: BranchDamKeys.syncAccountDisabledAt.rawValue)
+            defaults.removeObject(forKey: BranchDamKeys.syncAuthFailedAt.rawValue)
             accountDisabled = true
             needsRepair = false
         }

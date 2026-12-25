@@ -68,12 +68,19 @@ final class SyncStatusViewModelTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
+        // A sync before this change recorded the refusal as an auth failure.
+        defaults.set(1_700_000_000.0, forKey: BranchDamKeys.syncAuthFailedAt.rawValue)
         let vm = SyncStatusViewModel(defaults: defaults)
         vm.applyConnectionDiagnostic("branchdam: ACCOUNT_DISABLED: http error 403")
         XCTAssertTrue(vm.accountDisabled)
         XCTAssertFalse(vm.needsRepair)
 
+        vm.refresh()
+        XCTAssertTrue(vm.accountDisabled)
+        XCTAssertFalse(vm.needsRepair)
+
         vm.applyConnectionDiagnostic(nil)
+        vm.refresh()
         XCTAssertFalse(vm.accountDisabled)
     }
 
