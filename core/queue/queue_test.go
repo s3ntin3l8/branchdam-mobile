@@ -518,6 +518,35 @@ func TestMediaStateAndGetMediaStatus(t *testing.T) {
 	}
 }
 
+// TestGetAllMediaStatusesHasNoFilenameKey: camera names repeat, so a
+// filename key would report a never-uploaded photo as backed up.
+func TestGetAllMediaStatusesHasNoFilenameKey(t *testing.T) {
+	q, err := Open(filepath.Join(t.TempDir(), "queue.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer q.Close()
+
+	id, err := q.EnqueueUpload(&UploadItem{LocalPath: "/staged/L1", TargetFilename: "IMG_0001.JPG", Blake3Hash: "h1"})
+	if err != nil {
+		t.Fatalf("EnqueueUpload failed: %v", err)
+	}
+	if _, err := q.db.Exec(`UPDATE upload_queue SET status = 'COMPLETED' WHERE id = ?`, id); err != nil {
+		t.Fatalf("complete upload failed: %v", err)
+	}
+
+	statuses, err := q.GetAllMediaStatuses()
+	if err != nil {
+		t.Fatalf("GetAllMediaStatuses failed: %v", err)
+	}
+	if st, ok := statuses["IMG_0001.JPG"]; ok {
+		t.Fatalf("filename must not be a key, got %q", st)
+	}
+	if statuses["/staged/L1"] != "COMPLETED" {
+		t.Fatalf("expected the local_path key to stay, got %v", statuses)
+	}
+}
+
 // TestGetAllMediaStatusesFailsWhenTheUploadQueueCannotBeRead: a map that
 // silently lost the upload_queue rows would lack the local_path keys a
 // shell looks a staged copy up by, so every staged copy would look
@@ -605,7 +634,7 @@ func (iterStopStmt) Query([]driver.Value) (driver.Rows, error) { return &iterSto
 type iterStopRows struct{ served bool }
 
 func (r *iterStopRows) Columns() []string {
-	return []string{"source_path_hash", "local_path", "target_filename", "blake3_hash", "status"}
+	return []string{"source_path_hash", "local_path", "blake3_hash", "status"}
 }
 func (r *iterStopRows) Close() error { return nil }
 func (r *iterStopRows) Next(dest []driver.Value) error {
@@ -615,9 +644,8 @@ func (r *iterStopRows) Next(dest []driver.Value) error {
 	r.served = true
 	dest[0] = "src-hash"
 	dest[1] = "/staging/one.jpg"
-	dest[2] = "one.jpg"
-	dest[3] = "b3-one"
-	dest[4] = "PENDING"
+	dest[2] = "b3-one"
+	dest[3] = "PENDING"
 	return nil
 }
 

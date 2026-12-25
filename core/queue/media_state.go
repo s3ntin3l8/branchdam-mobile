@@ -273,7 +273,7 @@ func (q *Queue) GetMediaStatus(localID string) (string, error) {
 	return "NOT_ENQUEUED", nil
 }
 
-// GetAllMediaStatuses returns a map of localID/localPath/filename/srcPathHash -> status
+// GetAllMediaStatuses returns a map of localID/localPath/srcPathHash/blake3Hash -> status
 // ("COMPLETED", "PENDING", "IN_PROGRESS", "FAILED", "OFFLOADED") for all items in local_media_state and upload_queue.
 //
 // A failed upload_queue read is an error, not a partial map: the
@@ -285,6 +285,9 @@ func (q *Queue) GetMediaStatus(localID string) (string, error) {
 // cannot decode) loses the same keys as a query that never ran, so the
 // iteration is checked as well. A failed local_media_state read only
 // costs the per-item keys, so it stays best effort.
+//
+// The target filename is never a key: camera names repeat, so it would
+// report a photo as backed up because another one of the same name is.
 func (q *Queue) GetAllMediaStatuses() (map[string]string, error) {
 	q.mu.RLock()
 	defer q.mu.RUnlock()
@@ -292,13 +295,13 @@ func (q *Queue) GetAllMediaStatuses() (map[string]string, error) {
 	result := make(map[string]string)
 
 	// 1. Query upload_queue for all upload items
-	rows, err := q.db.Query(`SELECT source_path_hash, local_path, target_filename, blake3_hash, status FROM upload_queue ORDER BY id ASC`)
+	rows, err := q.db.Query(`SELECT source_path_hash, local_path, blake3_hash, status FROM upload_queue ORDER BY id ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("query upload queue failed: %w", err)
 	}
 	for rows.Next() {
-		var srcHash, localPath, filename, blake3Hash, statusStr string
-		if err := rows.Scan(&srcHash, &localPath, &filename, &blake3Hash, &statusStr); err != nil {
+		var srcHash, localPath, blake3Hash, statusStr string
+		if err := rows.Scan(&srcHash, &localPath, &blake3Hash, &statusStr); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("read upload queue failed: %w", err)
 		}
@@ -318,9 +321,6 @@ func (q *Queue) GetAllMediaStatuses() (map[string]string, error) {
 		}
 		if localPath != "" {
 			result[localPath] = st
-		}
-		if filename != "" {
-			result[filename] = st
 		}
 		if blake3Hash != "" {
 			result[blake3Hash] = st

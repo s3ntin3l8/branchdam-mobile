@@ -598,8 +598,7 @@ public class GalleryViewModel: ObservableObject {
     }
 
     private func refreshStatuses(for targets: [PendingImportItem]) async {
-        let targetByID = Dictionary(uniqueKeysWithValues: targets.map { ($0.localId, $0.filename) })
-        let targetIDs = Set(targetByID.keys)
+        let targetIDs = Set(targets.map(\.localId))
         let currentItems = items.filter { targetIDs.contains($0.id) }
         let fetchStatuses = loadMediaStatuses
         let fetchServerStates = loadServerStates
@@ -614,11 +613,7 @@ public class GalleryViewModel: ObservableObject {
                 let types = resources.map(\.type)
                 let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
                 let hasEdit = AssetResourcePlan.editIndex(of: types) != nil
-                let filename = targetByID[item.id] ?? ""
-                let primaryStatus = statuses[item.id]
-                    ?? statuses["ph://\(item.id)"]
-                    ?? (filename.isEmpty ? nil : statuses[filename])
-                    ?? "NOT_ENQUEUED"
+                let primaryStatus = Self.primaryBackupStatus(id: item.id, allStatuses: statuses)
                 let backupStatus = Self.effectiveBackupStatus(
                     id: item.id,
                     hasAlternatePhoto: hasAlternatePhoto,
@@ -924,7 +919,7 @@ public class GalleryViewModel: ObservableObject {
                 let meta = metadata[index]
                 let types = meta.resourceTypes
                 let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
-                let primaryStatus = statuses[meta.id] ?? statuses["ph://\(meta.id)"] ?? statuses[meta.filename] ?? "NOT_ENQUEUED"
+                let primaryStatus = primaryBackupStatus(id: meta.id, allStatuses: statuses)
                 let backupStatus = effectiveBackupStatus(
                     id: meta.id, hasAlternatePhoto: hasAlternatePhoto,
                     hasEdit: AssetResourcePlan.editIndex(of: types) != nil,
@@ -958,6 +953,11 @@ public class GalleryViewModel: ObservableObject {
             }
             await publish(.refine(0..<refined.count, paired))
         }
+    }
+
+    /// Looks up by asset id only: camera filenames repeat.
+    nonisolated static func primaryBackupStatus(id: String, allStatuses: [String: String]) -> String {
+        allStatuses[id] ?? allStatuses["ph://\(id)"] ?? "NOT_ENQUEUED"
     }
 
     nonisolated static func effectiveBackupStatus(

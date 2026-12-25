@@ -643,7 +643,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         serverStates: Map<String, String> = emptyMap(),
     ): Pair<List<GalleryItem>, List<String>> {
         fun stateOf(item: MediaItem?): String? = item?.let {
-            serverStates[it.contentUri] ?: serverStates[it.filePath] ?: serverStates[it.displayName]
+            serverStates[it.contentUri] ?: serverStates[it.filePath]
         }
         val pairs = PairDetector.findPairs(allItems)
         val pairedRawIds = mutableSetOf<Long>()
@@ -670,12 +670,10 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
                 val jpegStatus = allStatuses[item.contentUri]
                     ?: allStatuses[item.filePath]
-                    ?: allStatuses[item.displayName]
                     ?: "NOT_ENQUEUED"
                 val rawStatus = companionRaw?.let {
                     allStatuses[it.contentUri]
                         ?: allStatuses[it.filePath]
-                        ?: allStatuses[it.displayName]
                 } ?: "NOT_ENQUEUED"
 
                 val combinedStatus = when {
@@ -704,7 +702,6 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 val backupStatus = allStatuses[item.contentUri]
                     ?: allStatuses[item.filePath]
-                    ?: allStatuses[item.displayName]
                     ?: "NOT_ENQUEUED"
                 val isOffloaded = backupStatus == "OFFLOADED"
                 val status = if (item.isDng) "RAW" else "Unpaired"
