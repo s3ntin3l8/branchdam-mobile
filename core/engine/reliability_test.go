@@ -515,7 +515,7 @@ func TestSyncEvents_CancelMidBatchReleasesClaims(t *testing.T) {
 	eng, q, _ := newEventTestEngine(t)
 	ids := make([]int64, 3)
 	for i := range ids {
-		recordMedia(t, q, fmt.Sprintf("item-%d", i), parentNodeUUID)
+		recordMedia(t, q, fmt.Sprintf("item-%d", i), fmt.Sprintf("node-%d", i)) // a shared node would not be sent
 		ids[i] = enqueueDelete(t, q, fmt.Sprintf("item-%d", i))
 	}
 	// The cancel lands after the first event has been handed to the
@@ -547,7 +547,7 @@ func TestSyncEvents_DeadlineMidRequestDoesNotBurnRetry(t *testing.T) {
 	eng, q, _ := newEventTestEngine(t)
 	ids := make([]int64, 2)
 	for i := range ids {
-		recordMedia(t, q, fmt.Sprintf("item-%d", i), parentNodeUUID)
+		recordMedia(t, q, fmt.Sprintf("item-%d", i), fmt.Sprintf("node-%d", i)) // a shared node would not be sent
 		ids[i] = enqueueDelete(t, q, fmt.Sprintf("item-%d", i))
 	}
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

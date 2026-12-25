@@ -744,3 +744,100 @@ func TestSyncEvents_ReviewedGuessKeepsItsConfidence(t *testing.T) {
 		t.Errorf("alias payload = %s", reqs[1].Payload)
 	}
 }
+
+// Identical photos share one server node: it is trashed only when the last
+// local item using it is deleted.
+func TestSyncEvents_DeleteSharedNodeSendsOnlyForLastCopy(t *testing.T) {
+	eng, q, srv := newEventTestEngine(t)
+	recordMedia(t, q, "L1", parentNodeUUID)
+	recordMedia(t, q, "L2", parentNodeUUID)
+
+	first := enqueueDelete(t, q, "L1")
+	syncEvents(t, eng, 10)
+	if got := eventRow(t, q, first).Status; got != queue.EventSkipped || len(srv.sent()) != 0 {
+		t.Fatalf("first delete: status = %s, sent = %d, want SKIPPED and nothing sent", got, len(srv.sent()))
+	}
+
+	enqueueDelete(t, q, "L2")
+	syncEvents(t, eng, 10)
+	if n := len(srv.sent()); n != 1 {
+		t.Fatalf("after second delete: sent = %d, want 1", n)
+	}
+}
+
+func TestSyncEvents_DeleteSharedNodeBothQueuedTogetherSendsOnce(t *testing.T) {
+	eng, q, srv := newEventTestEngine(t)
+	recordMedia(t, q, "L1", parentNodeUUID)
+	recordMedia(t, q, "L2", parentNodeUUID)
+	enqueueDelete(t, q, "L1")
+	enqueueDelete(t, q, "L2")
+
+	syncEvents(t, eng, 10)
+	if n := len(srv.sent()); n != 1 {
+		t.Fatalf("sent = %d, want 1", n)
+	}
+}
+
+// An item enqueued again after its delete holds the node again.
+func TestSyncEvents_DeleteKeepsNodeForReEnqueuedCopy(t *testing.T) {
+	eng, q, srv := newEventTestEngine(t)
+	recordMedia(t, q, "L1", parentNodeUUID)
+	recordMedia(t, q, "L2", parentNodeUUID)
+	enqueueDelete(t, q, "L1")
+	syncEvents(t, eng, 10)
+
+	recordMedia(t, q, "L1", parentNodeUUID)
+	enqueueDelete(t, q, "L2")
+	syncEvents(t, eng, 10)
+	if n := len(srv.sent()); n != 0 {
+		t.Fatalf("sent = %d, want 0", n)
+	}
+}
+
+// An identical item with no node (its upload is unfinished or failed for good)
+// keeps the server copy, also after it is deleted itself.
+func TestSyncEvents_DeleteKeepsNodeForSameContentWithoutNode(t *testing.T) {
+	eng, q, srv := newEventTestEngine(t)
+	hash := strings.Repeat("a", 64)
+	for localID, nodeUUID := range map[string]string{"L1": parentNodeUUID, "L2": ""} {
+		if err := q.RecordLocalMedia(localID, nodeUUID, hash, "ACTIVE"); err != nil {
+			t.Fatalf("RecordLocalMedia(%q): %v", localID, err)
+		}
+	}
+
+	for _, localID := range []string{"L1", "L2"} {
+		id := enqueueDelete(t, q, localID)
+		syncEvents(t, eng, 10)
+		if got := eventRow(t, q, id).Status; got != queue.EventSkipped {
+			t.Errorf("delete %s: status = %s, want SKIPPED", localID, got)
+		}
+	}
+	if reqs := srv.sent(); len(reqs) != 0 {
+		t.Errorf("server saw %d requests, want 0", len(reqs))
+	}
+}
+
+// A reclaim that failed and was reverted leaves the item on the phone, so it
+// counts as using the server copy again.
+func TestSyncEvents_DeleteKeepsNodeAfterRevertedOffload(t *testing.T) {
+	eng, q, srv := newEventTestEngine(t)
+	recordMedia(t, q, "L1", parentNodeUUID)
+	recordMedia(t, q, "L2", parentNodeUUID)
+	if err := q.SetMediaOffloaded("L1", true); err != nil {
+		t.Fatalf("SetMediaOffloaded: %v", err)
+	}
+	enqueueDelete(t, q, "L1")
+	syncEvents(t, eng, 10)
+	if err := q.SetMediaOffloaded("L1", false); err != nil {
+		t.Fatalf("SetMediaOffloaded: %v", err)
+	}
+
+	id := enqueueDelete(t, q, "L2")
+	syncEvents(t, eng, 10)
+	if got := eventRow(t, q, id).Status; got != queue.EventSkipped {
+		t.Errorf("status = %s, want SKIPPED", got)
+	}
+	if reqs := srv.sent(); len(reqs) != 0 {
+		t.Errorf("server saw %d requests, want 0", len(reqs))
+	}
+}

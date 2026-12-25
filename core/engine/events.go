@@ -282,57 +282,79 @@ func (e *Engine) planEdgeAttached(evt *queue.EventItem) dispatchPlan {
 	return sendPlan(string(b))
 }
 
+// planNodeDeleted plans a delete event and, once it is decided, records that
+// the item is gone from the phone. A deferred or retried event records nothing,
+// so of several copies deleted together exactly the last one is sent.
 func (e *Engine) planNodeDeleted(evt *queue.EventItem) dispatchPlan {
+	plan, localID := e.decideNodeDeleted(evt)
+	if localID != "" && (plan.action == actionSend || plan.action == actionSkip) {
+		if err := e.q.SetMediaLocalDeleted(localID); err != nil {
+			return planf(actionRetry, "record delete of %q: %v", localID, err)
+		}
+	}
+	return plan
+}
+
+// decideNodeDeleted returns the plan for a delete event and the
+// local_media_state row it is about ("" when there is none).
+func (e *Engine) decideNodeDeleted(evt *queue.EventItem) (dispatchPlan, string) {
 	var in DeleteIntent
 	if err := json.Unmarshal([]byte(evt.PayloadJSON), &in); err != nil {
-		return planf(actionFail, "malformed queued delete event: %v", err)
+		return planf(actionFail, "malformed queued delete event: %v", err), ""
 	}
 	if in.LocalID == "" {
-		return planf(actionFail, "malformed queued delete event: localId is required")
+		return planf(actionFail, "malformed queued delete event: localId is required"), ""
 	}
 	if !ValidDeleteScope(in.Scope) {
-		return planf(actionFail, "malformed queued delete event: unknown scope %q", in.Scope)
+		return planf(actionFail, "malformed queued delete event: unknown scope %q", in.Scope), ""
 	}
 	m, err := e.resolveLocalMedia(in.LocalID)
 	if err != nil {
-		return planf(actionRetry, "resolve %q: %v", in.LocalID, err)
+		return planf(actionRetry, "resolve %q: %v", in.LocalID, err), ""
 	}
 	if !m.known {
-		return planf(actionSkip, "delete not sent: %q was never enqueued for upload", in.LocalID)
+		return planf(actionSkip, "delete not sent: %q was never enqueued for upload", in.LocalID), ""
 	}
 	if m.offloaded {
 		// Reclaim deletes only the phone copy; the server master is now
 		// the only copy and must never be trashed by this device.
-		return planf(actionSkip, "delete not sent: %q was reclaimed (offloaded), the server master is kept", in.LocalID)
+		return planf(actionSkip, "delete not sent: %q was reclaimed (offloaded), the server master is kept", in.LocalID), m.localID
 	}
 	if m.downloaded {
 		// A copy saved from the server is not the master: deleting it
 		// removes the local file only.
-		return planf(actionSkip, "delete not sent: %q is a copy saved from the server, the server master is kept", in.LocalID)
+		return planf(actionSkip, "delete not sent: %q is a copy saved from the server, the server master is kept", in.LocalID), m.localID
 	}
 	removed, err := e.q.IsRemovedByServer(m.localID)
 	if err != nil {
-		return planf(actionRetry, "resolve %q: %v", in.LocalID, err)
+		return planf(actionRetry, "resolve %q: %v", in.LocalID, err), m.localID
 	}
 	if removed {
 		// The user removed it because the server trashed it everywhere:
 		// reporting the delete back would echo the server's own trash.
-		return planf(actionSkip, "delete not sent: %q was removed because the server asked", in.LocalID)
+		return planf(actionSkip, "delete not sent: %q was removed because the server asked", in.LocalID), m.localID
 	}
 	if m.nodeUUID == "" {
 		if m.uploadPending {
 			if !e.deferralExpired(evt) {
-				return planf(actionDefer, "waiting for the upload of %q to finish", in.LocalID)
+				return planf(actionDefer, "waiting for the upload of %q to finish", in.LocalID), m.localID
 			}
-			return planf(actionSkip, "delete not sent: the upload of %q did not complete within %s", in.LocalID, EventDeferralMaxAge)
+			return planf(actionSkip, "delete not sent: the upload of %q did not complete within %s", in.LocalID, EventDeferralMaxAge), m.localID
 		}
-		return planf(actionSkip, "delete not sent: %q was never uploaded", in.LocalID)
+		return planf(actionSkip, "delete not sent: %q was never uploaded", in.LocalID), m.localID
+	}
+	shared, err := e.q.HasOtherLiveMediaOnNode(m.localID, m.nodeUUID)
+	if err != nil {
+		return planf(actionRetry, "resolve %q: %v", in.LocalID, err), m.localID
+	}
+	if shared {
+		return planf(actionSkip, "delete not sent: another item on this phone still uses the server copy of %q", in.LocalID), m.localID
 	}
 	b, err := json.Marshal(nodeDeletedPayload{NodeUUID: m.nodeUUID, Scope: in.Scope})
 	if err != nil {
-		return planf(actionFail, "encode delete event: %v", err)
+		return planf(actionFail, "encode delete event: %v", err), m.localID
 	}
-	return sendPlan(string(b))
+	return sendPlan(string(b)), m.localID
 }
 
 func (e *Engine) deferralExpired(evt *queue.EventItem) bool {

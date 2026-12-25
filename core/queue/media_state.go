@@ -57,6 +57,7 @@ func (q *Queue) RecordLocalMediaWithBaseline(localID, nodeUUID, blake3Hash, life
 		lifecycle_state = excluded.lifecycle_state,
 		is_offloaded = excluded.is_offloaded,
 		downloaded = 0,
+		local_deleted = 0,
 		updated_at_unix = excluded.updated_at_unix,
 		size_bytes = excluded.size_bytes,
 		modified_unix = excluded.modified_unix
@@ -76,6 +77,8 @@ func (q *Queue) RecordLocalMediaWithBaseline(localID, nodeUUID, blake3Hash, life
 }
 
 // SetMediaOffloaded flags a local media asset as offloaded (safe local delete).
+// Clearing the flag (a reclaim that failed and was reverted) also clears
+// local_deleted: the item is still on the phone.
 func (q *Queue) SetMediaOffloaded(localID string, isOffloaded bool) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -93,6 +96,7 @@ func (q *Queue) SetMediaOffloaded(localID string, isOffloaded bool) error {
 	) VALUES (?, '', '', 'ARCHIVED', ?, ?, ?)
 	ON CONFLICT(local_id) DO UPDATE SET
 		is_offloaded = excluded.is_offloaded,
+		local_deleted = CASE WHEN excluded.is_offloaded = 0 THEN 0 ELSE local_deleted END,
 		updated_at_unix = excluded.updated_at_unix
 	`
 	_, err := q.db.Exec(query, localID, offloadedInt, now, now)
@@ -170,6 +174,39 @@ func (q *Queue) IsNodeOffloaded(nodeUUID string) (bool, error) {
 	err := q.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM local_media_state WHERE node_uuid = ? AND is_offloaded = 1)`, nodeUUID).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("query offloaded state for node failed: %w", err)
+	}
+	return exists == 1, nil
+}
+
+// SetMediaLocalDeleted records that localID's delete event has been acted on.
+// Enqueueing the item again (RecordLocalMediaWithBaseline) or reverting its
+// offload flag (SetMediaOffloaded false) clears it.
+func (q *Queue) SetMediaLocalDeleted(localID string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	_, err := q.db.Exec(`UPDATE local_media_state SET local_deleted = 1, updated_at_unix = ? WHERE local_id = ?`, nowUnix(), localID)
+	return err
+}
+
+// HasOtherLiveMediaOnNode reports whether an item other than localID still
+// relies on nodeUUID as its backup: not reclaimed, not a saved server copy and
+// not deleted. A row with the same content that has no node yet counts too,
+// even when its own upload has failed for good: the node is then the only
+// server copy of that content, so it is kept although deleting that row later
+// sends nothing either.
+func (q *Queue) HasOtherLiveMediaOnNode(localID, nodeUUID string) (bool, error) {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+
+	var exists int
+	err := q.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM local_media_state
+		WHERE local_id != ?1
+		  AND (node_uuid = ?2 OR (node_uuid = '' AND blake3_hash != ''
+		       AND blake3_hash = (SELECT blake3_hash FROM local_media_state WHERE local_id = ?1)))
+		  AND is_offloaded = 0 AND downloaded = 0 AND local_deleted = 0)`, localID, nodeUUID).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("query other media for node failed: %w", err)
 	}
 	return exists == 1, nil
 }

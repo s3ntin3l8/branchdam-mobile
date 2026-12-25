@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS local_media_state (
     downloaded          INTEGER NOT NULL DEFAULT 0,
     server_state        TEXT    NOT NULL DEFAULT '',
     server_checked_unix INTEGER NOT NULL DEFAULT 0,
-    reupload_requested  INTEGER NOT NULL DEFAULT 0
+    reupload_requested  INTEGER NOT NULL DEFAULT 0,
+    local_deleted       INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_local_media_node_uuid

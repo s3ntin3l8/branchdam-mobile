@@ -194,6 +194,10 @@ var addedColumns = []struct{ table, name, ddl string }{
 	// the server's trash.
 	{"local_media_state", "reupload_requested", "INTEGER NOT NULL DEFAULT 0"},
 	{"upload_queue", "force_reupload", "INTEGER NOT NULL DEFAULT 0"},
+	// local_deleted is set once the item's delete event has been acted on:
+	// the phone no longer holds it, so it does not keep its server node
+	// alive for another item's delete (see HasOtherLiveMediaOnNode).
+	{"local_media_state", "local_deleted", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 // ensureColumn adds column name to table unless it already exists.
