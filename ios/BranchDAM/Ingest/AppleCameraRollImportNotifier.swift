@@ -279,7 +279,8 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
     /// Records the original -> edited rendition lineage edge (parent ID,
     /// child ID, parent name, child name).
     private let linkEdit: @Sendable (String, String, String, String) -> Void
-    private let holdsDrain: @Sendable () -> Bool
+    /// `afterImport` for an auto-import pass, with the number queued.
+    private let afterAutoImport: @Sendable (Int) -> Void
     private let queue = DispatchQueue(label: "com.branchdam.mobile.import", qos: .userInitiated)
     /// Auto-import pass state; `queue` only.
     private var autoImportRunning = false
@@ -289,19 +290,23 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
     /// - Parameters:
     ///   - afterImport: called with the action and the number of assets
     ///     queued; by default Import now syncs at once and Later schedules
-    ///     the background sync.
-    ///   - holdsDrain: whether an auto-import pass must skip `afterImport`,
-    ///     because the background task it runs for has expired.
+    ///     the background sync. An auto-import pass's default sync starts
+    ///     nothing once the background task it runs for has expired.
     public init(
         engine: PendingImportEngine = BranchDamCoreBridge.shared,
         stager: AssetStager = PhotoKitAssetStager(),
         afterImport: (@Sendable (Action, Int) -> Void)? = nil,
         linkPairedVideo: (@Sendable (String, String, String, String) -> Void)? = nil,
         linkAlternatePhoto: (@Sendable (String, String, String, String) -> Void)? = nil,
-        linkEdit: (@Sendable (String, String, String, String) -> Void)? = nil,
-        holdsDrain: (@Sendable () -> Bool)? = nil
+        linkEdit: (@Sendable (String, String, String, String) -> Void)? = nil
     ) {
-        self.holdsDrain = holdsDrain ?? { BackgroundSyncManager.shared.holdsAutoImportDrain }
+        if let afterImport {
+            self.afterAutoImport = { afterImport(.importNow, $0) }
+        } else {
+            self.afterAutoImport = { queued in
+                if queued > 0 { BackgroundSyncManager.shared.triggerImmediateSync(yieldsToExpiredScan: true) }
+            }
+        }
         self.engine = engine
         self.stager = stager
         self.linkPairedVideo = linkPairedVideo ?? { stillID, videoID, stillName, videoName in
@@ -518,10 +523,7 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
         autoImportRunning = true
         importItems(pending) { queued in
             // On `queue` (importItems notifies there).
-            // The rows stay queued for the next run's drain.
-            if !self.holdsDrain() {
-                self.afterImport(.importNow, queued)
-            }
+            self.afterAutoImport(queued)
             completion?(queued)
             self.autoImportRunning = false
             if self.autoImportRerun {

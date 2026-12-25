@@ -235,16 +235,6 @@ public class BackgroundSyncManager: @unchecked Sendable {
     /// `sessionLock`.
     private var expiredScans = 0
 
-    /// Whether an auto-import pass must not start a drain: its processing
-    /// task has already expired and completed. Not in the foreground, where
-    /// the drain is the user's. May block on the main thread.
-    var holdsAutoImportDrain: Bool {
-        sessionLock.lock()
-        let held = expiredScans > 0
-        sessionLock.unlock()
-        return held && !isAppActive()
-    }
-
     private func holdDrain(for run: ScanRun) {
         sessionLock.lock()
         defer { sessionLock.unlock() }
@@ -390,9 +380,13 @@ public class BackgroundSyncManager: @unchecked Sendable {
     /// explicitly. [holdsBackgroundTask] is false for a caller that is
     /// already inside a `BGProcessingTask`, whose expiry cancels the drain:
     /// the short `UIApplication` background task must not cut it off.
+    /// [yieldsToExpiredScan] is true for an auto-import's own sync: while an
+    /// expired processing task's scan is still running it starts nothing,
+    /// unless the app is in the foreground. The rows stay queued.
     public func triggerImmediateSync(
         isOnCellular: Bool? = nil,
         holdsBackgroundTask: Bool = true,
+        yieldsToExpiredScan: Bool = false,
         completion: (@Sendable (Bool) -> Void)? = nil
     ) {
         let initialCellular = isOnCellular ?? self.isOnCellular
@@ -403,7 +397,16 @@ public class BackgroundSyncManager: @unchecked Sendable {
         }
 
         let cancelEngine = setEngineCancelFlag
+        // Read before the lock: it may block on the main thread.
+        let yields = yieldsToExpiredScan && !isAppActive()
+        // One critical section with the session's creation, so an expiry
+        // either stops this here or finds the session and cancels it.
         sessionLock.lock()
+        if yields && expiredScans > 0 {
+            sessionLock.unlock()
+            completion?(false)
+            return
+        }
         if let existing = activeSession {
             if let completion {
                 existing.addImmediateCompletion(completion)

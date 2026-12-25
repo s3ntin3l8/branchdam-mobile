@@ -506,7 +506,10 @@ final class BackgroundSyncManagerTests: XCTestCase {
         let calls = SyncCallRecorder()
         let batchStarted = expectation(description: "batch started")
         manager.isAppActive = { false }
-        manager.beginBackgroundTask = { _ in UIBackgroundTaskIdentifier(rawValue: 42) }
+        manager.beginBackgroundTask = { _ in
+            calls.record("beginShortTask")
+            return UIBackgroundTaskIdentifier(rawValue: 42)
+        }
         manager.endBackgroundTask = { _ in }
         manager.afterBatchSweep = {}
         manager.scheduleWithWorkRemaining = { _ in }
@@ -535,7 +538,6 @@ final class BackgroundSyncManagerTests: XCTestCase {
             cancel: {}
         )
         expire()
-        XCTAssertTrue(manager.holdsAutoImportDrain)
         finishScan.value?()
         let idle = expectation(description: "import finished")
         notifier.whenAutoImportIdle { idle.fulfill() }
@@ -543,12 +545,72 @@ final class BackgroundSyncManagerTests: XCTestCase {
 
         XCTAssertEqual(engine.enqueued.map { $0.localID }, ["A/L0/001"])
         XCTAssertEqual(calls.calls, [])
-        XCTAssertFalse(manager.holdsAutoImportDrain)
 
         // The hold is over: a later import syncs as before.
         _ = engine.stagePendingImport(PendingImportItem(localId: "B/L0/001", filename: "b.heic", capturedAtUnix: 2, createdAtUnix: 2))
         notifier.importAllPending()
         waitForRunningTime(for: [batchStarted], timeout: 15.0)
+    }
+
+    /// The expiry lands while the import's sync is deciding whether to
+    /// start: after the app-state read, before the session exists.
+    func testExpiryWhileTheImportSyncIsStartingStartsNoDrain() {
+        let manager = BackgroundSyncManager.shared
+        let savedBatch = manager.runSyncBatch
+        let savedSchedule = manager.scheduleWithWorkRemaining
+        let savedBegin = manager.beginBackgroundTask
+        let savedActive = manager.isAppActive
+        defer {
+            manager.runSyncBatch = savedBatch
+            manager.scheduleWithWorkRemaining = savedSchedule
+            manager.beginBackgroundTask = savedBegin
+            manager.isAppActive = savedActive
+            manager.resetReportedPathForTesting()
+        }
+        manager.updatePath(isExpensive: false, usesCellular: false)
+
+        let calls = SyncCallRecorder()
+        let expiry = LockedBox<(@Sendable () -> Void)?>(nil)
+        manager.isAppActive = {
+            expiry.value?()
+            return false
+        }
+        manager.beginBackgroundTask = { _ in
+            calls.record("beginShortTask")
+            return .invalid
+        }
+        manager.scheduleWithWorkRemaining = { _ in }
+        manager.runSyncBatch = { _, _ in
+            calls.record("batch")
+            return .success(uploaded: 0, eventsSent: 0)
+        }
+
+        let engine = FakePendingImportEngine()
+        let notifier = AppleCameraRollImportNotifier(engine: engine, stager: ImmediateStager())
+        _ = engine.stagePendingImport(PendingImportItem(localId: "A/L0/001", filename: "a.heic", capturedAtUnix: 1, createdAtUnix: 1))
+        let imported = expectation(description: "import finished")
+        // Holds the scan back until the handler is in the hook.
+        let installed = DispatchSemaphore(value: 0)
+        manager.scanCameraRoll = { done in
+            DispatchQueue.global().async {
+                installed.wait()
+                notifier.importAllPending()
+                notifier.whenAutoImportIdle {
+                    done()
+                    imported.fulfill()
+                }
+            }
+        }
+        expiry.value = manager.runBackgroundSync(
+            isOnCellular: false,
+            complete: { success in calls.record("complete(\(success))") },
+            cancel: {}
+        )
+        installed.signal()
+        waitForRunningTime(for: [imported], timeout: 15.0)
+
+        XCTAssertEqual(engine.enqueued.map { $0.localID }, ["A/L0/001"])
+        XCTAssertEqual(calls.calls, ["complete(false)"])
     }
 
     /// The scan's auto-import starts a drain under a short `UIApplication`
