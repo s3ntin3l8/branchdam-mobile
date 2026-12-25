@@ -243,19 +243,16 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     /// Opens the engine from the stored pairing (server URL in
-    /// UserDefaults, API key and agent ID in the Keychain) if it is not
-    /// open yet.
+    /// UserDefaults, the confirmed one first; API key and agent ID in the
+    /// Keychain) if it is not open yet.
     @discardableResult
     public func startEngineIfNeeded() -> Bool {
         if isInitialized { return true }
         let docsDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let dbPath = docsDir.appendingPathComponent("branchdam_queue.db").path
-        let storedServer = UserDefaults.standard.string(forKey: BranchDamKeys.serverUrl.rawValue) ?? ""
-        if !storedServer.isEmpty {
-            let agentID = PairingCredentialStore(store: AppleKeychain.shared).resolvedAgentID()
-            return initialize(dbPath: dbPath, baseURL: storedServer, agentID: agentID)
-        }
-        return false
+        guard let server = PairingStatus.engineServerUrl() else { return false }
+        let agentID = PairingCredentialStore(store: AppleKeychain.shared).resolvedAgentID()
+        return initialize(dbPath: dbPath, baseURL: server, agentID: agentID)
     }
 
     public func fetchNamingTemplate() -> String? {

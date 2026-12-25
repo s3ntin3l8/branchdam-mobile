@@ -61,7 +61,7 @@ final class WelcomeViewTests: XCTestCase {
     }
 
     func testDoesNotSkipMidOnboardingAfterAURLIsEntered() {
-        // The Pair page's form writes the URL per keystroke.
+        // Connecting on the Pair page stores the URL.
         OnboardingState.markStarted(defaults: defaults)
         defaults.set("https://dam.example.com", forKey: BranchDamKeys.serverUrl.rawValue)
         XCTAssertFalse(OnboardingState.shouldSkipWelcome(status: .authorized, defaults: defaults))

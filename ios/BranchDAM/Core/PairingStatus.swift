@@ -6,8 +6,8 @@ import Foundation
 /// "Paired" means a handshake has succeeded against the URL the device is
 /// configured with, not merely that a URL is stored. The confirmed URL is
 /// kept under `BranchDamKeys.pairedServerUrl`, next to the configured one
-/// (`BranchDamKeys.serverUrl`), which Settings writes per keystroke through
-/// `@AppStorage`; so a retyped URL reads as unpaired until it answers.
+/// (`BranchDamKeys.serverUrl`), which `PairingController.pair` writes when the
+/// user connects; so a newly connected URL reads as unpaired until it answers.
 public enum PairingStatus {
     /// The configured server URL, or nil when none (or only blanks) is stored.
     public static func storedServerUrl(defaults: UserDefaults = .standard) -> String? {
@@ -16,6 +16,19 @@ public enum PairingStatus {
             return nil
         }
         return url
+    }
+
+    /// The URL to open the engine with: the confirmed one while there is one,
+    /// else the configured one (a Connect that has not answered yet, which
+    /// `invalidateIfServerChanged` leaves without a confirmation). Older
+    /// versions stored the configured URL per keystroke, so an install can
+    /// still hold an edit there that was never connected.
+    public static func engineServerUrl(defaults: UserDefaults = .standard) -> String? {
+        if let paired = defaults.string(forKey: BranchDamKeys.pairedServerUrl.rawValue),
+           !paired.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return paired
+        }
+        return storedServerUrl(defaults: defaults)
     }
 
     /// True only when a confirmed URL is recorded and equals the configured one.
@@ -44,9 +57,8 @@ public enum PairingStatus {
 
     /// Records `testedServerUrl` as confirmed, but only while it is still the
     /// configured URL. The handshake reaches the server the engine was opened
-    /// with; the field may have been edited since (it writes per keystroke
-    /// without re-opening the engine), and a URL that never answered must not
-    /// read as paired.
+    /// with; another attempt may have stored a different URL since, and a URL
+    /// that never answered must not read as paired.
     public static func confirmPairing(defaults: UserDefaults = .standard, testedServerUrl: String?) {
         guard let testedServerUrl, storedServerUrl(defaults: defaults) == testedServerUrl else { return }
         confirmPairing(defaults: defaults)

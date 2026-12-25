@@ -85,9 +85,8 @@ final class PairingController: ObservableObject {
             return .failed(error.localizedDescription)
         }
 
-        // The form's field writes the URL per keystroke; a scanned code
-        // does not pass through it. Store the URL being connected, so it is
-        // the configured one that confirmPairing below checks against.
+        // The only place the URL is stored. It is the configured one that
+        // confirmPairing below checks against.
         UserDefaults.standard.set(url, forKey: BranchDamKeys.serverUrl.rawValue)
 
         // A confirmation made for another server no longer holds: the
@@ -112,8 +111,8 @@ final class PairingController: ObservableObject {
             serverUrl: url
         )
         if case .connected = result {
-            // Confirm only the URL that was tested, not one typed into
-            // the field while the check ran.
+            // Confirm only the URL that was tested, not one another
+            // attempt stored while the check ran.
             PairingStatus.confirmPairing(testedServerUrl: url)
             PairingPostConnect.run()
         }
@@ -160,7 +159,9 @@ struct ConnectionForm<Status: View>: View {
     @ObservedObject var controller: PairingController
     private let status: Status
 
-    @AppStorage(BranchDamKeys.serverUrl.rawValue) private var serverUrl = ""
+    /// A draft: `PairingController.pair` alone stores the URL, so an edit
+    /// left without connecting never reaches a later launch.
+    @State private var serverUrl = ""
     @State private var apiKey = ""
     @State private var agentId = ""
     @State private var showQrScanner = false
@@ -197,6 +198,7 @@ struct ConnectionForm<Status: View>: View {
             }
         }
         .onAppear {
+            serverUrl = PairingStatus.engineServerUrl() ?? ""
             apiKey = AppleKeychain.shared.apiKey ?? ""
             agentId = PairingCredentialStore(store: AppleKeychain.shared).resolvedAgentID()
         }
