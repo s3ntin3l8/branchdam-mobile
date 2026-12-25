@@ -150,7 +150,7 @@
 "Upload" = "Upload";
 "Remove from Photo Library?" = "Remove from Photo Library?";
 "Delete from Library" = "Delete from Library";
-"This frees up space. The copy on your branchDAM server is kept, and the original moves to Recently Deleted. If the server copy is not verified, nothing is deleted." = "This frees up space. The copy on your branchDAM server is kept, and the original moves to Recently Deleted. If the server copy is not verified, nothing is deleted.";
+"The original is removed from your library and moved to Recently Deleted. The space is freed once Recently Deleted is emptied. The copy on your branchDAM server is kept. If the server copy is not verified, nothing is deleted." = "The original is removed from your library and moved to Recently Deleted. The space is freed once Recently Deleted is emptied. The copy on your branchDAM server is kept. If the server copy is not verified, nothing is deleted.";
 "Unable to load video" = "Unable to load video";
 "Unable to load photo" = "Unable to load photo";
 "File Details" = "File Details";

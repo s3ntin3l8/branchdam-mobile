@@ -219,7 +219,7 @@ public struct GalleryDetailView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This frees up space. The copy on your branchDAM server is kept, and the original moves to Recently Deleted. If the server copy is not verified, nothing is deleted.")
+            Text("The original is removed from your library and moved to Recently Deleted. The space is freed once Recently Deleted is emptied. The copy on your branchDAM server is kept. If the server copy is not verified, nothing is deleted.")
         }
     }
 

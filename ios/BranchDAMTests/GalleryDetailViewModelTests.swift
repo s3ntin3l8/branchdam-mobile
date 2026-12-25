@@ -11,6 +11,11 @@ private struct FakeGalleryDetailMediaLibrary: GalleryDetailMediaLibrary {
 }
 
 @MainActor
+private final class Attempts {
+    var count = 0
+}
+
+@MainActor
 final class GalleryDetailViewModelTests: XCTestCase {
 
     private func model(
@@ -48,6 +53,44 @@ final class GalleryDetailViewModelTests: XCTestCase {
         let vm = model(isVideo: true, library: library)
         await vm.loadMedia()
         guard case .video = vm.media else { return XCTFail("\(vm.media)") }
+    }
+
+    func testSecondLoadRetriesAFailure() async {
+        let attempts = Attempts()
+        let library = FakeGalleryDetailMediaLibrary(item: {
+            await MainActor.run {
+                attempts.count += 1
+                return attempts.count == 1 ? nil : AVPlayerItem(asset: AVMutableComposition())
+            }
+        })
+        let vm = model(isVideo: true, library: library)
+        await vm.loadMedia()
+        guard case .failed = vm.media else { return XCTFail("\(vm.media)") }
+        await vm.loadMedia()
+        guard case .video = vm.media else { return XCTFail("\(vm.media)") }
+    }
+
+    func testCancelledLoadDropsTheResult() async {
+        let library = FakeGalleryDetailMediaLibrary(item: {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await MainActor.run { AVPlayerItem(asset: AVMutableComposition()) }
+        })
+        let vm = model(isVideo: true, library: library)
+        await Task { await vm.loadMedia() }.value
+        guard case .loading = vm.media else { return XCTFail("\(vm.media)") }
+    }
+
+    func testPausePausesThePlayer() async {
+        let library = FakeGalleryDetailMediaLibrary(item: {
+            await MainActor.run { AVPlayerItem(asset: AVMutableComposition()) }
+        })
+        let vm = model(isVideo: true, library: library)
+        await vm.loadMedia()
+        guard case .video(let player) = vm.media else { return XCTFail("\(vm.media)") }
+        player.play()
+        XCTAssertNotEqual(player.timeControlStatus, .paused)
+        vm.pause()
+        XCTAssertEqual(player.timeControlStatus, .paused)
     }
 
     func testBlake3IsShownOrReportedMissing() async {

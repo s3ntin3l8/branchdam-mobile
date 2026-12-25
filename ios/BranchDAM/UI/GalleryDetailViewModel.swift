@@ -75,7 +75,9 @@ final class GalleryDetailViewModel: ObservableObject {
     }
 
     /// Loads the picture or the player, ending in `.failed` when there is none.
-    /// A second call keeps what is already loaded and retries a failure.
+    /// A second call keeps what is already loaded and retries a failure. A
+    /// result that arrives after the task was cancelled (the screen is gone)
+    /// is dropped.
     func loadMedia() async {
         switch media {
         case .image, .video: return
@@ -83,9 +85,11 @@ final class GalleryDetailViewModel: ObservableObject {
         }
         if isVideo {
             let item = await library.playerItem()
+            guard !Task.isCancelled else { return }
             media = item.map { .video(AVPlayer(playerItem: $0)) } ?? .failed
         } else {
             let image = await library.fullImage()
+            guard !Task.isCancelled else { return }
             media = image.map { .image($0) } ?? .failed
         }
     }
