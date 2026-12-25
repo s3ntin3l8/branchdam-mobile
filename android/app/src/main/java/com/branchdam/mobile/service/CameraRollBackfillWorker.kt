@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -48,10 +49,12 @@ enum class BackfillWaitReason {
 object CameraRollBackfillScheduler {
     const val UNIQUE_WORK_NAME = "branchdam_camera_roll_backfill"
 
-    private fun buildConstraints(): Constraints = Constraints.Builder()
-        .setRequiresBatteryNotLow(true)
-        .setRequiresStorageNotLow(true)
-        .build()
+    private fun buildConstraints(networkType: NetworkType = NetworkType.NOT_REQUIRED): Constraints =
+        Constraints.Builder()
+            .setRequiresBatteryNotLow(true)
+            .setRequiresStorageNotLow(true)
+            .setRequiredNetworkType(networkType)
+            .build()
 
     /**
      * Starts a fresh backfill run from [fromDateUnixSeconds] (0 = all time).
@@ -121,9 +124,7 @@ object CameraRollBackfillScheduler {
     ) {
         val constraints = if (waitingForUpload) {
             val syncOnMobile = SyncScheduler.getSyncOnMobileData(context)
-            Constraints.Builder(buildConstraints())
-                .setRequiredNetworkType(SyncScheduler.resolveImmediateNetworkType(syncOnMobile))
-                .build()
+            buildConstraints(SyncScheduler.resolveImmediateNetworkType(syncOnMobile))
         } else {
             buildConstraints()
         }

@@ -97,7 +97,8 @@ fun BranchDamTheme(
     val systemDark = isSystemInDarkTheme()
     val (darkTheme, useDynamic) = resolveTheme(themeMode, systemDark, dynamicColor, Build.VERSION.SDK_INT)
     val colorScheme = when {
-        useDynamic -> if (darkTheme) {
+        // useDynamic already implies API 31+; the second check is for lint's NewApi.
+        useDynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> if (darkTheme) {
             dynamicDarkColorScheme(LocalContext.current)
         } else {
             dynamicLightColorScheme(LocalContext.current)
