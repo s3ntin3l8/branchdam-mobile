@@ -1,6 +1,7 @@
 package com.branchdam.mobile.observer
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -573,6 +574,8 @@ object UploadStaging {
         hasMediaLocation: Boolean = hasMediaLocationPermission(context),
         usableSpaceProvider: (Context) -> Long = ::usableStagingSpaceBytes,
         openOriginal: (Uri) -> InputStream? = { uri ->
+            // sdkInt is injectable for tests, so lint cannot follow this check.
+            @SuppressLint("NewApi")
             val readUri = if (sdkInt >= Build.VERSION_CODES.Q) {
                 MediaStore.setRequireOriginal(uri)
             } else {

@@ -23,6 +23,8 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalResources
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -738,14 +740,15 @@ private fun CollectionChip(collection: SelectedCollection, onClear: () -> Unit) 
 /** "Aug 10 – 24 · 37 not backed up from this phone · Upload all", or the all-backed-up line. */
 @Composable
 private fun CollectionBannerRow(banner: CollectionBanner, onUploadAll: () -> Unit) {
-    val context = LocalContext.current
-    val dates = remember(banner.range) {
+    val resources = LocalResources.current
+    val locale = LocalLocale.current.platformLocale
+    val dates = remember(banner.range, resources, locale) {
         formatCollectionDates(
             range = banner.range,
             zone = ZoneId.systemDefault(),
-            locale = java.util.Locale.getDefault(),
-            from = { context.getString(R.string.gallery_collection_from, it) },
-            until = { context.getString(R.string.gallery_collection_until, it) },
+            locale = locale,
+            from = { resources.getString(R.string.gallery_collection_from, it) },
+            until = { resources.getString(R.string.gallery_collection_until, it) },
         )
     }
     Row(

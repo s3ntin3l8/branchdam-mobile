@@ -1,5 +1,6 @@
 package com.branchdam.mobile.ui.theme
 
+import android.annotation.SuppressLint
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
@@ -96,6 +97,8 @@ fun BranchDamTheme(
 ) {
     val systemDark = isSystemInDarkTheme()
     val (darkTheme, useDynamic) = resolveTheme(themeMode, systemDark, dynamicColor, Build.VERSION.SDK_INT)
+    // useDynamic is only true on API 31+ (resolveTheme), which lint cannot follow.
+    @SuppressLint("NewApi")
     val colorScheme = when {
         useDynamic -> if (darkTheme) {
             dynamicDarkColorScheme(LocalContext.current)

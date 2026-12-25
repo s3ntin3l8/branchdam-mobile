@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import coil.compose.AsyncImage
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -23,7 +24,6 @@ import com.branchdam.mobile.triage.SafeSpaceGroup
 import com.branchdam.mobile.ui.buildAuditImageRequest
 import java.time.Month
 import java.time.format.TextStyle
-import java.util.Locale
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -422,7 +422,7 @@ private fun SafeSpaceGroupCard(
     val title = if (group.isUndated) {
         stringResource(R.string.safespace_group_unknown_date)
     } else {
-        Month.of(group.month).getDisplayName(TextStyle.FULL, Locale.getDefault()) + " " + group.year
+        Month.of(group.month).getDisplayName(TextStyle.FULL, LocalLocale.current.platformLocale) + " " + group.year
     }
     val types = listOfNotNull(
         group.photoCount.takeIf { it > 0 }?.let { quantityStringResource(R.plurals.safespace_group_photos, it, it) },

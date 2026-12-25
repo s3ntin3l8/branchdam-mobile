@@ -21,6 +21,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
@@ -63,6 +64,7 @@ fun GalleryDetailScreen(
     )
 
     val context = LocalContext.current
+    val resources = LocalResources.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -127,7 +129,7 @@ fun GalleryDetailScreen(
                     viewModel.uploadItem(context, galleryItem.mediaItem, includeTrashed = true) { success ->
                         scope.launch {
                             snackbarHostState.showSnackbar(
-                                context.getString(
+                                resources.getString(
                                     if (success) R.string.gallery_detail_enqueued else R.string.gallery_detail_enqueue_failed
                                 )
                             )
@@ -153,7 +155,7 @@ fun GalleryDetailScreen(
                     if (galleryItem != null) {
                         if (galleryItem.isBackedUp || galleryItem.isOffloaded) {
                             scope.launch {
-                                snackbarHostState.showSnackbar(context.getString(R.string.gallery_detail_already_backed_up))
+                                snackbarHostState.showSnackbar(resources.getString(R.string.gallery_detail_already_backed_up))
                             }
                         } else if (galleryItem.isTrashedOnServer) {
                             showTrashedUploadDialog = true
@@ -161,9 +163,9 @@ fun GalleryDetailScreen(
                             viewModel.uploadItem(context, galleryItem.mediaItem) { success ->
                                 scope.launch {
                                     if (success) {
-                                        snackbarHostState.showSnackbar(context.getString(R.string.gallery_detail_enqueued))
+                                        snackbarHostState.showSnackbar(resources.getString(R.string.gallery_detail_enqueued))
                                     } else {
-                                        snackbarHostState.showSnackbar(context.getString(R.string.gallery_detail_enqueue_failed))
+                                        snackbarHostState.showSnackbar(resources.getString(R.string.gallery_detail_enqueue_failed))
                                     }
                                 }
                             }
@@ -192,7 +194,7 @@ fun GalleryDetailScreen(
                     onClick = {
                         if (galleryItem.isBackedUp || galleryItem.isOffloaded) {
                             scope.launch {
-                                snackbarHostState.showSnackbar(context.getString(R.string.gallery_detail_already_backed_up))
+                                snackbarHostState.showSnackbar(resources.getString(R.string.gallery_detail_already_backed_up))
                             }
                         } else if (galleryItem.isTrashedOnServer) {
                             showTrashedUploadDialog = true
@@ -200,9 +202,9 @@ fun GalleryDetailScreen(
                             viewModel.uploadItem(context, galleryItem.mediaItem) { success ->
                                 scope.launch {
                                     if (success) {
-                                        snackbarHostState.showSnackbar(context.getString(R.string.gallery_detail_enqueued))
+                                        snackbarHostState.showSnackbar(resources.getString(R.string.gallery_detail_enqueued))
                                     } else {
-                                        snackbarHostState.showSnackbar(context.getString(R.string.gallery_detail_enqueue_failed))
+                                        snackbarHostState.showSnackbar(resources.getString(R.string.gallery_detail_enqueue_failed))
                                     }
                                 }
                             }
