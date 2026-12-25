@@ -214,6 +214,49 @@ final class PhotoKitObserverTests: XCTestCase {
 
         XCTAssertTrue(PhotoKitObserver(cursor: store).recordRemovals([id]))
         XCTAssertEqual(store.updateRetryCount, 0)
+        XCTAssertEqual(store.removedAssetIDs, [id])
+    }
+
+    func testRestoredAssetIsReportedWithItsCompanions() {
+        let store = makeStore()
+        store.addRemovedAssets(["back/L0/001", "gone/L0/002"])
+        let version = AssetResourcePlan.editVersionPrefix(assetID: "back/L0/001") + String(repeating: "a", count: 64)
+        let statuses = [version: "COMPLETED", "gone/L0/002": "COMPLETED"]
+        var restored = [String]()
+
+        PhotoKitObserver(cursor: store).recordRestorations(
+            statuses: statuses,
+            present: { $0.filter { $0.hasPrefix("back/") } },
+            markRestored: { restored.append($0); return true }
+        )
+
+        XCTAssertEqual(restored, [
+            "back/L0/001", "back/L0/001/pairedVideo", "back/L0/001/alternatePhoto",
+            "back/L0/001/edit", version
+        ])
+        XCTAssertEqual(store.removedAssetIDs, ["gone/L0/002"])
+    }
+
+    func testRestoreIsRetriedUntilItIsRecorded() {
+        let store = makeStore()
+        store.addRemovedAssets(["a/L0/001"])
+        let observer = PhotoKitObserver(cursor: store)
+
+        observer.recordRestorations(statuses: [:], present: { $0 }, markRestored: { _ in false })
+        XCTAssertEqual(store.removedAssetIDs, ["a/L0/001"])
+        observer.recordRestorations(statuses: nil, present: { $0 }, markRestored: { _ in
+            XCTFail("Unreadable statuses must wait")
+            return true
+        })
+        observer.recordRestorations(statuses: [:], present: { $0 }, markRestored: { _ in true })
+        XCTAssertEqual(store.removedAssetIDs, [])
+    }
+
+    func testRemovedAssetsExpire() {
+        let past = makeStore { Date(timeIntervalSince1970: 0) }
+        past.addRemovedAssets(["old"])
+        XCTAssertEqual(past.removedAssetIDs, ["old"])
+        XCTAssertEqual(CameraRollCursorStore(defaults: past.defaults).removedAssetIDs, [])
     }
 
     private func makeStore(now: @escaping () -> Date = Date.init) -> CameraRollCursorStore {

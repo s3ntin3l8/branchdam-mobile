@@ -465,6 +465,26 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         #endif
     }
 
+    /// Tells the engine a deleted item is back in the library. False means
+    /// nothing was recorded, so the caller tries again.
+    public func markMediaRestored(localID: String) -> Bool {
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        guard isInitialized else { return false }
+        var success = false
+        queryQueue.sync {
+            do {
+                try Self.callBinding { BranchdamBindingMarkMediaRestored(localID, $0) }
+                success = true
+            } catch {
+                NSLog("markMediaRestored failed: %@", String(describing: error))
+            }
+        }
+        return success
+        #else
+        return true
+        #endif
+    }
+
     public func syncBatchOutcome(timeoutSecs: Int32 = 120, batchSize: Int32 = 10) -> SyncBatchOutcome {
         #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return .failed(code: nil) }

@@ -298,6 +298,17 @@ func BindingSetMediaOffloaded(localID string, isOffloaded bool) error {
 	return e.SetMediaOffloaded(localID, isOffloaded)
 }
 
+// BindingMarkMediaRestored tells the engine that a deleted item is back on the
+// phone. See Engine.MarkMediaRestored.
+func BindingMarkMediaRestored(localID string) error {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return err
+	}
+	defer release()
+	return e.MarkMediaRestored(localID)
+}
+
 // BindingSetCancelFlag requests cancellation of the current sync batch,
 // which still returns success. With no sync running, the next one's upload
 // phase does nothing. See Engine.SetCancelFlag.

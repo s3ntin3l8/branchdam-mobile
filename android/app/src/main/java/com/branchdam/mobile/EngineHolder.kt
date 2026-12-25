@@ -259,6 +259,23 @@ object EngineHolder {
     }
 
     /**
+     * Tells the engine a deleted item is back on the phone. False means
+     * nothing was recorded (not open yet, or the call failed), so the
+     * caller tries again.
+     */
+    fun markMediaRestored(localID: String): Boolean {
+        if (!nativeAvailable.get()) return true
+        if (!isInitialized) return false
+        return try {
+            queryExecutor.submit(Callable { Branchdam.bindingMarkMediaRestored(localID) }).get()
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "markMediaRestored failed: $t")
+            false
+        }
+    }
+
+    /**
      * Reads the phone's storage, battery and connection for the core's
      * telemetry. Set by [BranchDamApplication]; null in unit tests.
      */

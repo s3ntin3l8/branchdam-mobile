@@ -84,20 +84,50 @@ object TrashSyncObserver {
         // Prune entries that left the bin, but only from a complete view of
         // it: a collection that failed to read would otherwise look empty.
         // A photo restored from the bin needs no "Also trash on server?"
-        // answer any more, so it leaves the pending list too.
-        pruneLeftBin(bin, processed, pending)
+        // answer any more, so it leaves the pending list too, and the engine
+        // is told it is on the phone again.
+        pruneLeftBin(
+            bin, processed, pending,
+            existsInLibrary = { existsInLibrary(context, it) },
+            markRestored = EngineHolder::markMediaRestored,
+        )
         return eventsEnqueued
     }
 
     /**
      * Drops entries that left the bin from [processed] and [pending], only
-     * from a complete view of it.
+     * from a complete view of it. One that left because it was restored
+     * (still in the library, unlike a purged one) is reported with
+     * [markRestored]. It stays in [processed] when that fails, or when
+     * [existsInLibrary] can't tell (null), so the next pass tries again.
      */
-    internal fun pruneLeftBin(bin: TrashedBin, processed: ProcessedTrashStore, pending: PendingServerTrashStore) {
+    internal fun pruneLeftBin(
+        bin: TrashedBin,
+        processed: ProcessedTrashStore,
+        pending: PendingServerTrashStore,
+        existsInLibrary: (String) -> Boolean?,
+        markRestored: (String) -> Boolean,
+    ) {
         if (!bin.complete) return
         val inBin = bin.items.mapTo(HashSet()) { it.contentUri }
-        processed.retainOnly(inBin)
+        val retry = (processed.snapshot() - inBin).filter { uri ->
+            when (existsInLibrary(uri)) {
+                true -> !markRestored(uri)
+                false -> false
+                null -> true
+            }
+        }
+        processed.retainOnly(inBin + retry)
         pending.retainOnly(inBin)
+    }
+
+    /** Whether MediaStore still has the item; null when it can't be asked. */
+    internal fun existsInLibrary(context: Context, contentUri: String): Boolean? = try {
+        context.contentResolver.query(
+            Uri.parse(contentUri), arrayOf(MediaStore.MediaColumns._ID), null, null, null,
+        )?.use { it.count > 0 }
+    } catch (_: Exception) {
+        null
     }
 
     /**

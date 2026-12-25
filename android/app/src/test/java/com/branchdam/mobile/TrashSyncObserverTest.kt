@@ -492,6 +492,7 @@ class TrashSyncObserverTest {
         // b was restored: only a is still in the bin.
         TrashSyncObserver.pruneLeftBin(
             TrashSyncObserver.TrashedBin(listOf(a), complete = true), ProcessedTrashStore(prefs), pending,
+            existsInLibrary = { true }, markRestored = { true },
         )
 
         assertEquals(listOf(a.contentUri), PendingServerTrashStore(prefs).items().map { it.contentUri })
@@ -506,6 +507,7 @@ class TrashSyncObserverTest {
 
         TrashSyncObserver.pruneLeftBin(
             TrashSyncObserver.TrashedBin(emptyList(), complete = false), ProcessedTrashStore(prefs), pending,
+            existsInLibrary = { true }, markRestored = { true },
         )
 
         assertEquals(1, pending.items().size)
@@ -566,6 +568,45 @@ class TrashSyncObserverTest {
         store.removeAll(listOf("content://a/1"))
 
         assertEquals(listOf("content://a/2"), PendingServerTrashStore(prefs).items().map { it.contentUri })
+    }
+
+    @Test
+    fun testRestoredItemIsReportedToTheEngine() {
+        val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val inBin = trashed(images, 1)
+        val restored = trashed(images, 2)
+        val purged = trashed(images, 3)
+        val processed = ProcessedTrashStore(prefs)
+        processed.addAll(listOf(inBin.contentUri, restored.contentUri, purged.contentUri))
+        val reported = mutableListOf<String>()
+
+        TrashSyncObserver.pruneLeftBin(
+            TrashSyncObserver.TrashedBin(listOf(inBin), complete = true), processed, PendingServerTrashStore(prefs),
+            existsInLibrary = { it != purged.contentUri },
+            markRestored = { reported.add(it) },
+        )
+
+        assertEquals(listOf(restored.contentUri), reported)
+        assertEquals(setOf(inBin.contentUri), ProcessedTrashStore(prefs).snapshot())
+    }
+
+    @Test
+    fun testRestoreIsRetriedUntilTheEngineRecordsIt() {
+        val item = trashed(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 1)
+        val processed = ProcessedTrashStore(prefs)
+        processed.add(item.contentUri)
+        val empty = TrashSyncObserver.TrashedBin(emptyList(), complete = true)
+        fun pass(exists: Boolean?, recorded: Boolean) = TrashSyncObserver.pruneLeftBin(
+            empty, processed, PendingServerTrashStore(prefs),
+            existsInLibrary = { exists }, markRestored = { recorded },
+        )
+
+        pass(exists = null, recorded = true)
+        assertTrue(item.contentUri in processed)
+        pass(exists = true, recorded = false)
+        assertTrue(item.contentUri in processed)
+        pass(exists = true, recorded = true)
+        assertFalse(item.contentUri in processed)
     }
 
     private fun trashCursor(vararg ids: Long): MatrixCursor {
