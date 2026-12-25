@@ -586,7 +586,8 @@ func TestGetAllMediaStatusesFailsWhenAnUploadQueueRowCannotBeRead(t *testing.T) 
 			local_path TEXT,
 			target_filename TEXT,
 			blake3_hash TEXT,
-			status TEXT)`)
+			status TEXT,
+			server_id TEXT NOT NULL DEFAULT '')`)
 	}
 	if err == nil {
 		_, err = q.db.Exec(`INSERT INTO upload_queue (local_path, target_filename, status)
@@ -634,7 +635,7 @@ func (iterStopStmt) Query([]driver.Value) (driver.Rows, error) { return &iterSto
 type iterStopRows struct{ served bool }
 
 func (r *iterStopRows) Columns() []string {
-	return []string{"source_path_hash", "local_path", "blake3_hash", "status"}
+	return []string{"source_path_hash", "local_path", "blake3_hash", "status", "other_server"}
 }
 func (r *iterStopRows) Close() error { return nil }
 func (r *iterStopRows) Next(dest []driver.Value) error {
@@ -646,6 +647,7 @@ func (r *iterStopRows) Next(dest []driver.Value) error {
 	dest[1] = "/staging/one.jpg"
 	dest[2] = "b3-one"
 	dest[3] = "PENDING"
+	dest[4] = false
 	return nil
 }
 

@@ -318,7 +318,19 @@ type SafeSpaceVerdict struct {
 	Reason   string
 }
 
+// New also records which server c talks to in q: every successful handshake
+// updates it (see queue.NoteServer).
 func New(q *queue.Queue, c *client.Client) *Engine {
+	if q != nil && c != nil {
+		if err := q.SeedPairingKey(c.CurrentKey()); err != nil {
+			slog.Warn("engine: recording the pairing failed", "err", err)
+		}
+		c.SetServerObserver(func(serverID, apiKey string) {
+			if err := q.NoteServer(serverID, apiKey); err != nil {
+				slog.Warn("engine: recording the server id failed", "err", err)
+			}
+		})
+	}
 	return &Engine{
 		q: q,
 		c: c,
@@ -453,20 +465,12 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 	// Dedup gate: check if this blake3Hash is already queued or uploaded
 	if existing, err := e.q.GetUploadItemByBlake3Hash(fullHash); err == nil && existing != nil {
 		recordNode := existing.NodeUUID
-		if forced && existing.Status != queue.UploadInProgress {
-			// The local row already says COMPLETED, so without this the
-			// gate would return it and nothing would be sent.
-			staleTusURL := existing.TusUploadURL
-			if err := e.q.ForceRequeueUpload(existing.ID, localPath, srcPathHash, sizeBytes, mtime); err != nil {
-				return nil, fmt.Errorf("requeue upload: %w", err)
-			}
-			// The requeue forgot the saved URL; drop the partial upload on
-			// the server so it does not hold one of the device's slots.
-			e.deleteTusUpload(context.Background(), staleTusURL)
-			if refreshed, err := e.q.GetUploadItem(existing.ID); err == nil && refreshed != nil {
-				existing = refreshed
-			}
-			recordNode = ""
+		requeued, err := e.requeueIfNeeded(existing, forced, localPath, srcPathHash, sizeBytes, mtime)
+		if err != nil {
+			return nil, err
+		}
+		if requeued != nil {
+			existing, recordNode = requeued, ""
 		}
 		// A queued row whose file is gone (the staged copy was removed, or
 		// its directory moved) would fail every attempt: send this copy
@@ -738,6 +742,10 @@ func (e *Engine) SyncUploadsWithPolicy(ctx context.Context, batchSize int, polic
 	}
 
 	e.reclaimStaleClaims()
+
+	if ok, err := e.confirmPairing(ctx); !ok {
+		return 0, err
+	}
 
 	// A full server disk holds every upload back, with the queue untouched.
 	if e.uploadsPausedForSpace(ctx) {
@@ -1479,6 +1487,10 @@ func (e *Engine) SyncEventsWithPolicy(ctx context.Context, batchSize int, policy
 	}
 
 	e.reclaimStaleClaims()
+
+	if ok, err := e.confirmPairing(ctx); !ok {
+		return 0, err
+	}
 
 	events, err := e.q.ClaimPendingEvents(batchSize, p.RetryBackoffSecs, p.MaxRetries)
 	if err != nil {

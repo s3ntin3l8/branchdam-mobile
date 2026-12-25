@@ -35,7 +35,7 @@ const telemetryMediaSQL = `SELECT
 				(SELECT MAX(u.size_bytes) FROM upload_queue u WHERE u.blake3_hash = l.blake3_hash AND u.status = 'COMPLETED'), 0)
 			ELSE 0 END), 0)
 		FROM local_media_state l
-		WHERE node_uuid != '' AND is_offloaded = 0 AND downloaded = 0`
+		WHERE node_uuid != '' AND is_offloaded = 0 AND downloaded = 0 AND NOT ` + otherServerSQL
 
 // TelemetryStats reads the figures in one consistent view of queue.db. ctx
 // bounds the queries, including the wait for the single connection.

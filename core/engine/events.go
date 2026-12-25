@@ -434,6 +434,15 @@ func (e *Engine) resolveLocalMedia(localID string) (resolvedMedia, error) {
 	}
 
 	out := resolvedMedia{known: true, localID: state.LocalID, nodeUUID: state.NodeUUID, offloaded: state.IsOffloaded}
+	// A node on another server says nothing to this one: the item reads as
+	// not uploaded, so an event about it waits for, or skips like, an upload.
+	other, err := e.q.IsMediaOnOtherServer(state.LocalID)
+	if err != nil {
+		return resolvedMedia{}, err
+	}
+	if other {
+		out.nodeUUID = ""
+	}
 	dl, err := e.q.IsDownloadedCopy(state.LocalID)
 	if err != nil {
 		return resolvedMedia{}, err
@@ -447,7 +456,13 @@ func (e *Engine) resolveLocalMedia(localID string) (resolvedMedia, error) {
 		if item != nil {
 			switch item.Status {
 			case queue.UploadCompleted:
-				out.nodeUUID = item.NodeUUID
+				other, err := e.q.IsUploadOnOtherServer(item.ID)
+				if err != nil {
+					return resolvedMedia{}, err
+				}
+				if !other {
+					out.nodeUUID = item.NodeUUID
+				}
 			case queue.UploadPending, queue.UploadInProgress:
 				out.uploadPending = true
 			}

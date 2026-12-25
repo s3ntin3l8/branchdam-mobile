@@ -28,7 +28,6 @@ func clientContractCases() map[string]contracttest.Case {
 			NotModelled: map[string]string{
 				"trashOnDeviceDeletion": "informational: the app says what binning a file does from deleteDefault",
 				"inboxConfigured":       "the app does not upload to the inbox",
-				"serverId":              "not consumed",
 				"failedEventsCount":     "not consumed",
 			},
 		},

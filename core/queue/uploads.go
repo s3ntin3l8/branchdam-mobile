@@ -195,7 +195,7 @@ func (q *Queue) MarkUploadComplete(id int64, nodeUUID string) error {
 	defer q.mu.Unlock()
 
 	now := nowUnix()
-	query := `UPDATE upload_queue SET status = 'COMPLETED', node_uuid = ?, error_msg = '', tus_upload_url = '', force_reupload = 0, updated_at_unix = ? WHERE id = ?`
+	query := `UPDATE upload_queue SET status = 'COMPLETED', node_uuid = ?, error_msg = '', tus_upload_url = '', force_reupload = 0, server_id = ` + currentServerIDSQL + `, updated_at_unix = ? WHERE id = ?`
 	_, err := q.db.Exec(query, nodeUUID, now, id)
 	return err
 }
@@ -295,16 +295,25 @@ func (q *Queue) ResetUploadByBlake3Hash(hash, localPath, sourcePathHash string, 
 	return err
 }
 
-// ForceRequeueUpload puts upload row id back to PENDING marked force_reupload
-// (a confirmed "upload again" of content the server trashed), pointing it at
-// the freshly hashed file and making that file's item (sourcePathHash) the
-// row's owner. A row being sent right now is left alone.
+// ForceRequeueUpload is RequeueUpload marked force_reupload: a confirmed
+// "upload again" of content the server trashed, so the bytes are sent.
 func (q *Queue) ForceRequeueUpload(id int64, localPath, sourcePathHash string, sizeBytes, mtimeUnixNano int64) error {
+	return q.requeueUpload(id, true, localPath, sourcePathHash, sizeBytes, mtimeUnixNano)
+}
+
+// RequeueUpload puts upload row id back to PENDING, pointing it at the
+// freshly hashed file and making that file's item (sourcePathHash) the row's
+// owner. A row being sent right now is left alone.
+func (q *Queue) RequeueUpload(id int64, localPath, sourcePathHash string, sizeBytes, mtimeUnixNano int64) error {
+	return q.requeueUpload(id, false, localPath, sourcePathHash, sizeBytes, mtimeUnixNano)
+}
+
+func (q *Queue) requeueUpload(id int64, force bool, localPath, sourcePathHash string, sizeBytes, mtimeUnixNano int64) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	_, err := q.db.Exec(`UPDATE upload_queue SET status = 'PENDING', retry_count = 0, last_attempt_unix = 0, error_msg = '',
-		node_uuid = '', tus_upload_url = '', force_reupload = 1, local_path = ?, source_path_hash = ?, size_bytes = ?, mtime_unix_nano = ?, updated_at_unix = ?
-		WHERE id = ? AND status != 'IN_PROGRESS'`, localPath, sourcePathHash, sizeBytes, mtimeUnixNano, nowUnix(), id)
+		node_uuid = '', server_id = '', tus_upload_url = '', force_reupload = ?, local_path = ?, source_path_hash = ?, size_bytes = ?, mtime_unix_nano = ?, updated_at_unix = ?
+		WHERE id = ? AND status != 'IN_PROGRESS'`, force, localPath, sourcePathHash, sizeBytes, mtimeUnixNano, nowUnix(), id)
 	return err
 }
 

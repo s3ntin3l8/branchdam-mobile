@@ -527,7 +527,7 @@ func TestSyncEvents_CancelMidBatchReleasesClaims(t *testing.T) {
 		_, _ = io.WriteString(w, `{}`)
 	}))
 	t.Cleanup(wrapped.Close)
-	eng.c = client.New(client.Config{BaseURL: wrapped.URL, APIKey: "k", AgentID: "pixel"})
+	eng.c = client.New(client.Config{BaseURL: wrapped.URL, APIKey: "test-key", AgentID: "pixel"})
 
 	n, err := eng.SyncEvents(context.Background(), 10)
 	if err != nil || n != 1 {
