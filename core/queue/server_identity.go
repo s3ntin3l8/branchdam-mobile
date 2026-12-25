@@ -1,6 +1,7 @@
 package queue
 
 import (
+	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -33,9 +34,13 @@ const (
 	otherServerSQL = `(server_id != '' AND server_id != COALESCE((SELECT value_text FROM device_state WHERE key = '` + serverIDKey + `'), server_id))`
 )
 
+// pairingFingerprint identifies apiKey without storing it: an HMAC keyed by
+// the key itself over a fixed label. The key is a random token, not a
+// password, so no slow password hash is needed.
 func pairingFingerprint(apiKey string) string {
-	h := sha256.Sum256([]byte("branchdam-pairing:" + apiKey))
-	return hex.EncodeToString(h[:])
+	mac := hmac.New(sha256.New, []byte(apiKey))
+	mac.Write([]byte("branchdam-pairing"))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 const upsertDeviceTextSQL = `INSERT INTO device_state (key, value_text) VALUES (?, ?)
