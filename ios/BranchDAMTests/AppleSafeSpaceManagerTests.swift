@@ -377,6 +377,35 @@ final class AppleSafeSpaceManagerTests: XCTestCase {
         }
     }
 
+    func testChangedAssetIsLeftOutOfAnOtherwiseSuccessfulBatch() {
+        let ids = ["mixed-first", "mixed-changed", "mixed-last"]
+        var changedSnapshot = snapshot([.photo, .pairedVideo])
+        var calls = [[String]]()
+        let report = AppleSafeSpaceManager.reclaimSafeSpace(
+            candidates: zip(ids, [1, 10, 100]).map {
+                SafeSpaceCandidate(localId: $0, sizeBytes: Int64($1), isVerified: true)
+            },
+            engineReclaimHandler: { id in
+                // The second asset changes after it was approved.
+                if id == "mixed-last" { changedSnapshot = self.original }
+                return self.passingGate(id)
+            },
+            deletionHandler: {
+                calls.append($0)
+                return true
+            },
+            snapshotHandler: { $0 == "mixed-changed" ? changedSnapshot : self.original }
+        )
+        XCTAssertEqual(calls, [["mixed-first", "mixed-last"]])
+        XCTAssertEqual(report.reclaimedCount, 2)
+        XCTAssertEqual(report.estimatedBytesFreed, 101)
+        XCTAssertEqual(report.keptReasons, [AppleSafeSpaceManager.assetChangedReason])
+        XCTAssertTrue(isOffloaded("mixed-first"))
+        XCTAssertTrue(isOffloaded("mixed-last"))
+        XCTAssertFalse(isOffloaded("mixed-changed"))
+        XCTAssertFalse(isOffloaded("mixed-changed" + AssetResourcePlan.pairedVideoSuffix))
+    }
+
     func testKeptAssetDoesNotBlockOthersInBatch() {
         var deleted = [String]()
         let report = AppleSafeSpaceManager.reclaimSafeSpace(
