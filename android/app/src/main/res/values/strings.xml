@@ -238,6 +238,7 @@
     <!-- QR scan -->
     <string name="qrscan_title">Scan QR Code</string>
     <string name="qrscan_hint">Center the QR code in the frame</string>
+    <string name="qrscan_not_branchdam">Not a branchDAM code</string>
     <string name="qrscan_permission_denied">Camera permission was permanently denied. Open Settings to grant it.</string>
     <string name="qrscan_permission_required">Camera permission is required to scan QR codes.</string>
     <string name="qrscan_open_settings">Open Settings</string>
