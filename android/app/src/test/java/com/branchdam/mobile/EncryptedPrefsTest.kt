@@ -120,7 +120,11 @@ class EncryptedPrefsTest {
             EncryptedPrefs.masterKeyProbe = { keyWorks }
             val result = EncryptedPrefs.get(context)
             val deleted = mockingDetails(context).invocations.any { it.method.name == "deleteSharedPreferences" }
-            if (deleted) verify(editor).remove(BranchDamKeys.PAIRED_SERVER_URL)
+            if (deleted) {
+                verify(editor).remove(BranchDamKeys.PAIRED_SERVER_URL)
+                verify(editor).putBoolean(BranchDamKeys.UNOWNED_QUEUE_IS_FOREIGN, true)
+                verify(editor).putBoolean(BranchDamKeys.PAIRED_CONFIRMED_MIGRATED, true)
+            }
             return result to deleted
         } finally {
             EncryptedPrefs.masterKeyBuilder = originalBuilder

@@ -34,6 +34,7 @@ class InstallationGuardTest {
     @After
     fun tearDown() {
         InstallationGuard.mediaStoreVersion = originalVersion
+        InstallationGuard.resetForTesting()
     }
 
     private fun seed() {
@@ -87,27 +88,58 @@ class InstallationGuardTest {
         assertEquals("1:aaa", installFile.readLines()[1])
     }
 
+    private fun writeSecureFile() {
+        secureFile.parentFile?.mkdirs()
+        secureFile.writeText("<map />")
+    }
+
+    /** Stands in for [EncryptedPrefs.get], which creates a missing file. */
+    private fun openSecurePrefs() {
+        InstallationGuard.openSecurePrefs(context) {
+            writeSecureFile()
+            null
+        }
+    }
+
     @Test
     fun upgradeFromABuildWithoutTheCheckKeepsTheQueue() {
         seed()
+        writeSecureFile()
+        openSecurePrefs()
         assertTrue(InstallationGuard.check(context, true))
         assertKept()
     }
 
     @Test
-    fun unmarkedQueueIsDiscardedWhenItsPrefsWereUndecryptable() {
+    fun unmarkedQueueWithoutSecurePrefsIsDiscarded() {
         seed()
-        prefs.edit().putBoolean(BranchDamKeys.SECURE_PREFS_RESET, true).commit()
+        openSecurePrefs()
         assertTrue(InstallationGuard.check(context, true))
         assertDiscarded()
-        assertFalse(prefs.contains(BranchDamKeys.SECURE_PREFS_RESET))
+    }
+
+    @Test
+    fun unmarkedQueueWithoutSecurePrefsStaysForeignAfterAnInterruptedStart() {
+        seed()
+        openSecurePrefs() // the process dies before check()
+        openSecurePrefs() // the file now exists
+        assertTrue(InstallationGuard.check(context, true))
+        assertDiscarded()
+    }
+
+    @Test
+    fun unmarkedQueueIsDiscardedWhenItsPrefsWereUndecryptable() {
+        seed()
+        prefs.edit().putBoolean(BranchDamKeys.UNOWNED_QUEUE_IS_FOREIGN, true).commit()
+        assertTrue(InstallationGuard.check(context, true))
+        assertDiscarded()
+        assertFalse(prefs.contains(BranchDamKeys.UNOWNED_QUEUE_IS_FOREIGN))
     }
 
     @Test
     fun unmarkedQueueIsNotOpenedOrDeletedWhileItsPrefsCannotBeRead() {
         seed()
-        secureFile.parentFile?.mkdirs()
-        secureFile.writeText("<map />")
+        writeSecureFile()
         assertFalse(InstallationGuard.check(context, false))
         assertKept()
         assertFalse(installFile.exists())

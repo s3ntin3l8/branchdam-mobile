@@ -161,7 +161,7 @@ object EncryptedPrefs {
             .edit()
             .remove(BranchDamKeys.PAIRED_SERVER_URL)
             .putBoolean(BranchDamKeys.PAIRED_CONFIRMED_MIGRATED, true)
-            .putBoolean(BranchDamKeys.SECURE_PREFS_RESET, true)
+            .putBoolean(BranchDamKeys.UNOWNED_QUEUE_IS_FOREIGN, true)
             .commit()
 
     private fun roundTripsWithKeystore(alias: String): Boolean = runCatching {

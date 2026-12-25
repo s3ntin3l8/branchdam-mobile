@@ -1,6 +1,7 @@
 package com.branchdam.mobile
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.provider.MediaStore
 import android.util.Log
 import com.branchdam.mobile.lineage.MotionPhotoIndex
@@ -62,6 +63,30 @@ object InstallationGuard {
     private var blocked = false
 
     /**
+     * Opens the encrypted prefs through [open] at app start, before [check].
+     *
+     * A queue.db from before this check is only known to be this phone's if
+     * the encrypted prefs were already beside it. [open] creates them when
+     * they are missing, so that is recorded first, and survives a start that
+     * ends before [check] has discarded the queue.
+     */
+    fun openSecurePrefs(
+        context: Context,
+        open: (Context) -> SharedPreferences? = { EncryptedPrefs.get(it) },
+    ): SharedPreferences? {
+        val unproven = !File(context.filesDir, OWNER_FILE).exists() &&
+            File(context.filesDir, DB_NAME).exists() &&
+            !EncryptedPrefs.secureFileExists(context)
+        if (unproven) {
+            context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(BranchDamKeys.UNOWNED_QUEUE_IS_FOREIGN, true)
+                .commit()
+        }
+        return open(context)
+    }
+
+    /**
      * For a later engine open: runs [check] again only if it failed before,
      * so nothing is discarded under an engine that is already open.
      */
@@ -69,8 +94,9 @@ object InstallationGuard {
         !blocked || check(context, secureStorageReadable)
 
     /**
-     * Call once at app start, before the engine opens. [secureStorageReadable]
-     * says whether the encrypted prefs could be opened.
+     * Call once at app start, after [openSecurePrefs] and before the engine
+     * opens. [secureStorageReadable] says whether the encrypted prefs could be
+     * opened.
      *
      * Returns false when queue.db must not be opened in this process: its
      * origin can't be told yet, or a foreign one could not be removed. The
@@ -88,6 +114,11 @@ object InstallationGuard {
         return trusted
     }
 
+    @androidx.annotation.VisibleForTesting
+    internal fun resetForTesting() {
+        blocked = false
+    }
+
     private fun checkOrThrow(context: Context, secureStorageReadable: Boolean): Boolean {
         val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
         val installFile = File(context.noBackupFilesDir, INSTALL_FILE)
@@ -99,11 +130,11 @@ object InstallationGuard {
         val version = mediaStoreVersion(context)
 
         val foreign = if (owner == null) {
-            // A database from before this check. The only sign it came from
-            // another phone is that the prefs beside it can't be decrypted.
+            // A database from before this check. It came from another phone
+            // if the prefs beside it were missing or can't be decrypted.
             val exists = File(context.filesDir, DB_NAME).exists()
             if (exists && !secureStorageReadable && EncryptedPrefs.secureFileExists(context)) return false
-            exists && prefs.getBoolean(BranchDamKeys.SECURE_PREFS_RESET, false)
+            exists && prefs.getBoolean(BranchDamKeys.UNOWNED_QUEUE_IS_FOREIGN, false)
         } else {
             owner != installId
         }
@@ -118,7 +149,7 @@ object InstallationGuard {
         val id = installId ?: UUID.randomUUID().toString()
         installFile.writeText("$id\n${version ?: storedVersion.orEmpty()}")
         ownerFile.writeText(id)
-        prefs.edit().remove(BranchDamKeys.SECURE_PREFS_RESET).commit()
+        prefs.edit().remove(BranchDamKeys.UNOWNED_QUEUE_IS_FOREIGN).commit()
         return true
     }
 

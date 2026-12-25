@@ -48,7 +48,7 @@ open class BranchDamApplication : Application(), ImageLoaderFactory {
         // T2-5 secrets into EncryptedSharedPreferences. The migration is
         // silent and idempotent — see PrefKeyMigration.
         val nonSecretPrefs = getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
-        val securePrefs = EncryptedPrefs.get(this)
+        val securePrefs = InstallationGuard.openSecurePrefs(this)
         PrefKeyMigration.migrate(nonSecretPrefs, securePrefs)
         migratePairingConfirmed(nonSecretPrefs, securePrefs)
         // Before anything reads queue.db or a MediaStore-keyed preference:
