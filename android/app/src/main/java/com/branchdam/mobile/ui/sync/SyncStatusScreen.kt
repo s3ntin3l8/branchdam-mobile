@@ -153,6 +153,8 @@ fun SyncStatusScreen(
                     }
                 }
 
+                if (uiState.accountDisabled) AccountDisabledBanner()
+
                 PendingImportsCard(
                     pending = uiState.pendingImports,
                     busy = uiState.isApplyingImportAction,
@@ -421,6 +423,36 @@ internal fun ServerFreeSpaceRow(storage: ServerStorage) {
             )
         },
     )
+}
+
+/** Shown while the server refuses this device because its owner is disabled. */
+@Composable
+internal fun AccountDisabledBanner() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)
+        )
+    ) {
+        ListItem(
+            headlineContent = {
+                Text(
+                    stringResource(R.string.sync_account_disabled_title),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            },
+            supportingContent = {
+                Text(
+                    stringResource(R.string.sync_account_disabled_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+        )
+    }
 }
 
 /** The "uploads paused" banner; nothing unless the core paused uploads. */

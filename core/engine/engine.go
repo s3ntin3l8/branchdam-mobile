@@ -709,8 +709,8 @@ func (e *Engine) SyncUploads(ctx context.Context, batchSize int) (int, error) {
 // back to PENDING without using a retry; the batch context's deadline only
 // stops new uploads from starting (an upload in flight runs under its own
 // budget, see UploadBudget). A 401/403 from the server stops the batch the
-// same way and is returned as a client.ClientError with CodeAuthFailed:
-// the device must be re-paired, and no row should exhaust its retries in
+// same way and is returned as a client.ClientError with CodeAuthFailed (the
+// device must be re-paired) or CodeAccountDisabled (its owner is disabled), and no row should exhaust its retries in
 // the meantime. A server that cannot be reached at all stops it the same way,
 // as a NETWORK_ERROR wrapping ErrServerUnreachable (see checkReachable).
 func (e *Engine) SyncUploadsWithPolicy(ctx context.Context, batchSize int, policy SyncPolicy) (_ int, retErr error) {
@@ -1453,7 +1453,7 @@ func (e *Engine) SyncEvents(ctx context.Context, batchSize int) (int, error) {
 // event (FAILED with the status and response body), so one bad payload
 // cannot jam the queue; transport errors, 5xx, 408 and 429 are retried.
 // A 401/403 stops the batch and is returned as a client.ClientError with
-// CodeAuthFailed; a server that cannot be reached at all stops it with a
+// CodeAuthFailed or CodeAccountDisabled; a server that cannot be reached at all stops it with a
 // NETWORK_ERROR wrapping ErrServerUnreachable (see checkReachable); and
 // cancellation or the batch deadline stops it too: in
 // those cases the event in flight and every event not yet reached go back

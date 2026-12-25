@@ -109,8 +109,10 @@ public class BackgroundSyncManager: @unchecked Sendable {
     }
 
     /// Persists whether the server rejected this device's credentials:
-    /// records `syncAuthFailedAt` on `AUTH_FAILED`, removes it on
-    /// `.success`, and leaves it untouched for other failures.
+    /// records `syncAuthFailedAt` on `AUTH_FAILED` and
+    /// `syncAccountDisabledAt` on `ACCOUNT_DISABLED` (each clearing the
+    /// other), removes both on `.success`, and leaves them untouched for
+    /// other failures.
     static func recordOutcome(
         _ outcome: SyncBatchOutcome,
         defaults: UserDefaults = .standard,
@@ -119,8 +121,13 @@ public class BackgroundSyncManager: @unchecked Sendable {
         switch outcome {
         case .success:
             defaults.removeObject(forKey: BranchDamKeys.syncAuthFailedAt.rawValue)
+            defaults.removeObject(forKey: BranchDamKeys.syncAccountDisabledAt.rawValue)
         case .failed(code: CoreErrorCodes.authFailed):
             defaults.set(now.timeIntervalSince1970, forKey: BranchDamKeys.syncAuthFailedAt.rawValue)
+            defaults.removeObject(forKey: BranchDamKeys.syncAccountDisabledAt.rawValue)
+        case .failed(code: CoreErrorCodes.accountDisabled):
+            defaults.set(now.timeIntervalSince1970, forKey: BranchDamKeys.syncAccountDisabledAt.rawValue)
+            defaults.removeObject(forKey: BranchDamKeys.syncAuthFailedAt.rawValue)
         case .failed:
             break
         }

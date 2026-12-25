@@ -562,6 +562,9 @@
     <string name="sync_state_cancelled">Cancelled</string>
     <string name="sync_repair_required">Device not authorised — re-pair it in Settings</string>
     <string name="sync_error_timed_out">Connection timed out</string>
+    <string name="sync_account_disabled">Account disabled — ask your branchDAM admin to re-enable it</string>
+    <string name="sync_account_disabled_title">Account disabled</string>
+    <string name="sync_account_disabled_hint">Ask your branchDAM admin to re-enable it. Re-pairing will not help; syncing resumes once the account is enabled.</string>
     <string name="sync_error_http_401">Authentication Failed (HTTP 401) — Check API Key in Settings</string>
     <string name="sync_error_http_403">Access Denied (HTTP 403) — Forbidden by server</string>
     <string name="sync_error_http_404">Endpoint Not Found (HTTP 404) — Check Server URL</string>

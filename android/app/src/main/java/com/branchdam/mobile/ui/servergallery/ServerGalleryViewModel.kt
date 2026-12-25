@@ -148,6 +148,7 @@ class ServerGalleryViewModel @JvmOverloads constructor(
                 val app = getApplication<Application>()
                 val message = when (coreErrorCode(t.message)) {
                     CoreErrorCodes.AUTH_FAILED -> app.getString(R.string.sync_repair_required)
+                    CoreErrorCodes.ACCOUNT_DISABLED -> app.getString(R.string.sync_account_disabled)
                     CoreErrorCodes.SERVER_UNSUPPORTED -> app.getString(R.string.server_gallery_detail_server_unsupported)
                     else -> app.getString(R.string.server_gallery_detail_load_failed)
                 }
@@ -244,6 +245,7 @@ class ServerGalleryViewModel @JvmOverloads constructor(
                 is SaveResult.Failed -> {
                     val message = when {
                         result.code == CoreErrorCodes.AUTH_FAILED -> app.getString(R.string.sync_repair_required)
+                        result.code == CoreErrorCodes.ACCOUNT_DISABLED -> app.getString(R.string.sync_account_disabled)
                         result.code == CoreErrorCodes.SERVER_UNSUPPORTED -> app.getString(R.string.server_gallery_detail_server_unsupported)
                         result.reason == SaveResult.Reason.DOWNLOAD -> app.getString(R.string.server_gallery_save_download_failed)
                         else -> app.getString(R.string.server_gallery_save_failed)
@@ -331,6 +333,7 @@ class ServerGalleryViewModel @JvmOverloads constructor(
                 val app = getApplication<Application>()
                 val message = when {
                     repair -> app.getString(R.string.sync_repair_required)
+                    code == CoreErrorCodes.ACCOUNT_DISABLED -> app.getString(R.string.sync_account_disabled)
                     code == CoreErrorCodes.SERVER_UNSUPPORTED -> app.getString(R.string.server_gallery_server_unsupported)
                     else -> t.message ?: t.toString()
                 }

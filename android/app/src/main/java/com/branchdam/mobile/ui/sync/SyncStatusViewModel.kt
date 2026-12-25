@@ -44,13 +44,23 @@ data class SyncStatusUiState(
     /** Photos waiting for an import decision. */
     val pendingImports: List<PendingImport> = emptyList(),
     val isApplyingImportAction: Boolean = false,
+    val workerAccountDisabled: Boolean = false,
+    val connectionAccountDisabled: Boolean = false,
 ) {
+    /**
+     * The server refuses this device because the account that paired it is
+     * disabled (core ACCOUNT_DISABLED). A later auth failure wins over a
+     * stale sync record.
+     */
+    val accountDisabled: Boolean
+        get() = connectionAccountDisabled || (workerAccountDisabled && !connectionAuthFailed)
+
     /**
      * The last sync was refused because the server rejected this
      * device's credentials (core AUTH_FAILED), or the connection check
      * returned an auth failure (401/403): the user must re-pair.
      */
-    val needsRepair: Boolean get() = workerNeedsRepair || connectionAuthFailed
+    val needsRepair: Boolean get() = (workerNeedsRepair || connectionAuthFailed) && !accountDisabled
 }
 
 typealias TestConnectionFn = suspend () -> Boolean
@@ -184,6 +194,7 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                     lastSyncTime = prefs.getLong(BranchDamKeys.LAST_SYNC_TIME, 0L),
                     authFailedAt = prefs.getLong(BranchDamKeys.SYNC_AUTH_FAILED_AT, 0L),
                     engineReady = engineReady,
+                    accountDisabledAt = prefs.getLong(BranchDamKeys.SYNC_ACCOUNT_DISABLED_AT, 0L),
                     waitingForWifi = latest != null && latest.state == WorkInfo.State.ENQUEUED &&
                         latest.constraints.requiredNetworkType == androidx.work.NetworkType.UNMETERED &&
                         isOnMeteredNetwork(),
@@ -202,12 +213,25 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                         workerState = snapshot.workerState,
                         pendingUploadsCount = pendingUploads,
                         workerNeedsRepair = snapshot.needsRepair,
+                        workerAccountDisabled = snapshot.accountDisabled,
                     )
                 }
                 if (isSyncing) {
                     pollActiveUploadProgress()
                 }
+                onWorkerState(latest?.state)
             }
+        }
+    }
+
+    /**
+     * A successful sync can mean an admin re-enabled the account since the
+     * connection check was refused, so ask again. WorkManager also replays
+     * old successes, so the server's answer decides, not the state.
+     */
+    internal fun onWorkerState(state: WorkInfo.State?) {
+        if (state == WorkInfo.State.SUCCEEDED && _uiState.value.connectionAccountDisabled) {
+            checkConnection()
         }
     }
 
@@ -219,6 +243,7 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                     testConnectionFn()
                 } ?: false
             }
+            var isAccountDisabled = false
             val formattedError = if (!isReachable) {
                 val rawError = withContext(ioDispatcher) {
                     withTimeoutOrNull(reachabilityTimeoutMs) {
@@ -226,7 +251,10 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                     } ?: app.getString(R.string.sync_error_timed_out)
                 } ?: app.getString(R.string.sync_server_unreachable)
 
+                isAccountDisabled = coreErrorCode(rawError) == CoreErrorCodes.ACCOUNT_DISABLED
                 when {
+                    // Before the status-text matches: the message says 403.
+                    isAccountDisabled -> app.getString(R.string.sync_account_disabled)
                     coreErrorCode(rawError) == CoreErrorCodes.AUTH_FAILED -> app.getString(R.string.sync_repair_required)
                     rawError.contains("401") -> app.getString(R.string.sync_error_http_401)
                     rawError.contains("403") -> app.getString(R.string.sync_error_http_403)
@@ -243,8 +271,13 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                 formattedError == app.getString(R.string.sync_error_http_403)
             )
 
+            // The server accepts this device again.
+            if (isReachable) prefs.edit().remove(BranchDamKeys.SYNC_ACCOUNT_DISABLED_AT).apply()
+
             _uiState.update { current ->
                 current.copy(
+                    connectionAccountDisabled = isAccountDisabled,
+                    workerAccountDisabled = current.workerAccountDisabled && !isReachable,
                     isServerReachable = isReachable,
                     connectionError = formattedError,
                     connectionAuthFailed = isAuthError,
@@ -269,6 +302,7 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                     lastSyncTime = prefs.getLong(BranchDamKeys.LAST_SYNC_TIME, 0L),
                     pendingUploadsCount = pendingUploads,
                     workerNeedsRepair = prefs.getLong(BranchDamKeys.SYNC_AUTH_FAILED_AT, 0L) > 0L,
+                    workerAccountDisabled = prefs.getLong(BranchDamKeys.SYNC_ACCOUNT_DISABLED_AT, 0L) > 0L,
                 )
             }
         }
@@ -299,6 +333,7 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
         val workerState: String,
         val lastSyncTime: Long,
         val needsRepair: Boolean,
+        val accountDisabled: Boolean = false,
     )
 
     companion object {
@@ -332,6 +367,7 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
             authFailedAt: Long,
             engineReady: Boolean,
             waitingForWifi: Boolean = false,
+            accountDisabledAt: Long = 0L,
         ): WorkerSnapshot {
             // ENQUEUED work held back by its Wi-Fi-only constraint isn't
             // syncing: nothing can run until Wi-Fi returns, and showing it
@@ -339,7 +375,10 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
             val held = state == WorkInfo.State.ENQUEUED && waitingForWifi
             val isSyncing = (state == WorkInfo.State.ENQUEUED && !held) || state == WorkInfo.State.RUNNING
             val needsRepair = authFailedAt > 0L
-            val workerState = if (needsRepair && !isSyncing) {
+            val accountDisabled = accountDisabledAt > 0L
+            val workerState = if (accountDisabled && !isSyncing) {
+                resources.getString(R.string.sync_account_disabled)
+            } else if (needsRepair && !isSyncing) {
                 resources.getString(R.string.sync_repair_required)
             } else {
                 when (state) {
@@ -358,7 +397,7 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                     WorkInfo.State.CANCELLED -> resources.getString(R.string.sync_state_cancelled)
                 }
             }
-            return WorkerSnapshot(isSyncing, workerState, lastSyncTime, needsRepair)
+            return WorkerSnapshot(isSyncing, workerState, lastSyncTime, needsRepair, accountDisabled)
         }
 
         /**

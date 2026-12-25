@@ -188,6 +188,41 @@ class SyncStatusViewModelTest {
     }
 
     @Test
+    fun testCheckConnection_accountDisabledDoesNotAskToRepair() = runTest(testDispatcher) {
+        SyncStatusViewModel.testConnectionFn = { false }
+        SyncStatusViewModel.testConnectionDetailedFn = { "branchdam: ACCOUNT_DISABLED: http error 403" }
+
+        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.accountDisabled)
+        assertFalse(viewModel.uiState.value.needsRepair)
+    }
+
+    @Test
+    fun testSuccessfulSyncClearsTheBannerOnceTheAccountIsReEnabled() = runTest(testDispatcher) {
+        var disabled = true
+        SyncStatusViewModel.testConnectionFn = { !disabled }
+        SyncStatusViewModel.testConnectionDetailedFn = {
+            if (disabled) "branchdam: ACCOUNT_DISABLED: http error 403" else null
+        }
+
+        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+
+        // A replayed success while still disabled keeps the banner.
+        viewModel.onWorkerState(androidx.work.WorkInfo.State.SUCCEEDED)
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.accountDisabled)
+
+        disabled = false
+        viewModel.onWorkerState(androidx.work.WorkInfo.State.SUCCEEDED)
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.accountDisabled)
+        assertTrue(viewModel.uiState.value.isServerReachable)
+    }
+
+    @Test
     fun testCheckConnection_transientFailureKeepsNeedsRepairFalse() = runTest(testDispatcher) {
         SyncStatusViewModel.testConnectionFn = { false }
         SyncStatusViewModel.testConnectionDetailedFn = { "Connection timed out" }

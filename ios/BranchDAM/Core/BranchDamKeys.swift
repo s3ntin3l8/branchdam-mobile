@@ -166,6 +166,7 @@ public enum BranchDamKeys: String {
     /// removed on the next successful batch, and read by
     /// `SyncStatusViewModel` to prompt the user to re-pair.
     case syncAuthFailedAt = "branchdam_sync_auth_failed_at"
+    case syncAccountDisabledAt = "branchdam_sync_account_disabled_at"
 
     /// The server URL the device is configured with. Written only by
     /// `PairingController.pair`, read by `PairingStatus`.

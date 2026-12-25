@@ -59,6 +59,8 @@ final class ServerAssetDetailViewModel: ObservableObject {
             return String(localized: "Update the branchDAM server to see more details")
         case CoreErrorCodes.authFailed:
             return String(localized: "Device not authorised — re-pair it in Settings")
+        case CoreErrorCodes.accountDisabled:
+            return String(localized: "Account disabled — ask your branchDAM admin to re-enable it")
         default:
             return String(localized: "Couldn't load more details from the server.")
         }
@@ -441,6 +443,8 @@ final class ServerAssetSaveViewModel: ObservableObject {
         switch coreErrorCode(error.localizedDescription) {
         case CoreErrorCodes.authFailed:
             return String(localized: "Device not authorised — re-pair it in Settings")
+        case CoreErrorCodes.accountDisabled:
+            return String(localized: "Account disabled — ask your branchDAM admin to re-enable it")
         case CoreErrorCodes.serverUnsupported:
             return String(localized: "Update the branchDAM server to download assets.")
         case CoreErrorCodes.contextCanceled:
@@ -536,6 +540,8 @@ final class ServerGalleryViewModel: ObservableObject {
         } else if coreErrorCode(error.localizedDescription) == CoreErrorCodes.authFailed {
             loadError = String(localized: "Device not authorised — re-pair it in Settings")
             needsRepair = true
+        } else if coreErrorCode(error.localizedDescription) == CoreErrorCodes.accountDisabled {
+            loadError = String(localized: "Account disabled — ask your branchDAM admin to re-enable it")
         } else {
             loadError = error.localizedDescription
         }

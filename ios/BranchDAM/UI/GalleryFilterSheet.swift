@@ -95,6 +95,10 @@ struct GalleryFilterSheet: View {
             Text("Update the branchDAM server to use collections")
                 .font(.subheadline)
                 .foregroundColor(.secondary)
+        case .accountDisabled:
+            Text("Account disabled — ask your branchDAM admin to re-enable it")
+                .font(.subheadline)
+                .foregroundColor(.secondary)
         case .authFailed:
             Text("Device not authorised — re-pair it in Settings")
                 .font(.subheadline)

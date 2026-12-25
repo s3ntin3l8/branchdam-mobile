@@ -141,6 +141,7 @@ enum PairingPostConnect {
         scanChanges: () -> Void = { PhotoKitObserver.shared.scanForChanges() }
     ) {
         defaults.removeObject(forKey: BranchDamKeys.syncAuthFailedAt.rawValue)
+        defaults.removeObject(forKey: BranchDamKeys.syncAccountDisabledAt.rawValue)
         scheduleSync()
         triggerSync()
         scanChanges()

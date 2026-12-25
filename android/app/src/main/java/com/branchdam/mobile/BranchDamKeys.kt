@@ -69,6 +69,13 @@ object BranchDamKeys {
     const val SYNC_AUTH_FAILED_AT = "branchdam_sync_auth_failed_at"
 
     /**
+     * When the last sync was refused because the account that paired this
+     * device is disabled (core error ACCOUNT_DISABLED), or absent/0. Cleared
+     * by a successful sync or connection check.
+     */
+    const val SYNC_ACCOUNT_DISABLED_AT = "branchdam_sync_account_disabled_at"
+
+    /**
      * Trash sync: newline-separated content URIs of recycle-bin items
      * whose delete event was already handled. Read and written by
      * [com.branchdam.mobile.triage.ProcessedTrashStore].

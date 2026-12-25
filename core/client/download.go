@@ -84,7 +84,7 @@ func (c *Client) downloadOnce(ctx context.Context, path, apiKey string, offset i
 	if status < 200 || status >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, MaxErrorBodyBytes))
 		ce := &ClientError{
-			Code:       CodeForStatus(status),
+			Code:       codeForResponse(status, body),
 			Message:    fmt.Sprintf("http error %d", status),
 			StatusCode: status,
 			Body:       strings.TrimSpace(strings.ToValidUTF8(string(body), "")),

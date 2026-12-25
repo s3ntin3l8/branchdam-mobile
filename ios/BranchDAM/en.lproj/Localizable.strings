@@ -463,3 +463,8 @@
 "Update the branchDAM server to download assets." = "Update the branchDAM server to download assets.";
 "This asset was not found on the server." = "This asset was not found on the server.";
 "The downloaded file did not match the server checksum." = "The downloaded file did not match the server checksum.";
+
+/* The account that paired this device is disabled (ACCOUNT_DISABLED) */
+"Account disabled" = "Account disabled";
+"Ask your branchDAM admin to re-enable it. Re-pairing will not help; syncing resumes once the account is enabled." = "Ask your branchDAM admin to re-enable it. Re-pairing will not help; syncing resumes once the account is enabled.";
+"Account disabled — ask your branchDAM admin to re-enable it" = "Account disabled — ask your branchDAM admin to re-enable it";

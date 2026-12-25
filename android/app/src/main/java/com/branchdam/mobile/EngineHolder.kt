@@ -1304,6 +1304,9 @@ object CoreErrorCodes {
     /** The server rejected this device's credentials: re-pair it. */
     const val AUTH_FAILED = "AUTH_FAILED"
 
+    /** The user who paired this device is disabled: wait for an admin, don't re-pair. */
+    const val ACCOUNT_DISABLED = "ACCOUNT_DISABLED"
+
     /** The server predates the asset list, asset detail or collections endpoint: update the server. */
     const val SERVER_UNSUPPORTED = "SERVER_UNSUPPORTED"
 

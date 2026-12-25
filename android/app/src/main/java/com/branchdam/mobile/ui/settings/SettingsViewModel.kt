@@ -9,6 +9,7 @@ import com.branchdam.mobile.BranchDamApplication
 import com.branchdam.mobile.BranchDamKeys
 import com.branchdam.mobile.BuildConfig
 import com.branchdam.mobile.ConnectionSettingsStore
+import com.branchdam.mobile.CoreErrorCodes
 import com.branchdam.mobile.EncryptedPrefs
 import com.branchdam.mobile.EngineHolder
 import com.branchdam.mobile.InstallationGuard
@@ -17,6 +18,7 @@ import com.branchdam.mobile.mapPairingResult
 import com.branchdam.mobile.R
 import com.branchdam.mobile.UrlValidator
 import com.branchdam.mobile.confirmPairing
+import com.branchdam.mobile.coreErrorCode
 import com.branchdam.mobile.defaultEngineDbPath
 import com.branchdam.mobile.observer.BackupFolderPrefs
 import com.branchdam.mobile.service.BackfillState
@@ -309,6 +311,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     } ?: "Connection timed out"
                 } ?: "Server unreachable"
                 when {
+                    coreErrorCode(rawError) == CoreErrorCodes.ACCOUNT_DISABLED ->
+                        getApplication<Application>().getString(R.string.sync_account_disabled)
                     rawError.contains("401") -> "Authentication Failed (HTTP 401) — Check API Key"
                     rawError.contains("403") -> "Access Denied (HTTP 403) — Forbidden by server"
                     rawError.contains("404") -> "Endpoint Not Found (HTTP 404) — Check Server URL"
@@ -516,6 +520,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                         testConnectionDetailedFn()
                     } ?: "Connection timed out"
                     _connectionError.value = when {
+                        coreErrorCode(rawError) == CoreErrorCodes.ACCOUNT_DISABLED ->
+                            getApplication<Application>().getString(R.string.sync_account_disabled)
                         rawError.contains("401") -> "Authentication Failed (HTTP 401) — Check API Key"
                         rawError.contains("403") -> "Access Denied (HTTP 403) — Forbidden by server"
                         rawError.contains("404") -> "Endpoint Not Found (HTTP 404) — Check Server URL"

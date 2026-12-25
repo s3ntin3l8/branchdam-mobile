@@ -633,7 +633,7 @@ func (c *Client) fetchThumbnailOnce(ctx context.Context, path, apiKey string, w 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, MaxErrorBodyBytes))
 		return resp.StatusCode, false, &ClientError{
-			Code:       CodeForStatus(resp.StatusCode),
+			Code:       codeForResponse(resp.StatusCode, body),
 			Message:    fmt.Sprintf("http error %d", resp.StatusCode),
 			StatusCode: resp.StatusCode,
 			Body:       strings.TrimSpace(strings.ToValidUTF8(string(body), "")),

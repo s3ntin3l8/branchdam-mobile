@@ -215,6 +215,8 @@ public enum CollectionsState: Equatable, Sendable {
     case unsupported
     /// The server rejected the device's credentials: re-pair.
     case authFailed
+    /// The account that paired the device is disabled.
+    case accountDisabled
     case failed(String)
 }
 

@@ -75,6 +75,8 @@ sealed interface CollectionsState {
     data object Unsupported : CollectionsState
     /** The server rejected the device's credentials: re-pair. */
     data object AuthFailed : CollectionsState
+    /** The account that paired the device is disabled. */
+    data object AccountDisabled : CollectionsState
     data class Failed(val message: String) : CollectionsState
 }
 

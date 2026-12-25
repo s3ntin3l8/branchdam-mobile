@@ -42,7 +42,8 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
   `syncBatchOutcome` returns `SyncBatchOutcome` (`.success` / `.failed(code:)`); `BackgroundSyncManager.recordOutcome`
   writes `BranchDamKeys.syncAuthFailedAt` on `AUTH_FAILED` and clears it on `.success`, `PairingPostConnect.run` (`UI/ConnectionForm.swift`)
   also clears it after a successful re-pair (mirroring Android's connect-triggered immediate sync), and `SyncStatusViewModel`
-  surfaces `needsRepair` as a "Re-pair this device" prompt linking to Settings (`QrPairingView`).
+  surfaces `needsRepair` as a "Re-pair this device" prompt linking to Settings (`QrPairingView`). `ACCOUNT_DISABLED` is kept apart
+  in `syncAccountDisabledAt` and shows an "Account disabled" banner, never the re-pair prompt.
 - **Paired** (`Core/PairingStatus.swift`, mirroring Android's `PairingStatus.kt`) means a handshake succeeded against the
   configured URL: `isPaired` is true only while `BranchDamKeys.pairedServerUrl` is non-blank and equals
   `BranchDamKeys.serverUrl`, which only `PairingController.pair` writes (the form's URL field is a `@State` draft), so a

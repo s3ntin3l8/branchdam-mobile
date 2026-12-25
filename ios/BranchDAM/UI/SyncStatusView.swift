@@ -21,6 +21,7 @@ final class SyncStatusViewModel: ObservableObject {
     @Published var connectionDiagnosticError: String? = nil
     @Published var isTestingConnection = false
     @Published var needsRepair = false
+    @Published var accountDisabled = false
     @Published var serverStorage = ServerSpaceStatus.unknown
     /// Edits `PhotoKitObserver` could not record yet and will retry.
     @Published var retryingEditCount = 0
@@ -39,8 +40,10 @@ final class SyncStatusViewModel: ObservableObject {
         isEngineReady = BranchDamCoreBridge.shared.isInitialized
         let ts = defaults.double(forKey: Self.lastSyncTimeKey)
         lastSyncTime = ts > 0 ? Date(timeIntervalSince1970: ts) : nil
-        needsRepair = defaults.double(forKey: BranchDamKeys.syncAuthFailedAt.rawValue) > 0
         retryingEditCount = CameraRollCursorStore(defaults: defaults).updateRetryCount
+        accountDisabled = defaults.double(forKey: BranchDamKeys.syncAccountDisabledAt.rawValue) > 0
+        // Re-pairing can't help a disabled account.
+        needsRepair = !accountDisabled && defaults.double(forKey: BranchDamKeys.syncAuthFailedAt.rawValue) > 0
         refreshQueueMetrics()
     }
 
@@ -96,7 +99,9 @@ final class SyncStatusViewModel: ObservableObject {
                 let now = Date()
                 self.defaults.set(now.timeIntervalSince1970, forKey: Self.lastSyncTimeKey)
                 self.lastSyncTime = now
-                self.needsRepair = self.defaults.double(forKey: BranchDamKeys.syncAuthFailedAt.rawValue) > 0
+                self.accountDisabled = self.defaults.double(forKey: BranchDamKeys.syncAccountDisabledAt.rawValue) > 0
+                self.needsRepair = !self.accountDisabled
+                    && self.defaults.double(forKey: BranchDamKeys.syncAuthFailedAt.rawValue) > 0
                 self.isSyncing = false
                 self.activeProgress = nil
 
@@ -104,7 +109,7 @@ final class SyncStatusViewModel: ObservableObject {
                 guard !self.isCancelled, !self.isSyncing else { return }
                 if success {
                     self.syncResultMessage = String(localized: "Sync completed")
-                } else if self.needsRepair {
+                } else if self.needsRepair || self.accountDisabled {
                     self.syncResultMessage = nil
                 } else if self.pendingCount > 0 {
                     self.syncResultMessage = String(localized: "Sync attempt failed (check connection or server)")
@@ -149,6 +154,7 @@ final class SyncStatusViewModel: ObservableObject {
             let testedServerUrl = BranchDamCoreBridge.shared.configuredBaseURL
             let err = await BranchDamCoreBridge.shared.testConnectionDetailedAsync()
             connectionDiagnosticError = err
+            applyConnectionDiagnostic(err)
             // The probe runs later on the bridge's queue, so a re-open can
             // still land between this read and the handshake: confirm only
             // while the engine is still on the URL that was captured.
@@ -160,6 +166,23 @@ final class SyncStatusViewModel: ObservableObject {
                 )
             }
             isTestingConnection = false
+        }
+    }
+
+    /// A check the server answered with ACCOUNT_DISABLED shows the banner;
+    /// one it accepted clears it. Other errors say nothing about the account.
+    func applyConnectionDiagnostic(_ error: String?) {
+        guard let error else {
+            defaults.removeObject(forKey: BranchDamKeys.syncAccountDisabledAt.rawValue)
+            accountDisabled = false
+            return
+        }
+        if coreErrorCode(error) == CoreErrorCodes.accountDisabled {
+            // Persisted as a sync records it, so it survives `refresh()`.
+            defaults.set(Date().timeIntervalSince1970, forKey: BranchDamKeys.syncAccountDisabledAt.rawValue)
+            defaults.removeObject(forKey: BranchDamKeys.syncAuthFailedAt.rawValue)
+            accountDisabled = true
+            needsRepair = false
         }
     }
 
@@ -247,6 +270,23 @@ public struct SyncStatusView: View {
                             message: "This device isn't paired with a branchDAM server yet. Pair it in Settings by scanning the server's QR code to start syncing.",
                             systemImage: "link.badge.plus"
                         )
+                    }
+
+                    if viewModel.accountDisabled {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("Account disabled", systemImage: "person.crop.circle.badge.xmark")
+                                .font(.headline)
+                                .foregroundColor(.red)
+                            Text("Ask your branchDAM admin to re-enable it. Re-pairing will not help; syncing resumes once the account is enabled.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(.secondarySystemBackground))
+                        .cornerRadius(12)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("accountDisabledBanner")
                     }
 
                     if viewModel.needsRepair {
