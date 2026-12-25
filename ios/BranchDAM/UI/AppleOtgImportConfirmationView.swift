@@ -107,6 +107,12 @@ public struct AppleOtgImportConfirmationView: View {
                 .background(Color(UIColor.secondarySystemBackground))
                 .cornerRadius(12)
 
+                if let notice = scanResult.otherFiles.notice {
+                    Label(notice, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline)
+                        .foregroundColor(.orange)
+                }
+
                 Text("Confirm import to stage full-resolution masters into branchDAM local queue for sync.")
                     .font(.footnote)
                     .foregroundColor(.secondary)
@@ -174,6 +180,7 @@ public struct AppleOtgCompletedView: View {
     public let totalBytes: Int64
     public let onDismiss: () -> Void
     public var failures: [AppleOtgFileFailure] = []
+    public var otherFiles = AppleOtgOtherFiles()
 
     public var body: some View {
         VStack(spacing: 16) {
@@ -191,6 +198,13 @@ public struct AppleOtgCompletedView: View {
                 .multilineTextAlignment(.center)
                 .foregroundColor(.secondary)
                 .padding(.horizontal)
+
+            if let notice = otherFiles.notice {
+                Label(notice, systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline)
+                    .foregroundColor(.orange)
+                    .padding(.horizontal)
+            }
 
             if !failures.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {

@@ -53,4 +53,44 @@ final class AppleOtgCardScannerTests: XCTestCase {
         XCTAssertEqual(scanResult.videoCount, 1)
         XCTAssertEqual(scanResult.totalSizeBytes, 3584)
     }
+
+    func testServerMediaTypesAreSupported() {
+        for name in ["a.srw", "a.nrw", "a.3fr"] {
+            XCTAssertTrue(AppleOtgCandidate.isRawExtension(name), name)
+        }
+        for name in ["a.MTS", "a.m2ts", "a.ts", "a.webm", "a.wmv", "a.3gp", "a.flv", "a.mpg",
+                     "a.mpeg", "a.lrf", "a.braw", "a.r3d", "a.crm", "a.ari", "a.mxf"] {
+            XCTAssertTrue(AppleOtgCandidate.isVideoExtension(name), name)
+            XCTAssertTrue(AppleOtgCandidate.isSupportedMedia(name), name)
+        }
+        XCTAssertTrue(AppleOtgCandidate.isSupportedMedia("a.gif"))
+        XCTAssertTrue(AppleOtgCandidate.isSupportedMedia("a.bmp"))
+        XCTAssertFalse(AppleOtgCandidate.isSupportedMedia("a.wav"))
+    }
+
+    func testScanReportsFilesItWillNotImport() throws {
+        let dcim = tempDir.appendingPathComponent("DCIM/100MEDIA", isDirectory: true)
+        try FileManager.default.createDirectory(at: dcim, withIntermediateDirectories: true)
+        for name in ["IMG_0001.JPG", "00001.MTS", "00001.THM", "NOTES.XYZ", ".hidden"] {
+            try Data(repeating: 0x41, count: 16).write(to: dcim.appendingPathComponent(name))
+        }
+
+        let scanResult = AppleOtgCardScanner.scanDirectory(at: tempDir)
+
+        XCTAssertEqual(scanResult.candidates.map(\.fileName).sorted(), ["00001.MTS", "IMG_0001.JPG"])
+        XCTAssertEqual(scanResult.otherFiles, AppleOtgOtherFiles(count: 1, extensions: ["xyz"]))
+    }
+
+    func testOtherFilesNotice() {
+        XCTAssertNil(AppleOtgOtherFiles().notice)
+        XCTAssertEqual(
+            AppleOtgOtherFiles(count: 1, extensions: ["wav"]).notice,
+            "1 other file is not imported (.wav)"
+        )
+        XCTAssertEqual(
+            AppleOtgOtherFiles(count: 3, extensions: ["abc", "xyz"]).notice,
+            "3 other files are not imported (.abc, .xyz)"
+        )
+        XCTAssertEqual(AppleOtgOtherFiles(count: 2).notice, "2 other files are not imported")
+    }
 }

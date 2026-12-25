@@ -12,7 +12,8 @@
   and whatever else a translation's language needs).
 
   Used by: AppleCameraRollImportNotifier (import confirmation notification),
-  ServerGalleryView (summary), SyncStatusView (edit retries).
+  ServerGalleryView (summary), SyncStatusView (edit retries),
+  AppleOtgOtherFiles (card import notice).
 -->
 <dict>
 	<key>%lld assets • %@ stored on server</key>
@@ -61,6 +62,38 @@
 			<string>%lld new photo</string>
 			<key>other</key>
 			<string>%lld new photos</string>
+		</dict>
+	</dict>
+	<key>%lld other files are not imported</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@files@</string>
+		<key>files</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld other file is not imported</string>
+			<key>other</key>
+			<string>%lld other files are not imported</string>
+		</dict>
+	</dict>
+	<key>%lld other files are not imported (%@)</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@files@ (%2$@)</string>
+		<key>files</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld other file is not imported</string>
+			<key>other</key>
+			<string>%lld other files are not imported</string>
 		</dict>
 	</dict>
 	<key>%lld photos</key>

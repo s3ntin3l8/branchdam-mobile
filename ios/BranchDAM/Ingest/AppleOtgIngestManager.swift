@@ -48,7 +48,12 @@ public enum AppleOtgState: Equatable, Sendable {
     case scanning(label: String)
     case awaitingConfirmation(scanResult: AppleOtgScanResult)
     case ingesting(progress: AppleOtgIngestProgress)
-    case completed(importedCount: Int, totalBytes: Int64, failures: [AppleOtgFileFailure])
+    case completed(
+        importedCount: Int,
+        totalBytes: Int64,
+        failures: [AppleOtgFileFailure],
+        otherFiles: AppleOtgOtherFiles
+    )
     /// An earlier import that never finished: the app was ended mid-copy.
     case interrupted(importedCount: Int, totalFiles: Int, failedCount: Int)
     case error(message: String)
@@ -489,7 +494,9 @@ public class AppleOtgIngestManager: ObservableObject {
                         self.state = .awaitingConfirmation(scanResult: result)
                     } else if reportEmpty {
                         self.releaseCardAccess()
-                        self.state = .error(message: String(localized: "No photos or videos were found in the selected folder. Choose the card's root or its DCIM folder."))
+                        let empty = String(localized: "No photos or videos were found in the selected folder. Choose the card's root or its DCIM folder.")
+                        let message = [empty, result.otherFiles.notice].compactMap { $0 }.joined(separator: "\n\n")
+                        self.state = .error(message: message)
                     } else {
                         self.state = .idle
                     }
@@ -531,6 +538,7 @@ public class AppleOtgIngestManager: ObservableObject {
 
         let candidates = scanResult.candidates
         let totalBytes = scanResult.totalSizeBytes
+        let otherFiles = scanResult.otherFiles
         let engine = self.engine
         let runs = runGeneration
         let store = sessionStore
@@ -617,7 +625,8 @@ public class AppleOtgIngestManager: ObservableObject {
                         self.state = .completed(
                             importedCount: finalImportedCount,
                             totalBytes: finalBytes,
-                            failures: finalFailures
+                            failures: finalFailures,
+                            otherFiles: otherFiles
                         )
                     }
                 }

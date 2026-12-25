@@ -176,7 +176,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
         let expectation = expectation(description: "Import completion")
 
         let cancellable = manager.$state.sink { state in
-            if case .completed(let count, let bytes, let failures) = state {
+            if case .completed(let count, let bytes, let failures, _) = state {
                 XCTAssertEqual(failures, [])
                 XCTAssertEqual(count, 2)
                 XCTAssertEqual(bytes, 18)
@@ -513,7 +513,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
         let done = expectation(description: "Import completion")
         var outcome: (Int, Int64, [AppleOtgFileFailure])?
         let cancellable = manager.$state.sink { state in
-            if case .completed(let count, let bytes, let failures) = state {
+            if case .completed(let count, let bytes, let failures, _) = state {
                 outcome = (count, bytes, failures)
                 done.fulfill()
             }
