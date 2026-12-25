@@ -728,20 +728,9 @@ func (e *Engine) SyncUploadsWithPolicy(ctx context.Context, batchSize int, polic
 		return 0, nil
 	}
 
-	items, err := e.q.ClaimPendingUploads(batchSize, p.RetryBackoffSecs, p.MaxRetries)
+	items, err := e.claimUploadsThatFit(batchSize, p)
 	if err != nil {
-		return 0, fmt.Errorf("claim uploads failed: %w", err)
-	}
-
-	// A batch that does not fit the server's free space is not started.
-	var batchBytes int64
-	for _, it := range items {
-		batchBytes += it.SizeBytes
-	}
-	if len(items) > 0 && !e.batchFitsServer(batchBytes) {
-		e.releaseUploads(items)
-		e.pauseForServerSpace(batchBytes, "batch does not fit the server's free space")
-		return 0, nil
+		return 0, err
 	}
 
 	defer e.clearActiveUpload()
@@ -1107,7 +1096,7 @@ func (e *Engine) handleUploadError(ctx context.Context, item *queue.UploadItem, 
 	// uploads pause until the server reports room again.
 	if client.IsStorageFullError(uploadErr) {
 		e.releaseUploads([]*queue.UploadItem{item})
-		e.pauseForServerSpace(0, "server answered 507 STORAGE_FULL")
+		e.pauseForServerSpace("server answered 507 STORAGE_FULL")
 		return uploadServerFull, uploadErr
 	}
 	if client.IsAuthError(uploadErr) {

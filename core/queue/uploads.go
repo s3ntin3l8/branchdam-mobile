@@ -3,6 +3,7 @@ package queue
 import (
 	"database/sql"
 	"fmt"
+	"math"
 )
 
 // EnqueueUpload inserts a new pending upload item into the queue.
@@ -106,6 +107,13 @@ func scanUploadItem(row interface{ Scan(...any) error }) (*UploadItem, error) {
 // handed back separately, by Open's startup recovery and by
 // ReclaimStaleClaims, not here.
 func (q *Queue) ClaimPendingUploads(limit int, retryBackoffSecs int64, maxRetries int) ([]*UploadItem, error) {
+	return q.ClaimPendingUploadsUpTo(limit, retryBackoffSecs, maxRetries, math.MaxInt64)
+}
+
+// ClaimPendingUploadsUpTo is ClaimPendingUploads restricted to items of at
+// most maxBytes. A larger item is left untouched and takes up no place in
+// limit, so it cannot keep the items behind it from being claimed.
+func (q *Queue) ClaimPendingUploadsUpTo(limit int, retryBackoffSecs int64, maxRetries int, maxBytes int64) ([]*UploadItem, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
@@ -123,13 +131,14 @@ func (q *Queue) ClaimPendingUploads(limit int, retryBackoffSecs int64, maxRetrie
 	  SELECT id FROM upload_queue
 	  WHERE status = 'PENDING'
 	    AND retry_count < ?
+	    AND size_bytes <= ?
 	    AND ` + retryBackoffClause + `
 	  ORDER BY id ASC
 	  LIMIT ?
 	)
 	RETURNING ` + uploadColumns + `
 	`
-	rows, err := q.db.Query(query, now, now, maxRetries, now, retryBackoffSecs, int64(DefaultMaxRetryBackoffSecs), limit)
+	rows, err := q.db.Query(query, now, now, maxRetries, maxBytes, now, retryBackoffSecs, int64(DefaultMaxRetryBackoffSecs), limit)
 	if err != nil {
 		return nil, fmt.Errorf("failed to claim pending uploads: %w", err)
 	}
@@ -148,6 +157,21 @@ func (q *Queue) ClaimPendingUploads(limit int, retryBackoffSecs int64, maxRetrie
 	}
 
 	return items, nil
+}
+
+// HasPendingUploadLargerThan reports whether a PENDING item that still has
+// retries left is larger than maxBytes, whether or not its backoff is over.
+func (q *Queue) HasPendingUploadLargerThan(maxBytes int64, maxRetries int) (bool, error) {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+
+	var found bool
+	err := q.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM upload_queue WHERE status = 'PENDING' AND retry_count < ? AND size_bytes > ?)`,
+		maxRetries, maxBytes).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("look for oversized pending uploads: %w", err)
+	}
+	return found, nil
 }
 
 // MarkUploadInProgress flags an item as actively uploading and updates attempt timestamp.

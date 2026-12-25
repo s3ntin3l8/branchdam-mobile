@@ -175,16 +175,16 @@ func TestResetFailedUploads_LiftsServerFullPause(t *testing.T) {
 	}
 }
 
-// A batch larger than the advertised free space (less the margin) is not
+// Files each larger than the advertised free space (less the margin) are not
 // started: no upload is attempted, the items stay pending, uploads pause.
 func TestSyncUploads_BatchLargerThanFreeSpaceIsNotStarted(t *testing.T) {
 	srv := &spaceServer{}
-	// 4 KiB free beyond the margin; the two 3 KiB files need 6 KiB.
+	// 4 KiB free beyond the margin; neither 5 KiB file fits.
 	srv.setTarget(&client.IngestTarget{StorageLocationID: 3, FreeBytes: ServerSpaceMargin + 4096, TotalBytes: 100 * gib})
 	eng, q, dir := newSpaceTestEngine(t, srv)
 	items := []*queue.UploadItem{
-		enqueueFile(t, eng, dir, "a.dng", bytes.Repeat([]byte("a"), 3072)),
-		enqueueFile(t, eng, dir, "b.dng", bytes.Repeat([]byte("b"), 3072)),
+		enqueueFile(t, eng, dir, "a.dng", bytes.Repeat([]byte("a"), 5120)),
+		enqueueFile(t, eng, dir, "b.dng", bytes.Repeat([]byte("b"), 5120)),
 	}
 
 	n, err := eng.SyncUploads(context.Background(), 10)
@@ -209,10 +209,77 @@ func TestSyncUploads_BatchLargerThanFreeSpaceIsNotStarted(t *testing.T) {
 		t.Errorf("uploads attempted = %d while paused, want 0", got)
 	}
 
-	// Room for the batch: it resumes and uploads both.
-	srv.setTarget(&client.IngestTarget{StorageLocationID: 3, FreeBytes: ServerSpaceMargin + 8192, TotalBytes: 100 * gib, LowSpace: true})
+	// Room for both: it resumes and uploads them.
+	srv.setTarget(&client.IngestTarget{StorageLocationID: 3, FreeBytes: ServerSpaceMargin + 16384, TotalBytes: 100 * gib, LowSpace: true})
 	if n, err := eng.SyncUploads(context.Background(), 10); err != nil || n != 2 {
 		t.Fatalf("SyncUploads with room = %d, %v; want 2, nil", n, err)
+	}
+}
+
+// A file too large for the server does not keep the files behind it waiting,
+// even when the batch has room for only one row.
+func TestSyncUploads_OversizedHeadDoesNotBlockFilesThatFit(t *testing.T) {
+	srv := &spaceServer{}
+	srv.setTarget(&client.IngestTarget{FreeBytes: ServerSpaceMargin + 1000, TotalBytes: 100 * gib})
+	eng, q, dir := newSpaceTestEngine(t, srv)
+	big := enqueueFile(t, eng, dir, "big.mov", bytes.Repeat([]byte("v"), 5000))
+	small := enqueueFile(t, eng, dir, "small.dng", []byte("aaaa"))
+
+	if n, err := eng.SyncUploads(context.Background(), 1); err != nil || n != 1 {
+		t.Fatalf("SyncUploads = %d, %v; want 1, nil", n, err)
+	}
+	if row := uploadRow(t, q, small.ID); row.Status != queue.UploadCompleted {
+		t.Errorf("small status = %s, want COMPLETED", row.Status)
+	}
+	assertNoInProgress(t, q)
+	assertUploadsPendingUntouched(t, q, big)
+	if !eng.ServerStorage().Paused {
+		t.Error("not reported paused while a file is held back")
+	}
+
+	// Further syncs keep reporting it, without attempting it.
+	if n, err := eng.SyncUploads(context.Background(), 1); err != nil || n != 0 {
+		t.Fatalf("second SyncUploads = %d, %v; want 0, nil", n, err)
+	}
+	if got := srv.uploads.Load(); got != 1 {
+		t.Errorf("uploads attempted = %d, want 1", got)
+	}
+	assertUploadsPendingUntouched(t, q, big)
+	if !eng.ServerStorage().Paused {
+		t.Error("pause not shown on the second sync")
+	}
+
+	// Room appears within the handshake's freshness window: it is noticed.
+	srv.setTarget(&client.IngestTarget{FreeBytes: 50 * gib, TotalBytes: 100 * gib})
+	if n, err := eng.SyncUploads(context.Background(), 1); err != nil || n != 1 {
+		t.Fatalf("SyncUploads with room = %d, %v; want 1, nil", n, err)
+	}
+	if eng.ServerStorage().Paused {
+		t.Error("still paused after the held file went out")
+	}
+}
+
+// Files that fit one by one but not together: as many as fit go out.
+func TestSyncUploads_BatchIsTrimmedToFreeSpace(t *testing.T) {
+	srv := &spaceServer{}
+	srv.setTarget(&client.IngestTarget{FreeBytes: ServerSpaceMargin + 4096, TotalBytes: 100 * gib})
+	eng, q, dir := newSpaceTestEngine(t, srv)
+	a := enqueueFile(t, eng, dir, "a.dng", bytes.Repeat([]byte("a"), 3072))
+	b := enqueueFile(t, eng, dir, "b.dng", bytes.Repeat([]byte("b"), 3072))
+	c := enqueueFile(t, eng, dir, "c.dng", bytes.Repeat([]byte("c"), 1024))
+
+	if n, err := eng.SyncUploads(context.Background(), 10); err != nil || n != 2 {
+		t.Fatalf("SyncUploads = %d, %v; want 2, nil", n, err)
+	}
+	for _, it := range []*queue.UploadItem{a, c} {
+		if row := uploadRow(t, q, it.ID); row.Status != queue.UploadCompleted {
+			t.Errorf("item %d status = %s, want COMPLETED", it.ID, row.Status)
+		}
+	}
+	assertNoInProgress(t, q)
+	assertUploadsPendingUntouched(t, q, b)
+	if !eng.ServerStorage().Paused {
+		t.Error("not reported paused while a file is held back")
 	}
 }
 
