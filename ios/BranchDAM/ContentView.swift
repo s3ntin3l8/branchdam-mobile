@@ -145,7 +145,7 @@ public struct ContentView: View {
                     progress: progress,
                     onCancel: { otgManager.cancelImport() }
                 )
-            } else if case .completed(let importedCount, let totalBytes, let failures) = otgManager.state {
+            } else if case .completed(let importedCount, let totalBytes, let failures, let otherFiles) = otgManager.state {
                 Color.black.opacity(0.4)
                     .edgesIgnoringSafeArea(.all)
 
@@ -153,7 +153,8 @@ public struct ContentView: View {
                     importedCount: importedCount,
                     totalBytes: totalBytes,
                     onDismiss: { otgManager.reset() },
-                    failures: failures
+                    failures: failures,
+                    otherFiles: otherFiles
                 )
             } else if case .interrupted(let importedCount, let totalFiles, let failedCount) = otgManager.state {
                 Color.black.opacity(0.4)

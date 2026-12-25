@@ -176,7 +176,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
         let expectation = expectation(description: "Import completion")
 
         let cancellable = manager.$state.sink { state in
-            if case .completed(let count, let bytes, let failures) = state {
+            if case .completed(let count, let bytes, let failures, _) = state {
                 XCTAssertEqual(failures, [])
                 XCTAssertEqual(count, 2)
                 XCTAssertEqual(bytes, 18)
@@ -513,7 +513,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
         let done = expectation(description: "Import completion")
         var outcome: (Int, Int64, [AppleOtgFileFailure])?
         let cancellable = manager.$state.sink { state in
-            if case .completed(let count, let bytes, let failures) = state {
+            if case .completed(let count, let bytes, let failures, _) = state {
                 outcome = (count, bytes, failures)
                 done.fulfill()
             }
@@ -676,6 +676,47 @@ final class AppleOtgIngestManagerTests: XCTestCase {
         manager.onCardFolderPicked(empty)
         waitForRunningTime(for: [reported], timeout: 15.0)
         cancellable.cancel()
+    }
+
+    @MainActor func testCompletedStateCarriesTheScansOtherFiles() throws {
+        _ = try writeCandidate("DCIM/IMG_0006.JPG")
+        _ = try writeCandidate("DCIM/NOTES.XYZ")
+        let scanResult = AppleOtgCardScanner.scanDirectory(at: tempDir, deviceLabel: "CARD")
+        let manager = makeManager()
+        let done = expectation(description: "Import completion")
+        var reported: AppleOtgOtherFiles?
+        let cancellable = manager.$state.sink { state in
+            if case .completed(_, _, _, let otherFiles) = state {
+                reported = otherFiles
+                done.fulfill()
+            }
+        }
+
+        manager.confirmImport(scanResult: scanResult, stageDirectory: stageDir)
+        waitForRunningTime(for: [done], timeout: 5.0)
+        cancellable.cancel()
+
+        XCTAssertEqual(reported, AppleOtgOtherFiles(count: 1, extensions: ["xyz"]))
+    }
+
+    @MainActor func testPickedFolderWithOnlySkippedFilesNamesThemInTheError() throws {
+        _ = try writeCandidate("CARD/NOTES.XYZ")
+        _ = try writeCandidate("CARD/a.wav")
+        let manager = makeManager()
+        let reported = expectation(description: "error state")
+        var errorMessage = ""
+        let cancellable = manager.$state.sink { state in
+            if case .error(let message) = state {
+                errorMessage = message
+                reported.fulfill()
+            }
+        }
+
+        manager.onCardFolderPicked(tempDir.appendingPathComponent("CARD", isDirectory: true))
+        waitForRunningTime(for: [reported], timeout: 15.0)
+        cancellable.cancel()
+
+        XCTAssertTrue(errorMessage.contains("other files are not imported (.wav, .xyz)"), errorMessage)
     }
 
     func testLocalIDSeparatesAReusedNameOnAReformattedCard() {
