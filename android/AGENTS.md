@@ -62,7 +62,9 @@ Android shell (Kotlin, Jetpack Compose, WorkManager) over the gomobile-bound Go 
   originating run's constraints. `SyncWorker` must rethrow `CancellationException` and run the engine through
   `runCancellingEngine`, so losing the Wi-Fi constraint stops the Go upload.
 - **Deletes:** only the gallery's user delete and `TrashSyncObserver` (a delete in another app) queue `EVENT_NODE_DELETED`, each with a scope (`here` keeps the server master, `everywhere` trashes it; a copy saved from the server, `downloaded=1`, only ever loses the local file). The gallery dialog asks each time; the observer follows the pairing's `deleteDefault` (`trash` -> `everywhere`, `ignore` -> `here`, `ask` -> `PendingServerTrashStore` + gallery banner, never-uploaded items are not asked about; the last known value is kept in prefs for a cold start); reclaim
-  never does. After a reclaim, reset `is_offloaded` to `false` for every approved item that wasn't deleted.
+  never does. The gallery delete is written to `triage/GalleryDeleteJournal` before the system dialog; `MainActivity`
+  settles what a dead process left on resume (never while the dialog is up), and only with both media permissions is a
+  missing row a deletion. After a reclaim, reset `is_offloaded` to `false` for every approved item that wasn't deleted.
 - **Strings:** all `values*/strings*.xml` merge into one table, so a name must be unique across files, and a string
   with more than one format argument must use positional forms (`%1$s`). `TestAndroidStringResourcesAreWellFormed`
   (root `repo_resources_test.go`, run by `make check`) enforces this. A new Compose screen goes into

@@ -84,6 +84,13 @@ object BranchDamKeys {
     const val TRASH_PENDING_SERVER = "branchdam_trash_pending_server"
 
     /**
+     * Gallery deletes whose event is not recorded yet, one
+     * `uri<TAB>scope<TAB>version<TAB>volumes` line each. Read and written by
+     * [com.branchdam.mobile.triage.GalleryDeleteJournal].
+     */
+    const val GALLERY_DELETE_JOURNAL = "branchdam_gallery_delete_journal"
+
+    /**
      * The last non-empty `deleteDefault` (`ignore`, `trash` or `ask`) a
      * handshake reported. The engine keeps it in memory only, so this lets a
      * system-gallery delete right after a process start still follow it.

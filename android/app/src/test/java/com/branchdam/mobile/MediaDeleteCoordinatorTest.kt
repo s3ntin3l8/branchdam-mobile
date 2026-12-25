@@ -104,6 +104,29 @@ class MediaDeleteCoordinatorTest {
     }
 
     @Test
+    fun beforeStartRunsBeforeTheConfirmationExists() = runTest(dispatcher) {
+        val coordinator = MediaDeleteCoordinator(this) { dispatcher }
+        val order = mutableListOf<String>()
+        val deleter = MediaStoreDeleter(
+            sdkInt = 34,
+            directDelete = { error("API 30+ must not call ContentResolver.delete") },
+            createDeleteRequest = {
+                order += "request"
+                sender
+            },
+        )
+
+        coordinator.delete(deleter, listOf("a"), beforeStart = {
+            assertNull(coordinator.pendingConsent.value)
+            order += "record"
+        }) {}
+        advanceUntilIdle()
+
+        assertEquals(listOf("record", "request"), order)
+        assertFalse(coordinator.delete(deleter, listOf("b"), beforeStart = { error("rejected") }) {})
+    }
+
+    @Test
     fun resultWithoutPendingRequestIsIgnored() {
         val coordinator = MediaDeleteCoordinator(TestScope(dispatcher)) { dispatcher }
         coordinator.onConsentResult(approved = true)
