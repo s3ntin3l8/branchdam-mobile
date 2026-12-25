@@ -892,6 +892,23 @@ func TestSyncEvents_RestoreDropsUnsentDelete(t *testing.T) {
 	}
 }
 
+// Older shells queued deletes under the server node UUID; restoring the item
+// drops those too.
+func TestSyncEvents_RestoreDropsUnsentNodeUUIDDelete(t *testing.T) {
+	eng, q, srv := newEventTestEngine(t)
+	recordMedia(t, q, "L1", parentNodeUUID)
+	id := enqueueRaw(t, q, EventNodeDeleted, `{"localId":"`+parentNodeUUID+`"}`)
+
+	restore(t, eng, "L1")
+	if _, err := q.GetEvent(id); err == nil {
+		t.Errorf("event %d is still queued", id)
+	}
+	syncEvents(t, eng, 10)
+	if n := len(srv.sent()); n != 0 {
+		t.Errorf("server saw %d requests, want 0", n)
+	}
+}
+
 // A sync that claimed the event before the restore must neither send it nor
 // mark the item gone.
 func TestSyncEvents_RestoreAfterClaimSendsNothing(t *testing.T) {
