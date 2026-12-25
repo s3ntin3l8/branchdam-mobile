@@ -998,6 +998,85 @@ class OtgIngestManagerTest {
         assertEquals(listOf("IMG_0002.jpg"), stagedFiles)
     }
 
+    private fun CoroutineScope.syncingManager(
+        onSync: () -> Unit,
+        enqueuer: OtgEnqueuer = acceptAll,
+    ) = OtgIngestManager(
+        scope = this,
+        ioDispatcher = testDispatcher,
+        hashProvider = OtgHashProvider { _, _ -> Pair(null, "") },
+        enqueuer = enqueuer,
+        syncTrigger = onSync,
+    )
+
+    @Test
+    fun testSyncStartsAfterTheFirstQueuedFileAndAgainAtTheEnd() = runTest(testDispatcher) {
+        var queued = 0
+        val queuedAtSync = mutableListOf<Int>()
+        // The first file is refused, so the second is the first one queued.
+        val manager = syncingManager(
+            onSync = { queuedAtSync += queued },
+            enqueuer = OtgEnqueuer { _, candidate ->
+                if (candidate.fileName == "IMG_1.JPG") 0L else (++queued).toLong()
+            },
+        )
+
+        manager.confirmImport(fiveFileScan(), tempFolder.newFolder("otg_stage_sync"))
+
+        assertTrue(manager.state.value is OtgState.Completed)
+        assertEquals(listOf(1, 4), queuedAtSync)
+    }
+
+    @Test
+    fun testNoSyncWhenNothingWasQueued() = runTest(testDispatcher) {
+        var syncs = 0
+        val manager = syncingManager(onSync = { syncs++ }, enqueuer = OtgEnqueuer { _, _ -> 0L })
+
+        manager.confirmImport(fiveFileScan(), tempFolder.newFolder("otg_stage_no_sync"))
+
+        assertEquals(0, (manager.state.value as OtgState.Completed).importedCount)
+        assertEquals(0, syncs)
+    }
+
+    @Test
+    fun testImportEndedEarlyStillSyncsWhatWasQueued() = runTest(testDispatcher) {
+        var syncs = 0
+        val manager = syncingManager(onSync = { syncs++ })
+
+        manager.importFive { cancelImport() }
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(OtgState.Idle, manager.state.value)
+        assertEquals(2, syncs)
+    }
+
+    @Test
+    fun testCancelDuringTheFirstEnqueueStillSyncsIt() = runTest(testDispatcher) {
+        var syncs = 0
+        lateinit var manager: OtgIngestManager
+        manager = syncingManager(
+            onSync = { syncs++ },
+            enqueuer = OtgEnqueuer { _, _ ->
+                manager.cancelImport()
+                1L
+            },
+        )
+
+        manager.confirmImport(fiveFileScan(), tempFolder.newFolder("otg_stage_cancel_enqueue"))
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(2, syncs)
+    }
+
+    @Test
+    fun testFailingSyncTriggerDoesNotFailTheImport() = runTest(testDispatcher) {
+        val manager = syncingManager(onSync = { throw IllegalStateException("no WorkManager") })
+
+        manager.confirmImport(fiveFileScan(), tempFolder.newFolder("otg_stage_sync_throws"))
+
+        assertEquals(5, (manager.state.value as OtgState.Completed).importedCount)
+    }
+
     private fun fiveFileScan(): OtgScanResult {
         val root = tempFolder.newFolder("SD_CARD_FIVE")
         val candidates = (1..5).map { n ->

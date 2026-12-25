@@ -10,11 +10,13 @@ import com.branchdam.mobile.R
 import com.branchdam.mobile.observer.UploadStaging
 import com.branchdam.mobile.service.OtgImportNotifier
 import com.branchdam.mobile.service.OtgImportWorker
+import com.branchdam.mobile.service.SyncScheduler
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -181,6 +183,8 @@ class OtgIngestManager(
     private val importHost: (sessionId: String) -> Unit = {},
     private val onInterrupted: (OtgState.Interrupted) -> Unit = {},
     private val onInterruptionDismissed: () -> Unit = {},
+    /** Starts an upload run for what an import has queued. */
+    private val syncTrigger: () -> Unit = {},
 ) {
     private val _state = MutableStateFlow<OtgState>(OtgState.Idle)
     val state: StateFlow<OtgState> = _state.asStateFlow()
@@ -293,6 +297,8 @@ class OtgIngestManager(
      * [OtgStaging.root] by default), verified, and enqueued through
      * [enqueuer]. A file that fails any step is skipped and reported in
      * [OtgState.Completed.fileErrors]; the rest of the card still imports.
+     * A sync is started after the first queued file, and again when the
+     * run ends, however it ends, if anything was queued.
      * [onFileStaged] runs after a successful enqueue.
      */
     fun confirmImport(
@@ -310,6 +316,9 @@ class OtgIngestManager(
             var bytesProcessed = 0L
             var importedBytes = 0L
             var importedCount = 0
+            // Set on the IO thread: a run cancelled during the enqueue never
+            // counts the file, but it is queued all the same.
+            var queuedAny = false
             val fileErrors = mutableListOf<OtgIngestFileError>()
 
             if (!destinationDir.exists()) {
@@ -346,7 +355,14 @@ class OtgIngestManager(
                             continue
                         }
                     }
-                    val enqueueFailure = withContext(ioDispatcher) { enqueueStaged(stagedFile, candidate) }
+                    val enqueueFailure = withContext(ioDispatcher) {
+                        enqueueStaged(stagedFile, candidate).also { failure ->
+                            if (failure == null && !queuedAny) {
+                                queuedAny = true
+                                triggerSync()
+                            }
+                        }
+                    }
                     if (enqueueFailure != null) {
                         fileErrors += OtgIngestFileError(candidate, enqueueFailure)
                         recordProgress(thisRun, importedCount, fileErrors.size)
@@ -389,7 +405,22 @@ class OtgIngestManager(
                 clearIfCurrent(thisRun)
             } catch (e: Exception) {
                 finishIfCurrent(thisRun, OtgState.Error("Failed to import SD card media: ${e.message ?: "Unknown error"}"))
+            } finally {
+                // The run the first file started may already have drained
+                // the queue, so the files after it need their own.
+                if (queuedAny) {
+                    withContext(NonCancellable + ioDispatcher) { triggerSync() }
+                }
             }
+        }
+    }
+
+    /** A failure here must not fail the import: the files stay queued. */
+    private fun triggerSync() {
+        try {
+            syncTrigger()
+        } catch (e: Exception) {
+            Log.w(TAG, "could not start a sync after the card import", e)
         }
     }
 
@@ -824,6 +855,7 @@ class OtgIngestManager(
                         importHost = { OtgImportWorker.start(app, it) },
                         onInterrupted = { OtgImportNotifier.showInterrupted(app, it) },
                         onInterruptionDismissed = { OtgImportNotifier.cancelInterrupted(app) },
+                        syncTrigger = { SyncScheduler.triggerImmediateSync(app) },
                     )
                 }.also { instance = it }
             }
