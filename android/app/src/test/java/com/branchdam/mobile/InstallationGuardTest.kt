@@ -41,19 +41,25 @@ class InstallationGuardTest {
         InstallationGuard.resetForTesting()
     }
 
+    private val cursorKeys = listOf(
+        BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR,
+        BranchDamKeys.OBSERVER_IMAGES_ADDED_CURSOR,
+        BranchDamKeys.OBSERVER_VIDEOS_ADDED_CURSOR,
+    )
+
     private fun seed() {
         db.writeText("rows")
-        prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 42L).commit()
+        prefs.edit().apply { cursorKeys.forEach { putLong(it, 42L) } }.commit()
     }
 
     private fun assertKept() {
         assertTrue(db.exists())
-        assertTrue(prefs.contains(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR))
+        cursorKeys.forEach { assertTrue(it, prefs.contains(it)) }
     }
 
     private fun assertDiscarded() {
         assertFalse(db.exists())
-        assertFalse(prefs.contains(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR))
+        cursorKeys.forEach { assertFalse(it, prefs.contains(it)) }
     }
 
     @Test
