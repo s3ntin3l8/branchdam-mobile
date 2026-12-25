@@ -20,4 +20,8 @@
         <item quantity="one">Import interrupted: %1$d of %2$d file copied</item>
         <item quantity="other">Import interrupted: %1$d of %2$d files copied</item>
     </plurals>
+    <plurals name="otg_interrupted_failed">
+        <item quantity="one">%1$d file could not be copied</item>
+        <item quantity="other">%1$d files could not be copied</item>
+    </plurals>
 </resources>

@@ -253,7 +253,7 @@ fun OtgIngestInterruptedDialog(
                 )
                 if (result.failedCount > 0) {
                     Text(
-                        text = quantityStringResource(R.plurals.otg_skipped_items, result.failedCount, result.failedCount),
+                        text = quantityStringResource(R.plurals.otg_interrupted_failed, result.failedCount, result.failedCount),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error
                     )

@@ -65,6 +65,10 @@ class OtgImportWorker(
     private suspend fun showProgress(progress: OtgIngestProgress?) {
         try {
             setForeground(foregroundInfo(progress))
+        } catch (ce: CancellationException) {
+            // A subclass of IllegalStateException: keep it away from the
+            // handler below so a stopped worker reaches doWork's.
+            throw ce
         } catch (e: IllegalStateException) {
             // Foreground start refused (e.g. the daily dataSync quota is
             // used up): the import still runs, without the protection.
