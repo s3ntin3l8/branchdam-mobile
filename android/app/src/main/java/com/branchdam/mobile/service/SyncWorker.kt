@@ -216,7 +216,9 @@ class SyncWorker(
 
         /**
          * Maps a batch outcome to the worker's result. AUTH_FAILED is
-         * terminal (the credentials won't fix themselves). A cancelled
+         * terminal (the credentials won't fix themselves), as are
+         * PATH_RESERVED and PATH_CONFLICT (the core has already failed
+         * that item for good). A cancelled
          * batch (CONTEXT_CANCELED: the run was stopped, or the cancel
          * flag outlived the run that set it) didn't fail on its own, so it
          * gets one attempt beyond the transient-failure budget; other
@@ -227,6 +229,8 @@ class SyncWorker(
                 is SyncBatchOutcome.Success -> Decision.SUCCESS
                 is SyncBatchOutcome.Failed -> when {
                     outcome.code == CoreErrorCodes.AUTH_FAILED -> Decision.AUTH_FAILED
+                    outcome.code == CoreErrorCodes.PATH_RESERVED ||
+                        outcome.code == CoreErrorCodes.PATH_CONFLICT -> Decision.FAILURE
                     outcome.code == CoreErrorCodes.CONTEXT_CANCELED ->
                         if (runAttemptCount <= maxAttempts) Decision.RETRY else Decision.FAILURE
                     runAttemptCount < maxAttempts -> Decision.RETRY

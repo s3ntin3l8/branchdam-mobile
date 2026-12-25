@@ -1,6 +1,7 @@
 package client
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -72,7 +73,38 @@ const (
 	// quota is full (branchDAM#1243). Retrying fails the same way until
 	// space is freed, so the engine pauses uploads without using a retry.
 	CodeStorageFull = "STORAGE_FULL"
+	// CodePathReserved: the server answered 400 PATH_RESERVED, the path
+	// names a file it keeps for itself (.trash/, *.part). Permanent.
+	CodePathReserved = "PATH_RESERVED"
+	// CodePathConflict: the server answered 409 PATH_CONFLICT, another
+	// live node already holds the path. Permanent.
+	CodePathConflict = "PATH_CONFLICT"
 )
+
+// codeForResponse is CodeForStatus that first reads the "code" of the
+// server's problem+json body, passing through the codes the client acts on.
+// body must be the whole body, not the truncated ClientError.Body.
+func codeForResponse(status int, body []byte) string {
+	var problem struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(body, &problem) == nil {
+		switch {
+		case status == http.StatusBadRequest && problem.Code == CodePathReserved,
+			status == http.StatusConflict && problem.Code == CodePathConflict:
+			return problem.Code
+		}
+	}
+	return CodeForStatus(status)
+}
+
+// IsPermanentError reports whether err is (or wraps) a ClientError the
+// server documents as "do not retry": resending the request unchanged can
+// never succeed.
+func IsPermanentError(err error) bool {
+	var ce *ClientError
+	return errors.As(err, &ce) && (ce.Code == CodePathReserved || ce.Code == CodePathConflict)
+}
 
 // CodeForStatus returns the ClientError code for a non-2xx HTTP status:
 // CodeAuthFailed for 401 and 403, CodeStorageFull for 507, CodeNetworkError

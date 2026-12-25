@@ -1104,6 +1104,10 @@ func (e *Engine) handleUploadError(ctx context.Context, item *queue.UploadItem, 
 		e.releaseUploads([]*queue.UploadItem{item})
 		return uploadAuthFailed, uploadErr
 	}
+	if client.IsPermanentError(uploadErr) {
+		e.rejectUpload(ctx, item, uploadErr.Error())
+		return uploadFailed, uploadErr
+	}
 	// B.2.6: handle the new structured dedup / hash-mismatch
 	// codes by surfacing them as typed errors; the engine
 	// distinguishes "soft dedup, mark complete" from "hard
@@ -1374,7 +1378,8 @@ func (e *Engine) resolveTusResult(ctx, uploadCtx context.Context, item *queue.Up
 }
 
 // failUpload records a failed attempt on item's row (MarkUploadFailed). It
-// is the one place an upload row is marked failed. On the attempt that
+// is where an attempt is marked failed (a permanent server answer goes to
+// rejectUpload instead). On the attempt that
 // uses up the last retry, the row moves to FAILED and nothing will resume
 // its tus upload, so the upload is DELETEd and its URL cleared first. The
 // row is still claimed by this attempt, so no other attempt uses that URL.

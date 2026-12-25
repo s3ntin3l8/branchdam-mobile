@@ -1292,6 +1292,12 @@ object CoreErrorCodes {
 
     /** The batch was cancelled (SetCancelFlag) or ran out of time. */
     const val CONTEXT_CANCELED = "CONTEXT_CANCELED"
+
+    /** The path is one the server keeps for itself: retrying cannot help. */
+    const val PATH_RESERVED = "PATH_RESERVED"
+
+    /** Another live node already holds the path: retrying cannot help. */
+    const val PATH_CONFLICT = "PATH_CONFLICT"
 }
 
 private val CORE_ERROR_CODE = Regex("""branchdam: ([A-Z][A-Z0-9_]*):""")

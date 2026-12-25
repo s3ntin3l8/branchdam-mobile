@@ -217,6 +217,23 @@ func (q *Queue) MarkUploadFailed(id int64, errMsg string, maxRetries int) error 
 	return err
 }
 
+// MarkUploadRejected moves the item straight to FAILED, whatever is left of
+// its retry budget: the server answered that resending it unchanged can
+// never succeed. ResetFailedUploads (the manual retry) still resets it.
+func (q *Queue) MarkUploadRejected(id int64, errMsg string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	now := nowUnix()
+	query := `
+	UPDATE upload_queue
+	SET status = 'FAILED', retry_count = retry_count + 1, error_msg = ?, last_attempt_unix = ?, updated_at_unix = ?
+	WHERE id = ?
+	`
+	_, err := q.db.Exec(query, errMsg, now, now, id)
+	return err
+}
+
 // SetTusUploadURL records (or, with url "", clears) the tus upload an
 // upload row's bytes are being sent to.
 func (q *Queue) SetTusUploadURL(id int64, url string) error {

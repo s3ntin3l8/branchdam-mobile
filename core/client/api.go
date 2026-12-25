@@ -293,7 +293,7 @@ func (c *Client) sendOnce(ctx context.Context, method, path, apiKey string, body
 			body = body[:MaxErrorBodyBytes]
 		}
 		return resp.StatusCode, &ClientError{
-			Code:       CodeForStatus(resp.StatusCode),
+			Code:       codeForResponse(resp.StatusCode, respBody),
 			Message:    fmt.Sprintf("http error %d", resp.StatusCode),
 			StatusCode: resp.StatusCode,
 			Body:       strings.TrimSpace(strings.ToValidUTF8(string(body), "")),

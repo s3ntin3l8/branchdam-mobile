@@ -147,6 +147,10 @@ const (
 	CodeContextCanceled  = "CONTEXT_CANCELED"
 	CodeIOError          = "IO_ERROR"
 	CodePayloadTooLarge  = "PAYLOAD_TOO_LARGE"
+	// CodePathReserved and CodePathConflict are the server's permanent
+	// path rejections (see client.CodePathReserved): do not retry.
+	CodePathReserved = client.CodePathReserved
+	CodePathConflict = client.CodePathConflict
 	// CodeAuthFailed: the server rejected this device's credentials (HTTP
 	// 401 or 403: key revoked or rotated, pairing removed, agent ID
 	// mismatch). Retrying cannot help; the shell should ask the user to
