@@ -678,6 +678,47 @@ final class AppleOtgIngestManagerTests: XCTestCase {
         cancellable.cancel()
     }
 
+    @MainActor func testCompletedStateCarriesTheScansOtherFiles() throws {
+        _ = try writeCandidate("DCIM/IMG_0006.JPG")
+        _ = try writeCandidate("DCIM/NOTES.XYZ")
+        let scanResult = AppleOtgCardScanner.scanDirectory(at: tempDir, deviceLabel: "CARD")
+        let manager = AppleOtgIngestManager(engine: FakeOtgEngine(), stagingRoot: stagingRoot)
+        let done = expectation(description: "Import completion")
+        var reported: AppleOtgOtherFiles?
+        let cancellable = manager.$state.sink { state in
+            if case .completed(_, _, _, let otherFiles) = state {
+                reported = otherFiles
+                done.fulfill()
+            }
+        }
+
+        manager.confirmImport(scanResult: scanResult, stageDirectory: stageDir)
+        waitForRunningTime(for: [done], timeout: 5.0)
+        cancellable.cancel()
+
+        XCTAssertEqual(reported, AppleOtgOtherFiles(count: 1, extensions: ["xyz"]))
+    }
+
+    @MainActor func testPickedFolderWithOnlySkippedFilesNamesThemInTheError() throws {
+        _ = try writeCandidate("CARD/NOTES.XYZ")
+        _ = try writeCandidate("CARD/a.wav")
+        let manager = AppleOtgIngestManager(engine: FakeOtgEngine(), stagingRoot: stagingRoot)
+        let reported = expectation(description: "error state")
+        var errorMessage = ""
+        let cancellable = manager.$state.sink { state in
+            if case .error(let message) = state {
+                errorMessage = message
+                reported.fulfill()
+            }
+        }
+
+        manager.onCardFolderPicked(tempDir.appendingPathComponent("CARD", isDirectory: true))
+        waitForRunningTime(for: [reported], timeout: 15.0)
+        cancellable.cancel()
+
+        XCTAssertTrue(errorMessage.contains("other files are not imported (.wav, .xyz)"), errorMessage)
+    }
+
     func testLocalIDSeparatesAReusedNameOnAReformattedCard() {
         let url = URL(fileURLWithPath: "/Volumes/CARD/DCIM/IMG_0001.CR3")
         let first = AppleOtgCandidate(url: url, relativePath: "DCIM/IMG_0001.CR3", fileName: "IMG_0001.CR3",
