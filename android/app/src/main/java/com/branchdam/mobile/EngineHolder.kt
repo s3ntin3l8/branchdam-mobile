@@ -737,20 +737,24 @@ object EngineHolder {
         return testConnectionDetailed() == null
     }
 
+    /** [testConnectionDetailed]'s non-core failures; [handshakeFailureRes] translates them. */
+    const val ENGINE_NOT_INITIALIZED = "Engine not initialized"
+    const val HANDSHAKE_FAILED = "Handshake failed"
+
     /**
      * Attempts a handshake with the server to verify reachability and
      * authentication. Returns null if successful, or the detailed
      * error message string if the handshake fails.
      */
     fun testConnectionDetailed(): String? {
-        if (!nativeAvailable.get() || !isInitialized) return "Engine not initialized"
+        if (!nativeAvailable.get() || !isInitialized) return ENGINE_NOT_INITIALIZED
         return try {
             queryExecutor.submit(Callable {
                 Branchdam.bindingFetchNamingTemplate()
                 null
             }).get()
         } catch (t: Throwable) {
-            val msg = t.cause?.message ?: t.message ?: "Handshake failed"
+            val msg = t.cause?.message ?: t.message ?: HANDSHAKE_FAILED
             Log.w(TAG, "testConnection detailed failed: $msg")
             msg
         }
@@ -1309,6 +1313,9 @@ object CoreErrorCodes {
 
     /** The server predates the asset list, asset detail or collections endpoint: update the server. */
     const val SERVER_UNSUPPORTED = "SERVER_UNSUPPORTED"
+
+    /** No usable answer from the server: unreachable, or a non-2xx status. */
+    const val NETWORK_ERROR = "NETWORK_ERROR"
 
     /** The batch was cancelled (SetCancelFlag) or ran out of time. */
     const val CONTEXT_CANCELED = "CONTEXT_CANCELED"

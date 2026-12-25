@@ -153,23 +153,27 @@ class SafeSpaceManagerTest {
 
     @Test
     fun testNothingApprovedMessageBlamesTheServerOnlyForServerRefusals() {
-        val message = SafeSpaceManager.nothingApprovedMessage(listOf(serverRefusal, "engine unavailable"))
-        assertTrue(message, message.contains("server could not confirm any item"))
+        assertEquals(
+            R.string.safespace_nothing_removed_server,
+            SafeSpaceManager.nothingApprovedMessage(listOf(serverRefusal, "engine unavailable")),
+        )
     }
 
     @Test
     fun testNothingApprovedMessageNamesLocalGates() {
         // #232: items kept by the local gates must not be blamed on the server.
-        val message = SafeSpaceManager.nothingApprovedMessage(listOf(localChanged, noBaseline))
-        assertFalse(message, message.contains("server"))
-        assertTrue(message, message.contains("changed on this device"))
+        assertEquals(
+            R.string.safespace_nothing_removed_local,
+            SafeSpaceManager.nothingApprovedMessage(listOf(localChanged, noBaseline)),
+        )
     }
 
     @Test
     fun testNothingApprovedMessageForMixedReasons() {
-        val message = SafeSpaceManager.nothingApprovedMessage(listOf(serverRefusal, localChanged))
-        assertTrue(message, message.contains("server could not confirm some items"))
-        assertTrue(message, message.contains("changed on this device"))
+        assertEquals(
+            R.string.safespace_nothing_removed_mixed,
+            SafeSpaceManager.nothingApprovedMessage(listOf(serverRefusal, localChanged)),
+        )
     }
 
     @Test

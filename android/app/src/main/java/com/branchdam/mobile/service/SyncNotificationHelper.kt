@@ -16,11 +16,6 @@ object SyncNotificationHelper {
     const val CHANNEL_ID = "branchdam_sync_channel"
     const val NOTIFICATION_ID = 4201
 
-    const val CHANNEL_NAME = "branchDAM Sync"
-    const val CHANNEL_DESCRIPTION = "Background sync progress"
-    const val NOTIFICATION_TITLE = "Syncing camera roll"
-    const val NOTIFICATION_TEXT = "Syncing camera roll to branchDAM server"
-
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -29,10 +24,10 @@ object SyncNotificationHelper {
             if (existing == null) {
                 val channel = NotificationChannel(
                     CHANNEL_ID,
-                    CHANNEL_NAME,
+                    context.getString(R.string.sync_channel_name),
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
-                    description = CHANNEL_DESCRIPTION
+                    description = context.getString(R.string.sync_channel_description)
                     setShowBadge(false)
                 }
                 manager.createNotificationChannel(channel)
@@ -53,8 +48,8 @@ object SyncNotificationHelper {
 
         return NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_upload)
-            .setContentTitle(NOTIFICATION_TITLE)
-            .setContentText(NOTIFICATION_TEXT)
+            .setContentTitle(context.getString(R.string.sync_notification_title))
+            .setContentText(context.getString(R.string.sync_notification_text))
             .setProgress(0, 0, true)
             .setOngoing(true)
             .setSilent(true)

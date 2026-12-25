@@ -14,6 +14,8 @@ import com.branchdam.mobile.PendingImport
 import com.branchdam.mobile.R
 import com.branchdam.mobile.ServerStorage
 import com.branchdam.mobile.coreErrorCode
+import com.branchdam.mobile.coreHttpStatus
+import com.branchdam.mobile.handshakeFailureRes
 import com.branchdam.mobile.service.ImportConfirmationNotifier
 import com.branchdam.mobile.service.ImportConfirmationWorker
 import com.branchdam.mobile.service.SyncScheduler
@@ -256,10 +258,10 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                     // Before the status-text matches: the message says 403.
                     isAccountDisabled -> app.getString(R.string.sync_account_disabled)
                     coreErrorCode(rawError) == CoreErrorCodes.AUTH_FAILED -> app.getString(R.string.sync_repair_required)
-                    rawError.contains("401") -> app.getString(R.string.sync_error_http_401)
-                    rawError.contains("403") -> app.getString(R.string.sync_error_http_403)
-                    rawError.contains("404") -> app.getString(R.string.sync_error_http_404)
-                    else -> rawError
+                    coreHttpStatus(rawError) == 401 -> app.getString(R.string.sync_error_http_401)
+                    coreHttpStatus(rawError) == 403 -> app.getString(R.string.sync_error_http_403)
+                    coreHttpStatus(rawError) == 404 -> app.getString(R.string.sync_error_http_404)
+                    else -> handshakeFailureRes(rawError)?.let { app.getString(it) } ?: rawError
                 }
             } else {
                 null

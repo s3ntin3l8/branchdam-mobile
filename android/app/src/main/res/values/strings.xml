@@ -625,4 +625,46 @@
     <string name="otg_error_enqueue_failed">Could not add to the upload queue</string>
     <string name="otg_error_unsafe_path">Skipped file with an unsafe path: %1$s</string>
     <string name="otg_error_finish_copy_failed">Could not finish the staged copy</string>
+
+    <!-- OTG card import: more errors -->
+    <string name="otg_default_device_label">SD Card</string>
+    <string name="otg_error_unknown">Unknown error</string>
+    <string name="otg_error_import_failed">Failed to import SD card media: %1$s</string>
+    <string name="otg_error_file_too_large">File too large to ingest (%1$s &gt; %2$s cap)</string>
+    <string name="otg_error_invalid_size">Skipped file with invalid size metadata</string>
+    <string name="otg_error_open_stream">Could not open stream for content URI: %1$s</string>
+    <string name="otg_error_copy_truncated">Copy failed mid-stream; SD card may be failing (got %1$s, expected %2$s)</string>
+    <string name="otg_error_size_mismatch">Staged file size mismatch (got %1$s, expected %2$s)</string>
+    <string name="otg_error_hash_mismatch">BLAKE3 mismatch: %1$s re-hashed to %2$s but the queue has %3$s for the same localID — SD card may be returning inconsistent bytes</string>
+    <string name="otg_error_copy_failed">Copy failed: %1$s</string>
+
+    <!-- Connection errors -->
+    <string name="connection_error_http_401">Authentication Failed (HTTP 401) — Check API Key</string>
+    <string name="connection_engine_init_failed">Engine initialization failed</string>
+    <string name="connection_url_required">Server URL is required</string>
+    <string name="connection_url_https">URL must use HTTPS</string>
+    <string name="connection_url_https_or_dev_host">URL must use HTTPS or a local development host</string>
+
+    <!-- Diagnostic log sharing -->
+    <string name="diagnostic_log_clip_label">Diagnostic Log</string>
+    <string name="diagnostic_log_chooser_title">Share Sync Log</string>
+    <string name="diagnostic_log_no_share_app">No app available to handle share intent</string>
+
+    <!-- Notifications: background sync -->
+    <string name="sync_channel_name">branchDAM Sync</string>
+    <string name="sync_channel_description">Background sync progress</string>
+    <string name="sync_notification_title">Syncing camera roll</string>
+    <string name="sync_notification_text">Syncing camera roll to branchDAM server</string>
+
+    <!-- Safe Space: results -->
+    <string name="safespace_check_failed">Couldn\'t check archive status with the branchDAM server. Nothing will be removed until it can be verified.</string>
+    <string name="safespace_nothing_removed">Nothing was removed from this device.</string>
+    <string name="safespace_nothing_removed_server">The server could not confirm any item is safely archived; nothing was removed.</string>
+    <string name="safespace_nothing_removed_local">Nothing was removed: the items changed on this device since they were uploaded, or have no recorded state to check them against.</string>
+    <string name="safespace_nothing_removed_mixed">Nothing was removed: the server could not confirm some items are safely archived, and others changed on this device since upload or have no recorded state to check them against.</string>
+    <string name="safespace_delete_in_progress">Another delete is still waiting for confirmation.</string>
+    <plurals name="safespace_reclaimed">
+        <item quantity="one">Reclaimed %1$d of %2$d item, freed ~%3$d MB</item>
+        <item quantity="other">Reclaimed %1$d of %2$d items, freed ~%3$d MB</item>
+    </plurals>
 </resources>

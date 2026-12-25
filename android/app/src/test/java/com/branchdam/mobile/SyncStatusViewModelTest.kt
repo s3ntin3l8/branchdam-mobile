@@ -162,7 +162,7 @@ class SyncStatusViewModelTest {
     @Test
     fun testCheckConnection_http401SetsNeedsRepairTrue() = runTest(testDispatcher) {
         SyncStatusViewModel.testConnectionFn = { false }
-        SyncStatusViewModel.testConnectionDetailedFn = { "HTTP 401 Unauthorized" }
+        SyncStatusViewModel.testConnectionDetailedFn = { "branchdam: AUTH_FAILED: branchdam client: AUTH_FAILED: handshake failed: http error 401" }
 
         val viewModel = newViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
@@ -176,7 +176,7 @@ class SyncStatusViewModelTest {
     @Test
     fun testCheckConnection_http403SetsNeedsRepairTrue() = runTest(testDispatcher) {
         SyncStatusViewModel.testConnectionFn = { false }
-        SyncStatusViewModel.testConnectionDetailedFn = { "HTTP 403 Forbidden" }
+        SyncStatusViewModel.testConnectionDetailedFn = { "branchdam: AUTH_FAILED: branchdam client: AUTH_FAILED: handshake failed: http error 403" }
 
         val viewModel = newViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
@@ -192,10 +192,25 @@ class SyncStatusViewModelTest {
         SyncStatusViewModel.testConnectionFn = { false }
         SyncStatusViewModel.testConnectionDetailedFn = { "branchdam: ACCOUNT_DISABLED: http error 403" }
 
-        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        val viewModel = newViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value.accountDisabled)
+        assertFalse(viewModel.uiState.value.needsRepair)
+    }
+
+    @Test
+    fun testCheckConnection_statusDigitsInTheUrlAreNotAnHttpStatus() = runTest(testDispatcher) {
+        SyncStatusViewModel.testConnectionFn = { false }
+        SyncStatusViewModel.testConnectionDetailedFn = {
+            "branchdam: NETWORK_ERROR: handshake failed: dial https://nas.local:4010"
+        }
+
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val viewModel = newViewModel(context)
+        advanceUntilIdle()
+
+        assertEquals(context.getString(R.string.sync_server_unreachable), viewModel.uiState.value.connectionError)
         assertFalse(viewModel.uiState.value.needsRepair)
     }
 
@@ -207,7 +222,7 @@ class SyncStatusViewModelTest {
             if (disabled) "branchdam: ACCOUNT_DISABLED: http error 403" else null
         }
 
-        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        val viewModel = newViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
 
         // A replayed success while still disabled keeps the banner.
