@@ -115,13 +115,17 @@ final class BackgroundSyncManagerTests: XCTestCase {
             return batchCount.next() == 1 ? .success(uploaded: 1, eventsSent: 0) : .success(uploaded: 0, eventsSent: 0)
         }
         manager.afterBatchSweep = { calls.record("sweep") }
+        // Every batch is announced, so the Sync tab re-reads what a
+        // handshake inside it told the core.
+        let announced = expectation(forNotification: .branchdamSyncBatchFinished, object: nil)
+        announced.assertForOverFulfill = false
 
         let finished = expectation(description: "immediate sync finished")
         manager.triggerImmediateSync(isOnCellular: false) { uploaded in
             XCTAssertTrue(uploaded)
             finished.fulfill()
         }
-        waitForRunningTime(for: [finished], timeout: 15.0)
+        waitForRunningTime(for: [finished, announced], timeout: 15.0)
 
         XCTAssertEqual(calls.calls, ["batch", "sweep", "batch", "sweep"], "the sweep runs after every batch")
     }

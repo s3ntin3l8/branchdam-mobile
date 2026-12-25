@@ -127,6 +127,28 @@ final class SyncStatusViewModelTests: XCTestCase {
         XCTAssertEqual(vm.requiredClientVersion, "")
     }
 
+    @MainActor
+    func testRequiredClientVersionIsReReadAfterOtherSyncsAndOnForeground() async {
+        let center = NotificationCenter()
+        var required = ""
+        let vm = SyncStatusViewModel(notificationCenter: center, readRequiredClientVersion: { required })
+
+        func waitForVersion(_ version: String) async {
+            let published = expectation(description: "version \(version)")
+            let observer = vm.$requiredClientVersion.first { $0 == version }.sink { _ in published.fulfill() }
+            await fulfillment(of: [published], timeout: 5)
+            observer.cancel()
+        }
+
+        required = "2.3.0"
+        center.post(name: .branchdamSyncBatchFinished, object: nil)
+        await waitForVersion("2.3.0")
+
+        required = "2.4.0"
+        center.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        await waitForVersion("2.4.0")
+    }
+
     func testServerSpaceStatusDecodesTheCoreJSON() throws {
         let json = #"{"known":true,"freeBytes":412316860416,"totalBytes":1000204886016,"lowSpace":true,"paused":true}"#
         let decoded = try JSONDecoder().decode(ServerSpaceStatus.self, from: Data(json.utf8))

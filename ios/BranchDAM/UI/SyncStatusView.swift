@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 extension Notification.Name {
@@ -33,16 +34,32 @@ final class SyncStatusViewModel: ObservableObject {
     private let readRequiredClientVersion: () async -> String
     private var pollingTask: Task<Void, Never>? = nil
     private var isCancelled = false
+    private var handshakeObserver: AnyCancellable? = nil
 
     init(
         defaults: UserDefaults = .standard,
+        notificationCenter: NotificationCenter = .default,
         readRequiredClientVersion: @escaping () async -> String = {
             await BranchDamCoreBridge.shared.requiredClientVersionAsync()
         }
     ) {
         self.defaults = defaults
         self.readRequiredClientVersion = readRequiredClientVersion
+        // Handshakes also happen in syncs this screen did not start (card
+        // import, background task), and `onAppear` does not fire again when
+        // the app returns to the foreground.
+        handshakeObserver = notificationCenter.publisher(for: .branchdamSyncBatchFinished)
+            .merge(with: notificationCenter.publisher(for: UIApplication.willEnterForegroundNotification))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                Task { @MainActor in await self?.reloadRequiredClientVersion() }
+            }
         refresh()
+    }
+
+    /// The reader answers "" while the engine is closed.
+    private func reloadRequiredClientVersion() async {
+        requiredClientVersion = await readRequiredClientVersion()
     }
 
     func refresh() {
@@ -72,7 +89,7 @@ final class SyncStatusViewModel: ObservableObject {
             requiredClientVersion = ""
             return
         }
-        requiredClientVersion = await readRequiredClientVersion()
+        await reloadRequiredClientVersion()
         serverStorage = await BranchDamCoreBridge.shared.serverStorageAsync()
         let pending = await BranchDamCoreBridge.shared.countPendingUploadsAsync() ?? 0
         let statuses = await BranchDamCoreBridge.shared.getAllMediaStatusesAsync()
@@ -167,7 +184,7 @@ final class SyncStatusViewModel: ObservableObject {
             connectionDiagnosticError = err
             applyConnectionDiagnostic(err)
             // The check is a handshake, which is where the core learns it.
-            requiredClientVersion = await readRequiredClientVersion()
+            await reloadRequiredClientVersion()
             // The probe runs later on the bridge's queue, so a re-open can
             // still land between this read and the handshake: confirm only
             // while the engine is still on the URL that was captured.
