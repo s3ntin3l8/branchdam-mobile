@@ -41,6 +41,7 @@ import com.branchdam.mobile.ui.OtgCardAccessDialog
 import com.branchdam.mobile.ui.OtgImportConfirmationDialog
 import com.branchdam.mobile.ui.OtgIngestCompletedDialog
 import com.branchdam.mobile.ui.OtgIngestErrorDialog
+import com.branchdam.mobile.ui.OtgIngestInterruptedDialog
 import com.branchdam.mobile.ui.OtgIngestProgressDialog
 import com.branchdam.mobile.ui.rememberOtgCardFolderPicker
 import com.branchdam.mobile.ui.navigation.AppNavGraph
@@ -357,6 +358,12 @@ class MainActivity : ComponentActivity() {
                                 importedCount = state.importedCount,
                                 totalBytes = state.totalBytes,
                                 fileErrors = state.fileErrors,
+                                onDismiss = { otgManager.reset() },
+                            )
+                        }
+                        is OtgState.Interrupted -> {
+                            OtgIngestInterruptedDialog(
+                                result = state,
                                 onDismiss = { otgManager.reset() },
                             )
                         }
