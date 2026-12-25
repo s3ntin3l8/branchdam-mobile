@@ -862,6 +862,20 @@ func BindingRepairDeadlineUnix() (int64, error) {
 	return e.RepairDeadlineUnix()
 }
 
+// BindingRequiredClientVersion returns the server's minClientVersion (no
+// leading "v") while this app's version is below it, i.e. an update is
+// required, and "" otherwise. It comes from the latest handshake and is in
+// memory only. The server keeps serving an older app, so this is a notice,
+// not a block.
+func BindingRequiredClientVersion() (string, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	return e.RequiredClientVersion()
+}
+
 // BindingDeleteDefault returns the pairing's default for a delete without a
 // scope from the latest handshake: "ignore", "trash" or "ask", or "" when
 // unknown (no handshake yet, or an older server). It decides what happens to

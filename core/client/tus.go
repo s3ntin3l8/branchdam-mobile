@@ -292,6 +292,7 @@ func (c *Client) tusSend(ctx context.Context, hc *http.Client, method, target st
 // 403 only means a read-only or non-Tier-3 target, or a disabled account
 // (the ACCOUNT_DISABLED envelope, which leaves the upload intact).
 func tusStatusError(method string, status int, body []byte) error {
+	serverCode := parseServerCode(body)
 	if len(body) > MaxErrorBodyBytes {
 		body = body[:MaxErrorBodyBytes]
 	}
@@ -300,6 +301,7 @@ func tusStatusError(method string, status int, body []byte) error {
 		Message:    fmt.Sprintf("tus %s rejected with status %d", method, status),
 		StatusCode: status,
 		Body:       strings.TrimSpace(strings.ToValidUTF8(string(body), "")),
+		ServerCode: serverCode,
 	}
 	switch status {
 	case http.StatusUnauthorized:

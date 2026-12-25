@@ -25,6 +25,9 @@ type ClientError struct {
 	// MaxErrorBodyBytes), kept so callers can record why the server
 	// rejected a request. Like Cause, it is not part of Error().
 	Body string
+	// ServerCode is the server's stable error code from that body (see
+	// ClassifyServerCode); "" when it carried none.
+	ServerCode string
 }
 
 // Error implements the error interface. The body/cause is intentionally
@@ -103,14 +106,6 @@ func codeForResponse(status int, body []byte) string {
 		}
 	}
 	return CodeForStatus(status)
-}
-
-// IsPermanentError reports whether err is (or wraps) a ClientError the
-// server documents as "do not retry": resending the request unchanged can
-// never succeed.
-func IsPermanentError(err error) bool {
-	var ce *ClientError
-	return errors.As(err, &ce) && (ce.Code == CodePathReserved || ce.Code == CodePathConflict)
 }
 
 // IsAccountDisabledError reports whether err is (or wraps) a ClientError for

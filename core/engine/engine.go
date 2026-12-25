@@ -1529,7 +1529,8 @@ func (e *Engine) SyncEventsWithPolicy(ctx context.Context, batchSize int, policy
 				return sentCount, reachErr
 			}
 			var ce *client.ClientError
-			if errors.As(err, &ce) && ce.StatusCode != 0 && !client.IsRetryableStatus(ce.StatusCode) {
+			if errors.As(err, &ce) && ce.StatusCode != 0 &&
+				(client.IsPermanentError(err) || !client.IsRetryableStatus(ce.StatusCode)) {
 				reason := fmt.Sprintf("server rejected event: http %d", ce.StatusCode)
 				if ce.Body != "" {
 					reason += ": " + ce.Body

@@ -48,6 +48,9 @@ type Client struct {
 	httpClient    *http.Client
 	uploadClient  *http.Client
 	keys          keyState
+	// minClientVersion is the latest handshake's minClientVersion
+	// (string).
+	minClientVersion atomic.Value
 	// deleteDefault is the latest handshake's deleteDefault ("" unknown).
 	deleteDefault atomic.Value
 	// pendingRemovals is the latest handshake's pendingRemovalsCount plus

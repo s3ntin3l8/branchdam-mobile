@@ -103,6 +103,15 @@ func (e *Engine) DeleteDefault() (string, error) {
 	return e.client.DeleteDefault(), nil
 }
 
+// RequiredClientVersion returns the server's minimum app version when this
+// app is older than it, "" otherwise (see client.RequiredClientVersion).
+func (e *Engine) RequiredClientVersion() (string, error) {
+	if err := e.requireOpen(); err != nil {
+		return "", err
+	}
+	return e.client.RequiredClientVersion(), nil
+}
+
 // ServerStorageJSON returns the server's free space and the upload pause as
 // JSON {known, freeBytes, totalBytes, lowSpace, paused} (see
 // engine.ServerStorage and BindingServerStorage).

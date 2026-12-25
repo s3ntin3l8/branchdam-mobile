@@ -606,6 +606,21 @@ object EngineHolder {
     }
 
     /**
+     * The server's minimum app version while this app is older than it
+     * (`Branchdam.bindingRequiredClientVersion`), or "" when no update is
+     * required, the engine is closed or the call fails.
+     */
+    fun requiredClientVersion(): String {
+        if (!nativeAvailable.get() || !isInitialized) return ""
+        return try {
+            queryExecutor.submit(Callable { Branchdam.bindingRequiredClientVersion() }).get() ?: ""
+        } catch (t: Throwable) {
+            Log.w(TAG, "requiredClientVersion failed: $t")
+            ""
+        }
+    }
+
+    /**
      * The server's free space from the latest handshake and whether uploads
      * are paused because its disk is full (`Branchdam.bindingServerStorage`).
      * [ServerStorage.UNKNOWN] when the engine is closed or the call fails.

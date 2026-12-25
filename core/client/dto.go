@@ -9,8 +9,19 @@ type HandshakeRequest struct {
 }
 
 type HandshakeResponse struct {
-	OK                    bool   `json:"ok"`
-	ServerVersion         string `json:"serverVersion"`
+	OK            bool   `json:"ok"`
+	ServerVersion string `json:"serverVersion"`
+	// APIVersion is the server's agent contract version (0: a server that
+	// predates it).
+	APIVersion int `json:"apiVersion"`
+	// Capabilities names the features the server supports. Nothing is
+	// gated on it yet; missing or empty means "unknown", not "none". The
+	// first feature that depends on one records it on Client in Handshake
+	// (like recordDeleteDefault) and checks it there.
+	Capabilities []string `json:"capabilities"`
+	// MinClientVersion is the lowest app version the server wants, "" when
+	// unset. An older client is still served (RequiredClientVersion).
+	MinClientVersion      string `json:"minClientVersion"`
 	ServerTimeUnix        int64  `json:"serverTimeUnix"`
 	AcknowledgedEventUUID string `json:"acknowledgedEventUuid,omitempty"`
 	PendingEventsCount    int64  `json:"pendingEventsCount"`

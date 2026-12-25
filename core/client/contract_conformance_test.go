@@ -27,9 +27,6 @@ func clientContractCases() map[string]contracttest.Case {
 			DTO: &HandshakeResponse{},
 			NotModelled: map[string]string{
 				"trashOnDeviceDeletion": "informational: the app says what binning a file does from deleteDefault",
-				"apiVersion":            "not read yet (#573)",
-				"capabilities":          "not read yet (#573)",
-				"minClientVersion":      "not read yet (#573)",
 				"inboxConfigured":       "the app does not upload to the inbox",
 				"serverId":              "not consumed",
 				"failedEventsCount":     "not consumed",
