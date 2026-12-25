@@ -910,6 +910,27 @@ func (e *Engine) ResetFailedUploads() (int64, error) {
 	return e.engine.ResetFailedUploads()
 }
 
+// RerootStagedPaths rewrites the stored paths of staged copies to the
+// current staging directories, for a shell whose app data path moved. Every
+// row that is not IN_PROGRESS, whose file is gone and whose path contains
+// /staged_media/ or /otg_staging/, is pointed at the same relative path under
+// stagedMediaRoot or otgStagingRoot if a file exists there, and a row that
+// FAILED only because the file was missing is reset. An empty root is
+// skipped. It returns the number of rows repointed.
+func (e *Engine) RerootStagedPaths(stagedMediaRoot, otgStagingRoot string) (int64, error) {
+	if err := e.requireOpen(); err != nil {
+		return 0, err
+	}
+	n, err := e.engine.RerootStagedPaths(map[string]string{
+		"staged_media": stagedMediaRoot,
+		"otg_staging":  otgStagingRoot,
+	})
+	if err != nil {
+		return 0, newError(CodeDBError, "%v", err)
+	}
+	return n, nil
+}
+
 // GetActiveUploadProgress returns current active upload metrics, or nil if no upload active.
 func (e *Engine) GetActiveUploadProgress() (*engine.ActiveUploadProgress, error) {
 	if err := e.requireOpen(); err != nil {

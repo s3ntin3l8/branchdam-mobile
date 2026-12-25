@@ -453,6 +453,19 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 			}
 			recordNode = ""
 		}
+		// A queued row whose file is gone (the staged copy was removed, or
+		// its directory moved) would fail every attempt: send this copy
+		// instead. A copy that still opens is kept.
+		if existing.Status == queue.UploadPending && !opensAsRegularFile(existing.LocalPath) {
+			if err := e.q.RepointPendingUpload(existing.ID, localPath, sizeBytes, mtime); err != nil {
+				return nil, err
+			}
+			refreshed, err := e.q.GetUploadItem(existing.ID)
+			if err != nil {
+				return nil, fmt.Errorf("read repointed upload: %w", err)
+			}
+			existing = refreshed
+		}
 		if localID != "" {
 			if err := e.q.RecordLocalMediaWithBaseline(localID, recordNode, fullHash, "ACTIVE", baseline.SizeBytes, baseline.ModifiedUnix); err != nil {
 				return nil, fmt.Errorf("record local media: %w", err)
@@ -499,6 +512,21 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 	}
 
 	return item, nil
+}
+
+// opensAsRegularFile reports whether path still names a regular file this
+// process can open. The stat comes first so a FIFO is never opened blocking.
+func opensAsRegularFile(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	file, err := os.OpenFile(path, os.O_RDONLY|openFlagsNonblock, 0)
+	if err != nil {
+		return false
+	}
+	_ = file.Close()
+	return true
 }
 
 // sanitizeCameraModel makes file metadata safe for the server's camera path.
@@ -946,7 +974,7 @@ func (e *Engine) uploadPendingItem(ctx context.Context, item *queue.UploadItem, 
 		} else if done {
 			return uploadCompleted, nil
 		}
-		e.failUpload(ctx, item, fmt.Sprintf("file stat failed: %v", statErr), p)
+		e.failUpload(ctx, item, fmt.Sprintf("%s%v", queue.MissingFileErrorPrefix, statErr), p)
 		return uploadFailed, statErr
 	}
 
@@ -1750,4 +1778,10 @@ func (e *Engine) CountPendingUploads() (int64, error) {
 func (e *Engine) ResetFailedUploads() (int64, error) {
 	e.ResumeUploads()
 	return e.q.ResetFailedUploads()
+}
+
+// RerootStagedPaths points queued uploads at the current staging directories
+// after they moved; see queue.RerootStagedUploads.
+func (e *Engine) RerootStagedPaths(roots map[string]string) (int64, error) {
+	return e.q.RerootStagedUploads(roots)
 }
