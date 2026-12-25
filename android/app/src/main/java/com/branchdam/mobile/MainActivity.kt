@@ -365,6 +365,7 @@ class MainActivity : ComponentActivity() {
                                 importedCount = state.importedCount,
                                 totalBytes = state.totalBytes,
                                 fileErrors = state.fileErrors,
+                                otherFiles = state.otherFiles,
                                 onDismiss = { otgManager.reset() },
                             )
                         }

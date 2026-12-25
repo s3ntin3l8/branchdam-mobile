@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
+import java.util.Locale
 
 object OtgCardScanner {
 
@@ -19,19 +20,22 @@ object OtgCardScanner {
             ?: return OtgScanResult(deviceLabel = deviceLabel, rootUri = treeUri.toString(), candidates = emptyList())
 
         val candidates = mutableListOf<OtgMediaCandidate>()
-        scanDocumentFileRecursive(rootDoc, "", candidates)
+        val others = OtherFileTally()
+        scanDocumentFileRecursive(rootDoc, "", candidates, others)
 
         return OtgScanResult(
             deviceLabel = deviceLabel,
             rootUri = treeUri.toString(),
-            candidates = candidates
+            candidates = candidates,
+            otherFiles = others.result()
         )
     }
 
     private fun scanDocumentFileRecursive(
         dir: DocumentFile,
         currentPath: String,
-        results: MutableList<OtgMediaCandidate>
+        results: MutableList<OtgMediaCandidate>,
+        others: OtherFileTally
     ) {
         val files = dir.listFiles()
         for (file in files) {
@@ -40,7 +44,7 @@ object OtgCardScanner {
 
             val relativePath = if (currentPath.isEmpty()) fileName else "$currentPath/$fileName"
             if (file.isDirectory) {
-                scanDocumentFileRecursive(file, relativePath, results)
+                scanDocumentFileRecursive(file, relativePath, results, others)
             } else if (OtgMediaCandidate.isSupportedMedia(fileName)) {
                 results.add(
                     OtgMediaCandidate(
@@ -53,6 +57,8 @@ object OtgCardScanner {
                         isVideo = OtgMediaCandidate.isVideoExtension(fileName)
                     )
                 )
+            } else {
+                others.add(fileName)
             }
         }
     }
@@ -69,19 +75,22 @@ object OtgCardScanner {
         }
 
         val candidates = mutableListOf<OtgMediaCandidate>()
-        scanFileRecursive(directory, directory, candidates)
+        val others = OtherFileTally()
+        scanFileRecursive(directory, directory, candidates, others)
 
         return OtgScanResult(
             deviceLabel = deviceLabel,
             rootUri = directory.absolutePath,
-            candidates = candidates
+            candidates = candidates,
+            otherFiles = others.result()
         )
     }
 
     private fun scanFileRecursive(
         root: File,
         current: File,
-        results: MutableList<OtgMediaCandidate>
+        results: MutableList<OtgMediaCandidate>,
+        others: OtherFileTally
     ) {
         val files = current.listFiles() ?: return
         for (file in files) {
@@ -89,7 +98,7 @@ object OtgCardScanner {
             if (fileName.startsWith(".")) continue
 
             if (file.isDirectory) {
-                scanFileRecursive(root, file, results)
+                scanFileRecursive(root, file, results, others)
             } else if (OtgMediaCandidate.isSupportedMedia(fileName)) {
                 val relativePath = file.relativeTo(root).path
                 results.add(
@@ -103,7 +112,24 @@ object OtgCardScanner {
                         isVideo = OtgMediaCandidate.isVideoExtension(fileName)
                     )
                 )
+            } else {
+                others.add(fileName)
             }
         }
+    }
+
+    /** Counts the visible files a scan leaves behind. */
+    private class OtherFileTally {
+        private var count = 0
+        private val extensions = sortedSetOf<String>()
+
+        fun add(fileName: String) {
+            if (OtgMediaCandidate.isHousekeepingFile(fileName)) return
+            count++
+            val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            if (ext.isNotEmpty()) extensions.add(ext)
+        }
+
+        fun result() = OtgOtherFiles(count, extensions.toList())
     }
 }
