@@ -136,6 +136,23 @@ class ImportConfirmationWorkerTest {
     }
 
     @Test
+    fun testALostShownListFailsAndLeavesTheItemsPending() = runBlocking {
+        ImportConfirmationNotifier.stagePendingItem(item(60))
+
+        val result = worker(
+            ImportConfirmationWorker.inputFor(
+                ImportConfirmationNotifier.ACTION_SKIP,
+                stagedBeforeUnix = Long.MAX_VALUE,
+                shownIdsKey = "never_saved",
+            )
+        ).doWork()
+
+        assertEquals(ListenableWorker.Result.failure(), result)
+        assertFalse(ImportConfirmationNotifier.isItemSuppressed(item(60).contentUri))
+        assertEquals(listOf(item(60).contentUri), ImportConfirmationNotifier.getPendingItems().map { it.localId })
+    }
+
+    @Test
     fun testWorkWithoutAKnownActionFails() = runBlocking {
         assertEquals(ListenableWorker.Result.failure(), worker(androidx.work.Data.EMPTY).doWork())
         assertEquals(

@@ -43,13 +43,24 @@ class ImportConfirmationWorker(
         val stagedBefore = inputData.getLong(KEY_STAGED_BEFORE_UNIX, Long.MAX_VALUE)
 
         val shownKey = inputData.getString(KEY_SHOWN_IDS_KEY)
+        val shownIds = shownKey?.let { ImportConfirmationNotifier.shownIds(applicationContext, it) }
+        if (shownKey != null && shownIds == null) {
+            // Retrying can't bring the list back, and acting on nothing
+            // would report the tap as applied.
+            SyncLogger.log(
+                applicationContext,
+                "Import confirmation ($action) not applied: the list of photos shown was lost; " +
+                    "they stay pending",
+            )
+            Log.w(TAG, "shown IDs missing for $action")
+            return@withContext Result.failure()
+        }
 
         val handled = try {
             // A tap that cold-starts the process finds the engine still
             // opening on its init thread: wait for it before reading
             // pending_import.
             EngineHolder.awaitInitialized(ENGINE_WAIT_MS)
-            val shownIds = shownKey?.let { ImportConfirmationNotifier.shownIds(applicationContext, it) }
             ImportConfirmationNotifier.handleAction(applicationContext, action, stagedBefore, shownIds)
         } catch (e: CancellationException) {
             throw e

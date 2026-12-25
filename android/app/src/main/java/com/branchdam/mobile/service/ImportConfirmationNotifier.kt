@@ -223,11 +223,10 @@ object ImportConfirmationNotifier {
         return key
     }
 
-    /** The IDs saved under [key]; empty (act on nothing) when they are gone. */
-    fun shownIds(context: Context, key: String): Set<String> =
+    /** The IDs saved under [key]; null when they are gone. */
+    fun shownIds(context: Context, key: String): Set<String>? =
         context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
             .getStringSet(key, null)
-            .orEmpty()
 
     fun clearShownIds(context: Context, key: String) {
         context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)

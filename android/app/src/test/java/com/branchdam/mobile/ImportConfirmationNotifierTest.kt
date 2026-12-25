@@ -10,6 +10,7 @@ import com.branchdam.mobile.service.ImportConfirmationNotifier
 import com.branchdam.mobile.service.toMediaItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -192,12 +193,12 @@ class ImportConfirmationNotifierTest {
     }
 
     @Test
-    fun testShownIdsRoundTripAndReadEmptyOnceCleared() {
+    fun testShownIdsRoundTripAndReadNullOnceCleared() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val key = ImportConfirmationNotifier.saveShownIds(app, listOf("a", "b"))
         assertEquals(setOf("a", "b"), ImportConfirmationNotifier.shownIds(app, key))
         ImportConfirmationNotifier.clearShownIds(app, key)
-        assertTrue(ImportConfirmationNotifier.shownIds(app, key).isEmpty())
+        assertNull(ImportConfirmationNotifier.shownIds(app, key))
     }
 
     @Test
