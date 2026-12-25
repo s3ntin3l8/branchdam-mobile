@@ -14,7 +14,7 @@ object OtgCardScanner {
     fun scanDocumentTree(
         context: Context,
         treeUri: Uri,
-        deviceLabel: String = "SD Card"
+        deviceLabel: String
     ): OtgScanResult {
         val rootDoc = DocumentFile.fromTreeUri(context, treeUri)
             ?: return OtgScanResult(deviceLabel = deviceLabel, rootUri = treeUri.toString(), candidates = emptyList())
@@ -68,7 +68,7 @@ object OtgCardScanner {
      */
     fun scanDirectory(
         directory: File,
-        deviceLabel: String = "SD Card"
+        deviceLabel: String
     ): OtgScanResult {
         if (!directory.exists() || !directory.isDirectory) {
             return OtgScanResult(deviceLabel = deviceLabel, rootUri = directory.absolutePath, candidates = emptyList())

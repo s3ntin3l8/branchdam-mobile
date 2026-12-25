@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.branchdam.mobile.BranchDamKeys
 import com.branchdam.mobile.EngineHolder
 import com.branchdam.mobile.FakeMediaStoreProvider
+import com.branchdam.mobile.R
 import com.branchdam.mobile.observer.MediaItem
 import com.branchdam.mobile.triage.MediaStoreDeleter
 import com.branchdam.mobile.ui.gallery.CollectionsState
@@ -550,6 +551,35 @@ internal class GalleryViewModelTest : GalleryViewModelTestSupport() {
             provider.shutdown()
         }
     }
+    @Test
+    fun testLoadFailureWithoutMessageShowsTheLoadFailedString() = runTest(testDispatcher) {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        failMediaStoreQueries(RuntimeException())
+        val viewModel = GalleryViewModel(app)
+        advanceUntilIdle()
+
+        assertEquals("Failed to load media", app.getString(R.string.gallery_load_failed))
+        assertEquals(app.getString(R.string.gallery_load_failed), viewModel.loadError.value)
+    }
+    @Test
+    fun testLoadFailureShowsTheThrowableMessage() = runTest(testDispatcher) {
+        failMediaStoreQueries(RuntimeException("boom"))
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+
+        assertEquals("boom", viewModel.loadError.value)
+    }
+
+    private fun failMediaStoreQueries(failure: RuntimeException) {
+        val provider = mock<android.content.ContentProvider> {
+            on { query(anyOrNull(), anyOrNull(), anyOrNull<android.os.Bundle>(), anyOrNull()) }.thenThrow(failure)
+        }
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(
+            android.provider.MediaStore.AUTHORITY,
+            provider,
+        )
+    }
+
     @Test
     fun testMotionPhotoChipShowsOnlyDetectedItems() = runTest(testDispatcher) {
         galleryPrefs().edit().clear().commit()

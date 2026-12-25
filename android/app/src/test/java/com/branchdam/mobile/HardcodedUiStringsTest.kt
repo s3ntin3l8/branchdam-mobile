@@ -51,9 +51,12 @@ class HardcodedUiStringsTest {
 
     private val messageSources = listOf(
         "ConnectionErrors.kt",
+        "otg/OtgCardScanner.kt",
         "otg/OtgIngestManager.kt",
+        "receiver/UsbOtgReceiver.kt",
         "service/SyncNotificationHelper.kt",
         "triage/SafeSpaceManager.kt",
+        "ui/gallery/GalleryViewModel.kt",
         "ui/safespace/SafeSpaceViewModel.kt",
         "ui/settings/SettingsViewModel.kt",
     )
