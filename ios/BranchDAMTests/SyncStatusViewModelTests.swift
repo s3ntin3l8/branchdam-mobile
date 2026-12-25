@@ -103,6 +103,30 @@ final class SyncStatusViewModelTests: XCTestCase {
         XCTAssertFalse(SyncStatusViewModel.showsServerFullBanner(.unknown))
     }
 
+    func testUpdateRequiredBannerShowsOnlyWhenAVersionIsRequired() {
+        XCTAssertEqual(SyncStatusViewModel.updateRequiredMessage("2.3.0"), "Update required: server needs v2.3.0")
+        XCTAssertNil(SyncStatusViewModel.updateRequiredMessage(""))
+    }
+
+    @MainActor
+    func testRequiredClientVersionFollowsTheCore() async {
+        var required = "2.3.0"
+        let vm = SyncStatusViewModel(readRequiredClientVersion: { required })
+        vm.isEngineReady = true
+        await vm.reloadQueueMetrics()
+        XCTAssertEqual(vm.requiredClientVersion, "2.3.0")
+
+        required = ""
+        await vm.reloadQueueMetrics()
+        XCTAssertEqual(vm.requiredClientVersion, "")
+
+        // A closed engine has no handshake to report.
+        required = "2.3.0"
+        vm.isEngineReady = false
+        await vm.reloadQueueMetrics()
+        XCTAssertEqual(vm.requiredClientVersion, "")
+    }
+
     func testServerSpaceStatusDecodesTheCoreJSON() throws {
         let json = #"{"known":true,"freeBytes":412316860416,"totalBytes":1000204886016,"lowSpace":true,"paused":true}"#
         let decoded = try JSONDecoder().decode(ServerSpaceStatus.self, from: Data(json.utf8))

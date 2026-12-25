@@ -887,6 +887,27 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         #endif
     }
 
+    /// The server's minimum app version while this app is older than it
+    /// (`bindingRequiredClientVersion`), or "" when no update is required,
+    /// the engine is not open or the call fails. The engine learns it on a
+    /// handshake.
+    public func requiredClientVersion() -> String {
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        guard isInitialized else { return "" }
+        var version = ""
+        queryQueue.sync {
+            do {
+                version = try Self.callBindingString { BranchdamBindingRequiredClientVersion($0) }
+            } catch {
+                NSLog("requiredClientVersion failed: %@", String(describing: error))
+            }
+        }
+        return version
+        #else
+        return ""
+        #endif
+    }
+
     public func resetFailedUploads() -> Int64? {
         #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return nil }
@@ -1061,6 +1082,10 @@ public class BranchDamCoreBridge: @unchecked Sendable {
 
     public func serverStorageAsync() async -> ServerSpaceStatus {
         await offMainActor { self.serverStorage() }
+    }
+
+    public func requiredClientVersionAsync() async -> String {
+        await offMainActor { self.requiredClientVersion() }
     }
 
     public func getAllMediaStatusesAsync() async -> [String: String] {

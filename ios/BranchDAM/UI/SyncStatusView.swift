@@ -23,16 +23,25 @@ final class SyncStatusViewModel: ObservableObject {
     @Published var needsRepair = false
     @Published var accountDisabled = false
     @Published var serverStorage = ServerSpaceStatus.unknown
+    /// The server's minimum app version while this app is older, else "".
+    @Published var requiredClientVersion = ""
     /// Edits `PhotoKitObserver` could not record yet and will retry.
     @Published var retryingEditCount = 0
 
     private static let lastSyncTimeKey = BranchDamKeys.lastSyncTime.rawValue
     private let defaults: UserDefaults
+    private let readRequiredClientVersion: () async -> String
     private var pollingTask: Task<Void, Never>? = nil
     private var isCancelled = false
 
-    init(defaults: UserDefaults = .standard) {
+    init(
+        defaults: UserDefaults = .standard,
+        readRequiredClientVersion: @escaping () async -> String = {
+            await BranchDamCoreBridge.shared.requiredClientVersionAsync()
+        }
+    ) {
         self.defaults = defaults
+        self.readRequiredClientVersion = readRequiredClientVersion
         refresh()
     }
 
@@ -60,8 +69,10 @@ final class SyncStatusViewModel: ObservableObject {
             pendingCount = 0
             failedCount = 0
             serverStorage = .unknown
+            requiredClientVersion = ""
             return
         }
+        requiredClientVersion = await readRequiredClientVersion()
         serverStorage = await BranchDamCoreBridge.shared.serverStorageAsync()
         let pending = await BranchDamCoreBridge.shared.countPendingUploadsAsync() ?? 0
         let statuses = await BranchDamCoreBridge.shared.getAllMediaStatusesAsync()
@@ -155,6 +166,8 @@ final class SyncStatusViewModel: ObservableObject {
             let err = await BranchDamCoreBridge.shared.testConnectionDetailedAsync()
             connectionDiagnosticError = err
             applyConnectionDiagnostic(err)
+            // The check is a handshake, which is where the core learns it.
+            requiredClientVersion = await readRequiredClientVersion()
             // The probe runs later on the bridge's queue, so a re-open can
             // still land between this read and the handshake: confirm only
             // while the engine is still on the URL that was captured.
@@ -197,6 +210,12 @@ final class SyncStatusViewModel: ObservableObject {
     /// Whether the "Server storage full: uploads paused" banner shows.
     nonisolated static func showsServerFullBanner(_ storage: ServerSpaceStatus) -> Bool {
         storage.paused
+    }
+
+    /// The "Update required" banner's text, or nil when no banner shows.
+    nonisolated static func updateRequiredMessage(_ requiredVersion: String) -> String? {
+        guard !requiredVersion.isEmpty else { return nil }
+        return String(localized: "Update required: server needs v\(requiredVersion)")
     }
 
     /// "Item N of M" for the active upload. The engine's itemIndex is
@@ -287,6 +306,18 @@ public struct SyncStatusView: View {
                         .cornerRadius(12)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("accountDisabledBanner")
+                    }
+
+                    // A notice only: the server keeps serving an older app.
+                    if let updateMessage = SyncStatusViewModel.updateRequiredMessage(viewModel.requiredClientVersion) {
+                        Label(updateMessage, systemImage: "arrow.down.app.fill")
+                            .font(.headline)
+                            .foregroundColor(.orange)
+                            .padding()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color(.secondarySystemBackground))
+                            .cornerRadius(12)
+                            .accessibilityIdentifier("updateRequiredBanner")
                     }
 
                     if viewModel.needsRepair {
