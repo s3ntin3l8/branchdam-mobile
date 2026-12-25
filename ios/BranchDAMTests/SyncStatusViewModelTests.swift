@@ -160,4 +160,27 @@ final class SyncStatusViewModelTests: XCTestCase {
         let vm = SyncStatusViewModel()
         XCTAssertEqual(vm.serverStorage, .unknown)
     }
+
+    @MainActor
+    func testFailedCountIsTheCoresRowCount() async {
+        let vm = SyncStatusViewModel(countFailedUploads: { 1 })
+        vm.isEngineReady = true
+        await vm.reloadQueueMetrics()
+        XCTAssertEqual(vm.failedCount, 1)
+    }
+
+    @MainActor
+    func testLastSyncTimeIsReadFromTheRecordedOutcome() {
+        let suiteName = "SyncStatusViewModelTests.lastSync.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let vm = SyncStatusViewModel(defaults: defaults)
+        XCTAssertNil(vm.lastSyncTime)
+
+        BackgroundSyncManager.recordOutcome(
+            .success(uploaded: 0, eventsSent: 0), defaults: defaults, now: Date(timeIntervalSince1970: 1_000))
+        vm.refresh()
+        XCTAssertEqual(vm.lastSyncTime, Date(timeIntervalSince1970: 1_000))
+    }
 }

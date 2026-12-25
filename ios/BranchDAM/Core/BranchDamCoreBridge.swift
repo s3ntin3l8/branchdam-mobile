@@ -818,6 +818,25 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         #endif
     }
 
+    /// Upload rows that used up their retries, counted once each. The
+    /// status map lists a row under several keys, so it can't be counted.
+    public func countFailedUploads() -> Int64? {
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        guard isInitialized else { return nil }
+        var count: Int64? = nil
+        queryQueue.sync {
+            do {
+                count = try Self.callBindingValue(Int64(0)) { BranchdamBindingCountFailedUploads($0, $1) }
+            } catch {
+                NSLog("countFailedUploads failed: %@", String(describing: error))
+            }
+        }
+        return count
+        #else
+        return isInitialized ? 0 : nil
+        #endif
+    }
+
     /// Unix seconds before which this device must be paired again because
     /// the server rotated its API key but could not deliver the new one
     /// (`bindingRepairDeadlineUnix`, #218), 0 when no such rotation is
@@ -1055,6 +1074,10 @@ public class BranchDamCoreBridge: @unchecked Sendable {
 
     public func countPendingUploadsAsync() async -> Int64? {
         await offMainActor { self.countPendingUploads() }
+    }
+
+    public func countFailedUploadsAsync() async -> Int64? {
+        await offMainActor { self.countFailedUploads() }
     }
 
     public func serverStorageAsync() async -> ServerSpaceStatus {
