@@ -58,6 +58,23 @@ jobs:
           # triggering commit.
           ref: ${{ (needs.release-please.outputs.tag_name || inputs.release-tag) && format('refs/tags/{0}', needs.release-please.outputs.tag_name || inputs.release-tag) || github.sha }}
 
+      - name: Resolve the release version
+        # Tags look like branchdam-mobile-vX.Y.Z (a plain vX.Y.Z is accepted
+        # too). versionName, versionCode and the asset names need X.Y.Z: a
+        # prefixed value parses as major 0 in android/app/build.gradle.kts.
+        # No tag (build-only test) leaves the output empty.
+        id: version
+        env:
+          TAG_NAME: ${{ needs.release-please.outputs.tag_name || inputs.release-tag }}
+        run: |
+          VER="${TAG_NAME#branchdam-mobile-}"
+          VER="${VER#v}"
+          if [ -n "$TAG_NAME" ] && ! [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+)?$ ]]; then
+            echo "::error::cannot read a X.Y.Z version from release tag '$TAG_NAME'"
+            exit 1
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -124,7 +141,7 @@ jobs:
       - name: Build Release APK and App Bundle
         working-directory: android
         env:
-          APP_VERSION_NAME: ${{ needs.release-please.outputs.tag_name || inputs.release-tag || '0.2.0' }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.version || '0.2.0' }}
           KEYSTORE_FILE: /home/runner/.android/release.keystore
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -139,14 +156,10 @@ jobs:
 
       - name: Collect and Package Artifacts
         env:
-          TAG_NAME: ${{ needs.release-please.outputs.tag_name || inputs.release-tag }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p dist
-          # Strip the leading 'v' so v0.5.1 → 0.5.1, matching how the
-          # version is recorded in the APK / AAB manifest (Gradle does the
-          # same via appVersionName.removePrefix("v")).
-          VER="${TAG_NAME#v}"
-          if [ -z "$VER" ]; then VER="0.0.0"; fi
+          VER="${VERSION:-0.0.0}"
 
           APK_PATH=$(find android/app/build/outputs/apk/release -name "*-release.apk" 2>/dev/null | head -n 1)
           if [ -z "$APK_PATH" ]; then

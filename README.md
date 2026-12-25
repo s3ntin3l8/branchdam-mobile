@@ -36,27 +36,28 @@ Native mobile companion application for [branchDAM](https://github.com/s3ntin3l8
    ```
    https://github.com/s3ntin3l8/branchdam-mobile
    ```
-4. (Optional) Under Filter Regular Expression, enter `branchdam-mobile\.apk`.
+4. (Optional) Under Filter Regular Expression, enter `branchdam-mobile-.*\.apk$`.
 5. Tap **Add**. Obtainium will automatically download the latest release `.apk` and notify you when new releases are published.
 
 #### Method B: Direct Standalone APK Download
 1. Navigate to the [Releases page](https://github.com/s3ntin3l8/branchdam-mobile/releases).
-2. Download the latest `branchdam-mobile.apk` asset.
+2. Download the latest `branchdam-mobile-X.Y.Z.apk` asset (`X.Y.Z` is the release version; releases
+   up to 0.7.25 may name it `branchdam-mobile-branchdam-mobile-vX.Y.Z.apk`).
 3. (Optional but recommended) Verify the download's provenance. Every release asset is signed with a
    [Sigstore](https://docs.sigstore.dev/) keyless certificate, and the `.sig` / `.cert` sidecars are
-   published next to it:
+   published next to it. Replace `X.Y.Z` with the version you downloaded:
    ```bash
-   cosign verify-blob branchdam-mobile.apk \
-     --signature branchdam-mobile.apk.sig \
-     --certificate branchdam-mobile.apk.cert \
+   cosign verify-blob branchdam-mobile-X.Y.Z.apk \
+     --signature branchdam-mobile-X.Y.Z.apk.sig \
+     --certificate branchdam-mobile-X.Y.Z.apk.cert \
      --certificate-identity-regexp '^https://github\.com/s3ntin3l8/branchdam-mobile/\.github/workflows/release(-please)?\.yml@' \
      --certificate-oidc-issuer 'https://token.actions.githubusercontent.com'
    ```
    The certificate identity must be this repository's release workflow (`release-please.yml`; releases
    cut before the rename were signed by `release.yml`, hence the `(-please)?` — keep it) and the issuer must be
    GitHub's OIDC issuer — that is what proves the artifact came from a release run of this
-   repository and not from somewhere that merely copied a file. The `.sha256` sidecar next to the
-   APK covers the checksum; the `.sig`/`.cert` sidecars cover who built it.
+   repository and not from somewhere that merely copied a file. The release's
+   `branchdam-mobile-X.Y.Z.sha256` file covers the checksum; the `.sig`/`.cert` sidecars cover who built it.
 4. Open the downloaded APK on your device.
 5. When prompted by Android, enable **Install unknown apps** for your browser or file manager, then tap **Install**.
 
