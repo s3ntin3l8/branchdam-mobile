@@ -145,9 +145,9 @@ public protocol AppleOtgIngestEngine: Sendable {
 public struct BridgeOtgIngestEngine: AppleOtgIngestEngine {
     public init() {}
 
-    /// The app opens the engine at launch only when camera-roll access is
-    /// granted, but a card import needs no Photos access. Open it from the
-    /// stored pairing on first use (a no-op once open). Callers run on the
+    /// The app opens the engine at launch, but the pairing may have been
+    /// stored or the engine closed since. Open it from the stored pairing on
+    /// first use (a no-op once open). Callers run on the
     /// OTG manager's background queue, never on the main actor.
     private var bridge: BranchDamCoreBridge {
         let bridge = BranchDamCoreBridge.shared
