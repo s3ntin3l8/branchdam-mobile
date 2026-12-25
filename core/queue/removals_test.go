@@ -165,3 +165,61 @@ func TestOpen_MigratesServerRemoval(t *testing.T) {
 		t.Fatalf("pending = %+v, %v, want two items", pending, err)
 	}
 }
+
+// A removal stored before the upgrade named one copy; the migration offers the
+// others too, unless the server already has the answer or it cannot change.
+func TestOpen_MigrationMapsStoredRemovalToEveryCopy(t *testing.T) {
+	for _, tc := range []struct {
+		result       string
+		acked, added int
+	}{
+		{RemovalUndecided, 0, 1},
+		{RemovalRemoved, 0, 1},
+		{RemovalRemoved, 1, 0},
+		{RemovalDeclined, 0, 0},
+	} {
+		path := filepath.Join(t.TempDir(), "q.db")
+		before := openRemovalQueue(t, path)
+		for _, id := range []string{"l1", "l2"} {
+			if err := before.RecordLocalMedia(id, "n1", "h1", "ACTIVE"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, stmt := range []string{
+			`DROP TABLE server_removal`,
+			`CREATE TABLE server_removal (removal_id INTEGER PRIMARY KEY, node_uuid TEXT NOT NULL DEFAULT '',
+				local_id TEXT NOT NULL DEFAULT '', file_name TEXT NOT NULL DEFAULT '', trashed_at_unix INTEGER NOT NULL DEFAULT 0,
+				result TEXT NOT NULL DEFAULT '', acked INTEGER NOT NULL DEFAULT 0,
+				created_at_unix INTEGER NOT NULL, updated_at_unix INTEGER NOT NULL)`,
+		} {
+			if _, err := before.DB().Exec(stmt); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := before.DB().Exec(`INSERT INTO server_removal
+			(removal_id, node_uuid, local_id, result, acked, created_at_unix, updated_at_unix)
+			VALUES (3, 'n1', 'l1', ?, ?, 1, 1)`, tc.result, tc.acked); err != nil {
+			t.Fatal(err)
+		}
+		if err := before.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		q := openRemovalQueue(t, path)
+		var others int
+		if err := q.DB().QueryRow(`SELECT COUNT(*) FROM server_removal
+			WHERE removal_id = 3 AND local_id = 'l2' AND result = ''`).Scan(&others); err != nil || others != tc.added {
+			t.Fatalf("%q acked=%d: rows for l2 = %d, %v, want %d", tc.result, tc.acked, others, err, tc.added)
+		}
+		if tc.added == 0 {
+			continue
+		}
+		if got := unacked(t, q); len(got) != 0 {
+			t.Fatalf("%q: unacked = %+v with l2 unanswered, want none", tc.result, got)
+		}
+		states, err := q.GetServerStates()
+		if err != nil || states["l2"] != ServerStateTrashed {
+			t.Errorf("%q: server states = %v, %v, want l2 trashed", tc.result, states, err)
+		}
+	}
+}

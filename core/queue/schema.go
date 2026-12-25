@@ -114,11 +114,6 @@ CREATE TABLE IF NOT EXISTS import_run (
     UNIQUE (server_url, agent_id)
 );
 
-` + serverRemovalSQL
-
-// serverRemovalSQL creates server_removal. It is apart from the rest so that
-// migrateServerRemoval can create the table again.
-const serverRemovalSQL = `
 -- server_removal holds a removal the server queued for this device after an
 -- "everywhere" trash (branchDAM#1261), one row per phone item the removal's
 -- node maps to (identical photos share a node). removal_id is the server's id,
