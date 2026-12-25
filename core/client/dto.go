@@ -15,7 +15,9 @@ type HandshakeResponse struct {
 	// predates it).
 	APIVersion int `json:"apiVersion"`
 	// Capabilities names the features the server supports. Nothing is
-	// gated on it yet; missing or empty means "unknown", not "none".
+	// gated on it yet; missing or empty means "unknown", not "none". The
+	// first feature that depends on one records it on Client in Handshake
+	// (like recordDeleteDefault) and checks it there.
 	Capabilities []string `json:"capabilities"`
 	// MinClientVersion is the lowest app version the server wants, "" when
 	// unset. An older client is still served (RequiredClientVersion).

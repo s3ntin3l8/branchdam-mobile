@@ -183,6 +183,7 @@ func wrapCallError(prefix string, err error) error {
 			Cause:      ce.Cause,
 			StatusCode: ce.StatusCode,
 			Body:       ce.Body,
+			ServerCode: ce.ServerCode,
 		}
 	}
 	return fmt.Errorf("%s: %w", prefix, err)
@@ -436,6 +437,7 @@ func (c *Client) ListAssetsPage(ctx context.Context, cursor string, limit int, q
 				Cause:      ce.Cause,
 				StatusCode: ce.StatusCode,
 				Body:       ce.Body,
+				ServerCode: ce.ServerCode,
 			}
 		}
 		// A server without the route may answer 200 with its web app's
@@ -472,6 +474,7 @@ func (c *Client) ListCollections(ctx context.Context) ([]Collection, error) {
 				Cause:      ce.Cause,
 				StatusCode: ce.StatusCode,
 				Body:       ce.Body,
+				ServerCode: ce.ServerCode,
 			}
 		}
 		var ue *unmarshalError
@@ -555,6 +558,7 @@ func (c *Client) GetAssetDetail(ctx context.Context, nodeUUID string) (*AssetDet
 				Cause:      ce.Cause,
 				StatusCode: ce.StatusCode,
 				Body:       ce.Body,
+				ServerCode: ce.ServerCode,
 			}
 		}
 		var ue *unmarshalError

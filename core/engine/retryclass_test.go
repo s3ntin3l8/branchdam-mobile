@@ -69,3 +69,33 @@ func TestSyncUploads_ServerCodeRetryClass(t *testing.T) {
 		})
 	}
 }
+
+// A permanent server code ends an event even on a status that would
+// otherwise be retried.
+func TestSyncEvents_PermanentServerCodeOnRetryableStatus(t *testing.T) {
+	q, err := queue.Open(filepath.Join(t.TempDir(), "queue.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close()
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"code":"EVENT_UUID_CONFLICT"}`))
+	}))
+	defer server.Close()
+	eng := New(q, client.New(client.Config{BaseURL: server.URL, APIKey: "k", AgentID: "a"}))
+
+	if _, err := q.EnqueueEvent("EVENT_NODE_MODIFIED", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := eng.SyncEvents(context.Background(), 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("event sent %d times, want 1", calls)
+	}
+}
