@@ -74,8 +74,9 @@ func TestSyncUploads_EditedDuplicateDoesNotMakeTwinReclaimable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st, ok := statuses["Y"]; ok && st != "NOT_ENQUEUED" {
-		t.Errorf("GetAllMediaStatuses[Y] = %q, want NOT_ENQUEUED", st)
+	// No upload row, so no key: both shells read a missing key as NOT_ENQUEUED.
+	if st, ok := statuses["Y"]; ok {
+		t.Errorf("GetAllMediaStatuses[Y] = %q, want no entry", st)
 	}
 	if st, err := eng.GetMediaStatus("Y"); err != nil || st != "NOT_ENQUEUED" {
 		t.Errorf("GetMediaStatus(Y) = %q, %v, want NOT_ENQUEUED", st, err)

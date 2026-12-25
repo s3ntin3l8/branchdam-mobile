@@ -262,10 +262,12 @@ func TestUpdateUploadContent(t *testing.T) {
 	cases := map[string]struct {
 		sourcePathHash string
 		ownerNode      string
+		ownerOffloaded bool
 		ownerMoves     bool
 	}{
 		"owner follows":               {sourcePathHash: ownerHash, ownerMoves: true},
 		"linked owner stays":          {sourcePathHash: ownerHash, ownerNode: "node-1"},
+		"offloaded owner stays":       {sourcePathHash: ownerHash, ownerOffloaded: true},
 		"caller-supplied source hash": {sourcePathHash: strings.Repeat("a", 64)},
 		"no source hash":              {},
 	}
@@ -278,6 +280,11 @@ func TestUpdateUploadContent(t *testing.T) {
 			}
 			if err := q.RecordLocalMediaWithBaseline("owner", tc.ownerNode, "b3-old", "ACTIVE", 1, 7); err != nil {
 				t.Fatal(err)
+			}
+			if tc.ownerOffloaded {
+				if err := q.SetMediaOffloaded("owner", true); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := q.RecordLocalMediaWithBaseline("twin", "", "b3-old", "ACTIVE", 1, 8); err != nil {
 				t.Fatal(err)
