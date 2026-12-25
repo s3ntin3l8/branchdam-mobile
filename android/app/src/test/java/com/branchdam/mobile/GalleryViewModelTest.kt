@@ -114,6 +114,50 @@ internal class GalleryViewModelTest : GalleryViewModelTestSupport() {
         assertEquals(2, viewModel.countSavedCopies(listOf(galleryItem(10L), galleryItem(20L), galleryItem(30L))))
     }
     @Test
+    fun testPairBackupStatusNeedsBothFiles() {
+        fun item(id: Long, name: String, mime: String) = MediaItem(
+            id = id, contentUri = "content://images/$id",
+            filePath = "/sdcard/DCIM/$name", displayName = name,
+            mimeType = mime, sizeBytes = 1000L,
+            dateTakenUnix = 1724000000L, isRaw = mime != "image/jpeg",
+        )
+        val jpeg = item(1L, "PXL_1.jpg", "image/jpeg")
+        val raw = item(2L, "PXL_1.dng", "image/x-adobe-dng")
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+
+        // (JPEG, RAW, expected); null means the file has no queue row.
+        val matrix = listOf(
+            Triple("COMPLETED", "COMPLETED", "COMPLETED"),
+            Triple("OFFLOADED", "OFFLOADED", "OFFLOADED"),
+            Triple("COMPLETED", "OFFLOADED", "COMPLETED"),
+            Triple("COMPLETED", null, "NOT_ENQUEUED"),
+            Triple("OFFLOADED", null, "NOT_ENQUEUED"),
+            Triple("COMPLETED", "PENDING", "PENDING"),
+            Triple("COMPLETED", "IN_PROGRESS", "IN_PROGRESS"),
+            Triple("OFFLOADED", "FAILED", "FAILED"),
+            Triple("PENDING", "IN_PROGRESS", "IN_PROGRESS"),
+            Triple("PENDING", "FAILED", "FAILED"),
+            Triple("PENDING", null, "PENDING"),
+            Triple(null, null, "NOT_ENQUEUED"),
+        )
+        for ((first, second, expected) in matrix) {
+            // Either half can be the one in either state.
+            for ((jpegStatus, rawStatus) in listOf(first to second, second to first)) {
+                val statuses = buildMap {
+                    jpegStatus?.let { put(jpeg.contentUri, it) }
+                    rawStatus?.let { put(raw.contentUri, it) }
+                }
+                val pair = viewModel.processMediaItems(listOf(jpeg, raw), statuses).first.single()
+                val case = "jpeg=$jpegStatus raw=$rawStatus"
+                assertTrue(case, pair.isPair)
+                assertEquals(case, expected, pair.backupStatus)
+                assertEquals(case, expected == "OFFLOADED", pair.isOffloaded)
+                assertEquals(case, expected == "COMPLETED" || expected == "OFFLOADED", pair.isBackedUp)
+            }
+        }
+    }
+
+    @Test
     fun testGetItemById() {
         val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
         val localMedia = MediaItem(

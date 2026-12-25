@@ -691,13 +691,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                         ?: allStatuses[it.filePath]
                 } ?: "NOT_ENQUEUED"
 
-                val combinedStatus = when {
-                    jpegStatus == "FAILED" || rawStatus == "FAILED" -> "FAILED"
-                    jpegStatus == "PENDING" || rawStatus == "PENDING" || jpegStatus == "IN_PROGRESS" || rawStatus == "IN_PROGRESS" -> "PENDING"
-                    jpegStatus == "OFFLOADED" || rawStatus == "OFFLOADED" -> "OFFLOADED"
-                    jpegStatus == "COMPLETED" || rawStatus == "COMPLETED" -> "COMPLETED"
-                    else -> "NOT_ENQUEUED"
-                }
+                val combinedStatus = combinedBackupStatus(jpegStatus, rawStatus)
                 val isOffloaded = combinedStatus == "OFFLOADED"
                 // A pair reads as trashed when either file is.
                 val pairState = listOf(stateOf(item), stateOf(companionRaw))
@@ -988,7 +982,11 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
         }
-        return primaryId > 0L || companionId > 0L
+        val allQueued = primaryId > 0L && (companion == null || companionId > 0L)
+        // A half that did queue must not wait for the periodic sync just
+        // because the pair as a whole counts as failed.
+        if (!allQueued && (primaryId > 0L || companionId > 0L)) triggerImmediateSync(context)
+        return allQueued
     }
 
     fun getItemById(id: Long): GalleryItem? {
