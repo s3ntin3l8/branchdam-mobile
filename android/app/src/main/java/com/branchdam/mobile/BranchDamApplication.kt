@@ -12,7 +12,6 @@ import com.branchdam.mobile.service.SyncScheduler
 import com.branchdam.mobile.ui.components.RawPreviewFetcher
 import com.branchdam.mobile.ui.components.ServerThumbnailFetcher
 import com.branchdam.mobile.ui.settings.GalleryFolderPrefs
-import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,6 +51,9 @@ open class BranchDamApplication : Application(), ImageLoaderFactory {
         val securePrefs = EncryptedPrefs.get(this)
         PrefKeyMigration.migrate(nonSecretPrefs, securePrefs)
         migratePairingConfirmed(nonSecretPrefs, securePrefs)
+        // Before anything reads queue.db or a MediaStore-keyed preference:
+        // drop state that belongs to another phone or a rebuilt MediaStore.
+        val databaseTrusted = InstallationGuard.check(this, securePrefs != null)
         // Once, before any screen reads the Gallery folder filter: the
         // getter (GalleryFolderPrefs.read) never writes.
         GalleryFolderPrefs.migrateLegacy(nonSecretPrefs)
@@ -61,12 +63,12 @@ open class BranchDamApplication : Application(), ImageLoaderFactory {
         // the AAR is not on the classpath. Subsequent EngineHolder calls
         // (like those from MediaStoreObserver) will safely queue up behind
         // this on the EngineHolder's single-threaded executor.
-        val dbFile = File(filesDir, "branchdam_queue.db")
+        val dbPath = defaultEngineDbPath(filesDir)
         Thread({
             // Before the engine opens, so it can store a rotated API key.
             EngineKeyStore.install(this)
             EngineHolder.deviceStateProvider = { DeviceStateReader.read(this) }
-            initCoreEngine(dbFile.absolutePath)
+            if (databaseTrusted) initCoreEngine(dbPath)
             // App start counts as activity outside a sync cycle; the core
             // sends at most one telemetry report per 15 minutes.
             EngineHolder.reportTelemetry()

@@ -265,6 +265,12 @@ object BranchDamKeys {
     const val PAIRED_CONFIRMED_MIGRATED = "branchdam_paired_confirmed_migrated"
 
     /** Default background sync interval in minutes. */
+    /**
+     * Set when unreadable encrypted prefs were deleted; read and cleared by
+     * [InstallationGuard] at the same start.
+     */
+    const val SECURE_PREFS_RESET = "branchdam_secure_prefs_reset"
+
     const val DEFAULT_SYNC_INTERVAL_MINUTES = 15
 
     /** Default number of items per sync batch. */
