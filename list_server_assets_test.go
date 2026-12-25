@@ -374,6 +374,76 @@ func TestBindingCancelListServerAssets_NoEngineNoOpAndCancelsListing(t *testing.
 	}
 }
 
+// A BindingClose waiting for the write lock blocks new readers, so a cancel
+// that took the read lock would queue behind the call it is meant to end.
+func TestBindingCancel_WorksWhileCloseIsWaiting(t *testing.T) {
+	cases := []struct {
+		name   string
+		cancel func() error
+	}{
+		{"listing", func() error { BindingCancelListServerAssets(); return nil }},
+		{"sync flag", BindingSetCancelFlag},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			entered := make(chan struct{}, 1)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-r.Context().Done()
+			}))
+			defer srv.Close()
+			if err := BindingOpen(filepath.Join(t.TempDir(), "engine.db"), srv.URL, "key", "test", "0.1.0", "127.0.0.1,localhost"); err != nil {
+				t.Fatal(err)
+			}
+
+			listed := make(chan error, 1)
+			go func() { _, err := BindingListServerAssets(); listed <- err }()
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("listing never reached the server")
+			}
+
+			closed := make(chan error, 1)
+			go func() { closed <- BindingClose() }()
+			// TryRLock fails once the close is waiting for the write lock.
+			deadline := time.Now().Add(5 * time.Second)
+			for bindingMu.TryRLock() {
+				bindingMu.RUnlock()
+				if time.Now().After(deadline) {
+					t.Fatal("BindingClose never started waiting")
+				}
+				time.Sleep(time.Millisecond)
+			}
+
+			cancelled := make(chan error, 1)
+			go func() { cancelled <- tc.cancel() }()
+			select {
+			case err := <-cancelled:
+				if err != nil {
+					t.Errorf("cancel: %v", err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Error("cancel blocked behind the waiting BindingClose")
+			}
+			// Ends the listing for the sync-flag case, which does not.
+			BindingCancelListServerAssets()
+
+			select {
+			case <-listed:
+			case <-time.After(40 * time.Second):
+				t.Fatal("listing did not return")
+			}
+			if err := <-closed; err != nil {
+				t.Fatalf("BindingClose: %v", err)
+			}
+		})
+	}
+}
+
 func TestBindingListServerAssets_HTML200IsServerUnsupported(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

@@ -7,6 +7,7 @@ import (
 	"github.com/s3ntin3l8/branchdam-mobile/core/capturetime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/s3ntin3l8/branchdam-mobile/core/engine"
@@ -27,6 +28,11 @@ import (
 var (
 	bindingMu     sync.RWMutex
 	bindingEngine *Engine
+
+	// cancelTarget is bindingEngine published for the cancel bindings, which
+	// must not take bindingMu: a waiting BindingOpen/BindingClose blocks new
+	// readers, so a cancel would queue behind the very call it should end.
+	cancelTarget atomic.Pointer[Engine]
 )
 
 // acquireBindingEngine returns the current engine together with a release
@@ -63,6 +69,7 @@ func BindingOpen(dbPath, baseURL, apiKey, agentID, clientVersion, devCleartextHo
 	if bindingEngine != nil {
 		_ = bindingEngine.Close()
 		bindingEngine = nil
+		cancelTarget.Store(nil)
 	}
 
 	var hosts []string
@@ -87,6 +94,7 @@ func BindingOpen(dbPath, baseURL, apiKey, agentID, clientVersion, devCleartextHo
 		return err
 	}
 	bindingEngine = e
+	cancelTarget.Store(e)
 	return nil
 }
 
@@ -99,6 +107,7 @@ func BindingClose() error {
 	}
 	err := bindingEngine.Close()
 	bindingEngine = nil
+	cancelTarget.Store(nil)
 	return err
 }
 
@@ -300,15 +309,14 @@ func BindingSetMediaOffloaded(localID string, isOffloaded bool) error {
 
 // BindingSetCancelFlag requests cancellation of the current sync batch,
 // which still returns success. With no sync running, the next one's upload
-// phase does nothing. See Engine.SetCancelFlag.
+// phase does nothing. See Engine.SetCancelFlag. It takes no binding lock, so it
+// works while BindingOpen/BindingClose waits for that batch.
 func BindingSetCancelFlag() error {
-	e, release, err := acquireBindingEngine()
-	if err != nil {
-		return err
+	e := cancelTarget.Load()
+	if e == nil {
+		return fmt.Errorf("engine not open")
 	}
-	defer release()
-	e.SetCancelFlag()
-	return nil
+	return e.SetCancelFlag()
 }
 
 // BindingFetchNamingTemplate fetches the naming template from the server.
@@ -459,16 +467,12 @@ func BindingListServerAssets() (string, error) {
 // BindingCancelListServerAssets aborts the server asset listing in flight, if
 // any: that BindingListServerAssets[Page] call returns promptly with
 // CONTEXT_CANCELED. It is a no-op when no listing runs or the engine is not
-// open, and never affects another engine call. It takes the read lock like
-// every binding, and the cancelled call keeps its own read lock until it
-// leaves the engine, so BindingClose/BindingOpen still wait for it.
+// open, and never affects another engine call. It takes no binding lock, so it
+// works while BindingOpen/BindingClose waits for the listing.
 func BindingCancelListServerAssets() {
-	e, release, err := acquireBindingEngine()
-	if err != nil {
-		return
+	if e := cancelTarget.Load(); e != nil {
+		e.CancelListServerAssets()
 	}
-	defer release()
-	e.CancelListServerAssets()
 }
 
 // BindingListServerAssetsPage is BindingListServerAssets plus the truncation
