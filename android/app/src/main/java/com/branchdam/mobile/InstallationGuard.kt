@@ -2,10 +2,12 @@ package com.branchdam.mobile
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.provider.MediaStore
 import android.util.Log
 import com.branchdam.mobile.lineage.MotionPhotoIndex
 import com.branchdam.mobile.observer.UploadStaging
+import com.branchdam.mobile.otg.OtgStaging
 import java.io.File
 import java.util.UUID
 
@@ -18,9 +20,11 @@ import java.util.UUID
  *
  * A random ID is written both to `noBackupFilesDir`, which never leaves the
  * phone, and next to queue.db in `filesDir`, which travels with it. The
- * MediaStore version is kept with the first. When either no longer matches,
- * the queue and every preference holding MediaStore IDs are dropped, as on a
- * new device.
+ * MediaStore version is kept with the first. A queue from another
+ * installation is dropped whole, as on a new device. After a MediaStore
+ * rebuild only what is keyed by MediaStore URIs is dropped, so card imports
+ * still upload (see [MediaStoreQueuePruner]). Preferences holding MediaStore
+ * IDs are dropped in both cases.
  */
 object InstallationGuard {
     private const val TAG = "InstallationGuard"
@@ -143,7 +147,7 @@ object InstallationGuard {
 
         if (foreign || renumbered) {
             Log.w(TAG, "discarding local state (foreign=$foreign, MediaStore rebuilt=$renumbered)")
-            if (!discard(context)) return false
+            if (!discard(context, wholeQueue = foreign)) return false
         }
 
         // Written last, so an interrupted discard runs again.
@@ -154,14 +158,32 @@ object InstallationGuard {
         return true
     }
 
-    private fun discard(context: Context): Boolean {
-        val databaseGone = listOf("", "-wal", "-shm", "-journal")
-            .map { File(context.filesDir, DB_NAME + it) }
-            .all { !it.exists() || it.delete() }
-        if (!databaseGone) return false
-        // Both are named after MediaStore rows. OTG staging is left to its
-        // own orphan sweep.
-        UploadStaging.stagingDir(context).deleteRecursively()
+    private fun discard(context: Context, wholeQueue: Boolean): Boolean {
+        val dbFile = File(context.filesDir, DB_NAME)
+        var keptUploads = emptySet<String>()
+        var deleteDatabase = wholeQueue
+        if (!wholeQueue && dbFile.exists()) {
+            try {
+                val cardRoots = listOf(OtgStaging.root(context), OtgStaging.legacyRoot(context))
+                keptUploads = MediaStoreQueuePruner.prune(dbFile, cardRoots)
+            } catch (e: SQLiteDatabaseCorruptException) {
+                // Nothing in it can be uploaded, and keeping it would block
+                // the engine for good.
+                Log.e(TAG, "queue.db is unreadable: $e")
+                deleteDatabase = true
+            }
+        }
+        if (deleteDatabase) {
+            val databaseGone = listOf("", "-wal", "-shm", "-journal")
+                .map { File(context.filesDir, DB_NAME + it) }
+                .all { !it.exists() || it.delete() }
+            if (!databaseGone) return false
+        }
+        // Both are named after MediaStore rows, but a kept upload may still
+        // read a staged copy. OTG staging is left to its own orphan sweep.
+        UploadStaging.stagingDir(context).walkBottomUp()
+            .filter { it.absolutePath !in keptUploads }
+            .forEach { it.delete() } // a directory that is not empty stays
         File(context.noBackupFilesDir, MotionPhotoIndex.FILE_NAME).delete()
         val editor = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE).edit()
         MEDIA_KEYED_PREFS.forEach { editor.remove(it) }
