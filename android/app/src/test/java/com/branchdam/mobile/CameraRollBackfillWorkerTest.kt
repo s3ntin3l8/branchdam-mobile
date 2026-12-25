@@ -290,13 +290,20 @@ class CameraRollBackfillWorkerTest {
 
     @Test
     fun fullStatusMapIsReadOncePerRunAndNeverPerStagedItem() = runBlocking {
+        // More than two pages, so a full read per page would show.
+        val itemCount = CameraRollBackfillWorker.PAGE_SIZE * 2 + 1
+        var pages = 0
         var fullReads = 0
         val singleReads = mutableListOf<String>()
         prepareRunningPrefs()
-        CameraRollBackfillWorker.maxImageIdProvider = { 10L }
-        CameraRollBackfillWorker.imagePageProvider = { _, lastId, maxId, _, _ ->
-            ((lastId + 1)..maxId).map { imageItem(it) }
+        CameraRollBackfillWorker.maxImageIdProvider = { itemCount.toLong() }
+        CameraRollBackfillWorker.imagePageProvider = { _, lastId, maxId, _, limit ->
+            pages++
+            ((lastId + 1)..minOf(maxId, lastId + limit)).map { imageItem(it) }
         }
+        // Keeps the staging cap from pausing the run before the last page.
+        CameraRollBackfillWorker.stagedCountProvider = { 0 }
+        CameraRollBackfillWorker.stagedBytesProvider = { 0L }
         CameraRollBackfillWorker.cleanupStagedFn = defaultCleanupStagedFn
         CameraRollBackfillWorker.allStatusesProvider = {
             fullReads++
@@ -309,9 +316,10 @@ class CameraRollBackfillWorkerTest {
 
         buildWorker().doWork()
 
+        assertEquals(3, pages)
         assertEquals("only the cleanup at the start of the run", 1, fullReads)
-        assertEquals(10, singleReads.size)
-        assertEquals(10, UploadStaging.stagedCopyCount(testContext))
+        assertEquals(itemCount, singleReads.size)
+        assertEquals(itemCount, UploadStaging.stagedCopyCount(testContext))
     }
 
     @Test
