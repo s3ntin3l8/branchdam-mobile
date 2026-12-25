@@ -144,9 +144,10 @@ object BranchDamKeys {
     const val OBSERVER_LAST_SCANNED_TIMESTAMP = "branchdam_observer_last_scanned_timestamp"
 
     /**
-     * Cursor (seconds since epoch, DATE_ADDED) of the last completed
-     * MediaStore catch-up scan pass. Read and written by
-     * [com.branchdam.mobile.observer.MediaIntakeScanner].
+     * Legacy single `DATE_ADDED` cursor (seconds since epoch). No longer
+     * written; [com.branchdam.mobile.observer.MediaIntakeScanner] only
+     * reads it as the fallback seed for [OBSERVER_IMAGES_ADDED_CURSOR] and
+     * [OBSERVER_VIDEOS_ADDED_CURSOR].
      */
     const val OBSERVER_LAST_ADDED_CURSOR = "branchdam_observer_last_added_cursor"
 

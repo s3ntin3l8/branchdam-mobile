@@ -223,7 +223,8 @@ class MediaStoreObserverBackupFoldersTest {
     @Test
     fun selectPhotosAccessKeepsTheCursorsUntilFullAccessReturns() {
         ImportConfirmationNotifier.setAutoImportEnabled(context, true)
-        rows += Row(1, "Camera", 0, addedUnix = 100 * DAY)
+        val known = Row(1, "Camera", 0, addedUnix = 100 * DAY)
+        rows += known
         scan()
 
         // "Select photos": one recent and one old item are visible.
@@ -231,7 +232,8 @@ class MediaStoreObserverBackupFoldersTest {
         val recent = Row(2, "Camera", 0, addedUnix = 110 * DAY)
         val old = Row(3, "Camera", 0, addedUnix = 50 * DAY)
         rows.clear()
-        rows += listOf(recent, old)
+        // The already-queued item stays visible and must not be queued again.
+        rows += listOf(known, recent, old)
         enqueued.clear()
         scan()
 
