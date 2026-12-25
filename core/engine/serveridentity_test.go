@@ -121,6 +121,13 @@ func TestOtherServer_LibraryIsOfferedAgain(t *testing.T) {
 	b := &identityServer{id: "B", node: "node-b"}
 	eb := p.connect(b, "key-b")
 	wantStatus(t, eb, "media/1", "")
+	// The Gallery also looks a status up by file path (Android DATA uploads).
+	if all, err := eb.GetAllMediaStatuses(); err != nil || all[p.path] != "NOT_ENQUEUED" {
+		t.Fatalf("status by path = %q, %v; want NOT_ENQUEUED", all[p.path], err)
+	}
+	if nodes, err := p.q.ListNodesForServerRefresh(10); err != nil || len(nodes) != 0 {
+		t.Fatalf("nodes to refresh = %v, %v; want none of another server", nodes, err)
+	}
 	if assets, _ := p.q.GetServerAssets(); len(assets) != 0 {
 		t.Fatalf("server assets of another server: %+v", assets)
 	}

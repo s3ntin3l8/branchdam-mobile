@@ -349,8 +349,8 @@ func (q *Queue) GetMediaStatus(localID string) (string, error) {
 // costs the per-item keys, so it stays best effort.
 //
 // An item that completed on another server than the current one reads as not
-// uploaded. Its local_path key keeps the row's status: it names a staged copy
-// that was delivered and may be reaped.
+// uploaded. Its local_path key is kept, as NOT_ENQUEUED: a staged copy under
+// it was delivered, and a shell may reap it as unreferenced.
 //
 // The target filename is never a key: camera names repeat, so it would
 // report a photo as backed up because another one of the same name is.
@@ -383,17 +383,21 @@ func (q *Queue) GetAllMediaStatuses() (map[string]string, error) {
 		case UploadFailed:
 			st = "FAILED"
 		}
-		if localPath != "" {
-			result[localPath] = st
-		}
-		if otherServer && st == "COMPLETED" {
+		// A completion on another server does not count, under any key:
+		// the Android Gallery reads the local_path key too, where it is the
+		// MediaStore path. It does not hide another row's unfinished upload.
+		elsewhere := otherServer && st == "COMPLETED"
+		if elsewhere {
 			st = "NOT_ENQUEUED"
 		}
-		if srcHash != "" {
-			result[srcHash] = st
-		}
-		if blake3Hash != "" {
-			result[blake3Hash] = st
+		for _, key := range []string{localPath, srcHash, blake3Hash} {
+			if key == "" {
+				continue
+			}
+			if prev, ok := result[key]; elsewhere && ok && prev != "COMPLETED" {
+				continue
+			}
+			result[key] = st
 		}
 	}
 	// A result set that stops before its last row (an unreadable page, a
@@ -701,6 +705,7 @@ const (
 // ListNodesForServerRefresh returns up to limit distinct node UUIDs of
 // uploaded items (a node_uuid is set, the local copy is not a saved server
 // download), the least recently checked first. Never-checked rows come first.
+// Nodes recorded on another server than the current one are left out.
 func (q *Queue) ListNodesForServerRefresh(limit int) ([]string, error) {
 	if limit <= 0 {
 		return nil, nil
@@ -710,7 +715,7 @@ func (q *Queue) ListNodesForServerRefresh(limit int) ([]string, error) {
 
 	rows, err := q.db.Query(`
 	SELECT node_uuid FROM local_media_state
-	WHERE node_uuid != '' AND downloaded = 0
+	WHERE node_uuid != '' AND downloaded = 0 AND NOT `+otherServerSQL+`
 	GROUP BY node_uuid
 	ORDER BY MIN(server_checked_unix) ASC, node_uuid ASC
 	LIMIT ?`, limit)

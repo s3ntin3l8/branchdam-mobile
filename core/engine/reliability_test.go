@@ -559,7 +559,7 @@ func TestSyncEvents_DeadlineMidRequestDoesNotBurnRetry(t *testing.T) {
 		w.WriteHeader(http.StatusAccepted)
 	}))
 	t.Cleanup(slow.Close)
-	eng.c = client.New(client.Config{BaseURL: slow.URL, APIKey: "k", AgentID: "pixel"})
+	eng.c = client.New(client.Config{BaseURL: slow.URL, APIKey: "test-key", AgentID: "pixel"})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
