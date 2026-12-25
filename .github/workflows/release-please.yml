@@ -208,7 +208,7 @@ jobs:
     name: Build Release iOS Framework
     needs: [release-please]
     if: ${{ needs.release-please.outputs.release_created == 'true' || github.event_name == 'workflow_dispatch' }}
-    runs-on: macos-15
+    runs-on: macos-26
     env:
       GOTOOLCHAIN: auto
     steps:
@@ -227,6 +227,9 @@ jobs:
           go-version-file: core/go.mod
           cache: true
           cache-dependency-path: core/go.sum
+
+      - name: Select Xcode 26.6
+        run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
 
       - name: Build branchdam.xcframework
         run: ./scripts/build-mobile.sh --ios-only
