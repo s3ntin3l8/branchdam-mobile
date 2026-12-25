@@ -554,6 +554,7 @@ public class BackgroundSyncManager: @unchecked Sendable {
 
         queue.async { [weak self] in
             var anySent = false
+            var batchesRun = 0
 
             drainLoop: while true {
                 guard let self else { break drainLoop }
@@ -571,6 +572,7 @@ public class BackgroundSyncManager: @unchecked Sendable {
                 let pendingBefore = pendingCount()
                 let outcome = runBatch(timeout, batch)
                 session.endBatch()
+                batchesRun += 1
 
                 Self.recordOutcome(outcome)
                 switch outcome {
@@ -583,8 +585,14 @@ public class BackgroundSyncManager: @unchecked Sendable {
 
                 switch outcome {
                 case .success(let uploaded, let eventsSent):
+                    // A cancel flag left over from an earlier drain makes
+                    // the first batch upload nothing and still succeed.
+                    // That batch consumed the flag, so one more runs
+                    // normally.
                     if uploaded + eventsSent > 0 {
                         anySent = true
+                    } else if batchesRun == 1, (pendingCount() ?? 0) > 0 {
+                        continue drainLoop
                     } else {
                         break drainLoop
                     }

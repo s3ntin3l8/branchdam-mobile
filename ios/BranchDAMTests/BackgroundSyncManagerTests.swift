@@ -718,6 +718,38 @@ final class BackgroundSyncManagerTests: XCTestCase {
         XCTAssertEqual(calls.calls, ["batch(1)", "batch(2)"])
     }
 
+    func testLeftoverCancelFlagDoesNotEndTheDrainBeforeTheQueueUploads() {
+        let manager = BackgroundSyncManager.shared
+        let savedBatch = manager.runSyncBatch
+        let savedPending = manager.countPendingUploads
+        let savedSweep = manager.afterBatchSweep
+        defer {
+            manager.runSyncBatch = savedBatch
+            manager.countPendingUploads = savedPending
+            manager.afterBatchSweep = savedSweep
+        }
+
+        let batchCount = LockedCounter()
+        let calls = SyncCallRecorder()
+        manager.countPendingUploads = { 3 }
+        manager.runSyncBatch = { _, _ in
+            let n = batchCount.next()
+            calls.record("batch(\(n))")
+            // Batch 1 is the one the core skipped on a leftover flag.
+            return .success(uploaded: n == 2 ? 3 : 0, eventsSent: 0)
+        }
+        manager.afterBatchSweep = {}
+
+        let finished = expectation(description: "drain uploaded after the skipped batch")
+        manager.triggerImmediateSync(isOnCellular: false) { uploaded in
+            XCTAssertTrue(uploaded)
+            finished.fulfill()
+        }
+        waitForRunningTime(for: [finished], timeout: 15.0)
+
+        XCTAssertEqual(calls.calls, ["batch(1)", "batch(2)", "batch(3)"])
+    }
+
     func testForegroundDrainEndsBackgroundTaskOnExpiration() {
         let manager = BackgroundSyncManager.shared
         let savedBatch = manager.runSyncBatch

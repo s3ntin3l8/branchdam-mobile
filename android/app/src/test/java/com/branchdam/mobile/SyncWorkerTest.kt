@@ -287,7 +287,7 @@ class SyncWorkerDrainLoopTest {
             SyncBatchOutcome.Success(uploaded = 0, eventsSent = 0)
         }
         assertEquals(androidx.work.ListenableWorker.Result.success(), buildWorker().doWork())
-        assertEquals(1, zeroCalls)
+        assertEquals("one recheck, then the loop ends", 2, zeroCalls)
 
         var authCalls = 0
         SyncWorker.syncBatchFn = { _, _ ->
@@ -302,6 +302,44 @@ class SyncWorkerDrainLoopTest {
         assertEquals(androidx.work.ListenableWorker.Result.failure(), authResult)
         assertEquals(2, authCalls)
         assertTrue(prefs.getLong(BranchDamKeys.SYNC_AUTH_FAILED_AT, 0L) > 0L)
+    }
+
+    @Test
+    fun testLeftoverCancelFlagDoesNotEndTheRunBeforeTheQueueUploads() = kotlinx.coroutines.runBlocking {
+        var leftoverFlag = true
+        var pending = 3L
+        var failAfterFlag = false
+        var calls = 0
+        SyncWorker.pendingCountFn = { pending }
+        SyncWorker.syncBatchFn = { _, _ ->
+            calls++
+            when {
+                // The core consumes the flag and reports an empty success.
+                leftoverFlag -> {
+                    leftoverFlag = false
+                    SyncBatchOutcome.Success(uploaded = 0, eventsSent = 0)
+                }
+                failAfterFlag -> SyncBatchOutcome.Failed("NETWORK_ERROR", "branchdam: NETWORK_ERROR: down")
+                else -> {
+                    val uploaded = pending.toInt()
+                    pending = 0L
+                    SyncBatchOutcome.Success(uploaded = uploaded, eventsSent = 0)
+                }
+            }
+        }
+
+        assertEquals(androidx.work.ListenableWorker.Result.success(), buildWorker().doWork())
+        assertEquals(0L, pending)
+
+        // The batch after the skipped one decides what is recorded.
+        prefs.edit().putLong(BranchDamKeys.LAST_SYNC_TIME, 12_345L).commit()
+        leftoverFlag = true
+        failAfterFlag = true
+        pending = 3L
+        calls = 0
+        assertEquals(androidx.work.ListenableWorker.Result.retry(), buildWorker().doWork())
+        assertEquals(2, calls)
+        assertEquals(12_345L, prefs.getLong(BranchDamKeys.LAST_SYNC_TIME, 0L))
     }
 
     @Test
