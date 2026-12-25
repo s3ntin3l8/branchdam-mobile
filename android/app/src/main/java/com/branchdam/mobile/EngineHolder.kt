@@ -1317,7 +1317,10 @@ object CoreErrorCodes {
     /** No usable answer from the server: unreachable, or a non-2xx status. */
     const val NETWORK_ERROR = "NETWORK_ERROR"
 
-    /** The batch was cancelled (SetCancelFlag) or ran out of time. */
+    /**
+     * A sync batch ran out of time, or a server download or listing was
+     * cancelled. A batch stopped by SetCancelFlag is a success, not this.
+     */
     const val CONTEXT_CANCELED = "CONTEXT_CANCELED"
 
     /** The path is one the server keeps for itself: retrying cannot help. */

@@ -93,7 +93,12 @@ class SyncWorker(
                         totalEventsSent += outcome.eventsSent
                         val progress = outcome.uploaded + outcome.eventsSent
                         madeProgressInLastBatch = progress > 0
+                        // A cancel flag left over from an earlier run makes
+                        // the first batch upload nothing and still succeed.
+                        // That batch consumed the flag, so one more runs
+                        // normally before the run counts as a success.
                         if (progress == 0) {
+                            if (batchesRun == 1 && pendingCountFn() > 0) continue
                             break
                         }
                     }
@@ -227,11 +232,11 @@ class SyncWorker(
          * terminal (the credentials won't fix themselves), as are
          * ACCOUNT_DISABLED (only an admin can lift it) and PATH_RESERVED
          * and PATH_CONFLICT (the core has already failed that item for
-         * good). A cancelled
-         * batch (CONTEXT_CANCELED: the run was stopped, or the cancel
-         * flag outlived the run that set it) didn't fail on its own, so it
-         * gets one attempt beyond the transient-failure budget; other
-         * failures retry until [maxAttempts].
+         * good). A batch that ran out of time (CONTEXT_CANCELED) didn't
+         * fail on its own, so it gets one attempt beyond the
+         * transient-failure budget; other failures retry until
+         * [maxAttempts]. A batch stopped by the cancel flag is a
+         * [SyncBatchOutcome.Success], not a failure.
          */
         internal fun decide(outcome: SyncBatchOutcome, runAttemptCount: Int, maxAttempts: Int): Decision =
             when (outcome) {
