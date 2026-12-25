@@ -27,6 +27,12 @@ CREATE TABLE IF NOT EXISTS upload_queue (
 CREATE INDEX IF NOT EXISTS idx_upload_queue_status_retry
 ON upload_queue(status, last_attempt_unix);
 
+-- Not UNIQUE: several rows can carry the same hash. TelemetryStats looks up
+-- uploads by hash once per backed-up item without a recorded size (every item
+-- on iOS), which is quadratic without this index.
+CREATE INDEX IF NOT EXISTS idx_upload_queue_blake3_hash
+ON upload_queue(blake3_hash);
+
 CREATE TABLE IF NOT EXISTS event_queue (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     event_uuid          TEXT    NOT NULL UNIQUE,
