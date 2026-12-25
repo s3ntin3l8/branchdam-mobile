@@ -18,6 +18,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.CancellationException
 
@@ -255,9 +256,80 @@ object UploadStaging {
         }
     }
 
+    /** A copy was refused because it would break the [MIN_FREE_SPACE_BYTES] floor. */
+    internal class InsufficientSpaceException(message: String) : IOException(message)
+
+    /** Pure decision: whether a copy of [itemSizeBytes] leaves [MIN_FREE_SPACE_BYTES] free. */
+    internal fun fitsAboveFreeSpaceFloor(itemSizeBytes: Long, usableSpaceBytes: Long): Boolean =
+        usableSpaceBytes - itemSizeBytes.coerceAtLeast(0L) >= MIN_FREE_SPACE_BYTES
+
+    private val spaceLock = Any()
+
+    /** Bytes the running copies have claimed and not yet written. Guarded by [spaceLock]. */
+    private var unwrittenBytes = 0L
+
+    /**
+     * The free space one copy (a [stage] call or a card file) has claimed.
+     * Concurrent copies would otherwise each pass the floor check and break
+     * it together. The claim starts at the declared size, which a provider
+     * may report as 0 or too small, so [reserve] checks the floor again
+     * before every chunk; [written] hands bytes back once they are on disk,
+     * where the usable space already accounts for them.
+     */
+    internal class SpaceClaim(private var remaining: Long, private val usableSpaceBytes: () -> Long) {
+        /** Throws [InsufficientSpaceException] if writing [bytes] would break the floor. */
+        fun reserve(bytes: Long) = synchronized(spaceLock) {
+            val extra = (bytes - remaining).coerceAtLeast(0L)
+            val usable = usableSpaceBytes() - unwrittenBytes
+            if (!fitsAboveFreeSpaceFloor(extra, usable)) {
+                throw InsufficientSpaceException("not enough free space to keep copying ($usable unclaimed)")
+            }
+            remaining += extra
+            unwrittenBytes += extra
+        }
+
+        fun written(bytes: Long) = synchronized(spaceLock) {
+            val counted = bytes.coerceAtMost(remaining)
+            remaining -= counted
+            unwrittenBytes -= counted
+        }
+
+        fun release() = written(Long.MAX_VALUE)
+    }
+
+    /**
+     * Claims [itemSizeBytes] for a copy, or throws [InsufficientSpaceException].
+     * The caller must [SpaceClaim.release] it when the copy ends.
+     */
+    internal fun claimSpace(itemSizeBytes: Long, usableSpaceBytes: () -> Long): SpaceClaim =
+        synchronized(spaceLock) {
+            val size = itemSizeBytes.coerceAtLeast(0L)
+            val usable = usableSpaceBytes() - unwrittenBytes
+            if (!fitsAboveFreeSpaceFloor(size, usable)) {
+                throw InsufficientSpaceException("not enough free space to stage $size bytes ($usable usable)")
+            }
+            unwrittenBytes += size
+            SpaceClaim(size, usableSpaceBytes)
+        }
+
+    /** Copies [input] to [output], keeping the floor for every chunk. Returns the bytes copied. */
+    internal fun copyWithinFloor(input: InputStream, output: OutputStream, claim: SpaceClaim): Long {
+        val buffer = ByteArray(COPY_BUFFER)
+        var copied = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) return copied
+            claim.reserve(read.toLong())
+            output.write(buffer, 0, read)
+            claim.written(read.toLong())
+            copied += read
+        }
+    }
+
     internal fun isOutOfSpaceError(error: Throwable): Boolean {
         var current: Throwable? = error
         while (current != null) {
+            if (current is InsufficientSpaceException) return true
             if ((current as? android.system.ErrnoException)?.errno == android.system.OsConstants.ENOSPC) {
                 return true
             }
@@ -331,14 +403,18 @@ object UploadStaging {
      * readable there, at the cost of redacted location -- so the fallback
      * is reported as a non-original copy (#303).
      */
-    fun pathForUpload(context: Context, item: MediaItem): UploadPath? {
+    fun pathForUpload(
+        context: Context,
+        item: MediaItem,
+        usableSpaceProvider: (Context) -> Long = ::usableStagingSpaceBytes,
+    ): UploadPath? {
         val source = chooseUploadSource(Build.VERSION.SDK_INT, hasMediaLocationPermission(context))
         if (source == UploadSource.DATA_PATH) return legacyDataPath(item.filePath)
 
         val requireOriginal = source == UploadSource.STAGE_ORIGINAL
         var stageFailure: Throwable? = null
         val staged = try {
-            stage(context, item, requireOriginal = requireOriginal)
+            stage(context, item, requireOriginal = requireOriginal, usableSpaceProvider = usableSpaceProvider)
         } catch (e: Exception) {
             stageFailure = e
             Log.w(TAG, "staging ${item.contentUri} failed", e)
@@ -349,7 +425,7 @@ object UploadStaging {
         }
         if (stageFailure != null && (
                 isOutOfSpaceError(stageFailure) ||
-                    (item.sizeBytes > 0L && usableStagingSpaceBytes(context) < item.sizeBytes)
+                    (item.sizeBytes > 0L && usableSpaceProvider(context) < item.sizeBytes)
                 )
         ) {
             Log.w(TAG, "skipping redacted DATA fallback for ${item.contentUri}: insufficient space")
@@ -598,6 +674,7 @@ object UploadStaging {
                 item = item,
                 requireOriginal = true,
                 allowRedactedFallback = false,
+                usableSpaceProvider = usableSpaceProvider,
                 openOriginal = openOriginal,
             )
         } catch (e: Exception) {
@@ -624,12 +701,17 @@ object UploadStaging {
      *
      * [openOriginal] opens the unredacted original and is a seam for the
      * tests; it throws when the platform refuses the original.
+     *
+     * Throws [InsufficientSpaceException] when the copy would leave less
+     * than [MIN_FREE_SPACE_BYTES] free: before reading anything for the
+     * declared size, or mid-copy when the item is larger than declared.
      */
     internal fun stage(
         context: Context,
         item: MediaItem,
         requireOriginal: Boolean,
         allowRedactedFallback: Boolean = true,
+        usableSpaceProvider: (Context) -> Long = ::usableStagingSpaceBytes,
         openOriginal: (Uri) -> InputStream? = { uri ->
             val readUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 MediaStore.setRequireOriginal(uri)
@@ -641,6 +723,23 @@ object UploadStaging {
     ): StagedFile? {
         val dir = stagingDir(context)
         if (!dir.exists() && !dir.mkdirs()) throw IOException("cannot create $dir")
+        val claim = claimSpace(item.sizeBytes) { usableSpaceProvider(context) }
+        try {
+            return copyToStage(context, item, dir, claim, requireOriginal, allowRedactedFallback, openOriginal)
+        } finally {
+            claim.release()
+        }
+    }
+
+    private fun copyToStage(
+        context: Context,
+        item: MediaItem,
+        dir: File,
+        claim: SpaceClaim,
+        requireOriginal: Boolean,
+        allowRedactedFallback: Boolean,
+        openOriginal: (Uri) -> InputStream?,
+    ): StagedFile? {
         val target = File(dir, stagedFileName(item))
         val part = uniquePartFileOf(target)
 
@@ -672,7 +771,7 @@ object UploadStaging {
         try {
             input.use { src ->
                 FileOutputStream(part).use { out ->
-                    src.copyTo(out, COPY_BUFFER)
+                    copyWithinFloor(src, out, claim)
                     out.fd.sync()
                 }
             }

@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.branchdam.mobile.R
 import com.branchdam.mobile.otg.OtgIngestFileError
 import com.branchdam.mobile.otg.OtgIngestProgress
+import com.branchdam.mobile.otg.OtgMediaCandidate
 import com.branchdam.mobile.otg.OtgOtherFiles
 import com.branchdam.mobile.otg.OtgScanResult
 import com.branchdam.mobile.otg.OtgState
@@ -26,6 +27,8 @@ import com.branchdam.mobile.ui.components.quantityStringResource
 @Composable
 fun OtgImportConfirmationDialog(
     scanResult: OtgScanResult,
+    freeBytes: Long,
+    fitsOnPhone: Boolean,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -49,12 +52,23 @@ fun OtgImportConfirmationDialog(
             }
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 Text(
                     text = quantityStringResource(R.plurals.otg_found_items, scanResult.totalCount, scanResult.totalCount, scanResult.formattedTotalSize),
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Medium
                 )
+                Text(
+                    text = stringResource(R.string.otg_free_space, OtgMediaCandidate.formatBytes(freeBytes)),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                if (!fitsOnPhone) {
+                    Text(
+                        text = stringResource(R.string.otg_not_enough_space),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
                 Spacer(Modifier.height(12.dp))
 
                 Card(
@@ -183,17 +197,19 @@ fun OtgIngestCompletedDialog(
     onDismiss: () -> Unit,
     fileErrors: List<OtgIngestFileError> = emptyList(),
     otherFiles: OtgOtherFiles = OtgOtherFiles(),
+    notImportedForSpace: Int = 0,
     modifier: Modifier = Modifier
 ) {
+    val clean = fileErrors.isEmpty() && notImportedForSpace == 0
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = modifier,
         title = {
             Text(
-                text = stringResource(if (fileErrors.isEmpty()) R.string.otg_complete_title else R.string.otg_complete_with_errors_title),
+                text = stringResource(if (clean) R.string.otg_complete_title else R.string.otg_complete_with_errors_title),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
-                color = if (fileErrors.isEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
+                color = if (clean) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
             )
         },
         text = {
@@ -202,6 +218,14 @@ fun OtgIngestCompletedDialog(
                     text = quantityStringResource(R.plurals.otg_staged_items, importedCount, importedCount, com.branchdam.mobile.otg.OtgMediaCandidate.formatBytes(totalBytes)),
                     style = MaterialTheme.typography.bodyLarge
                 )
+                if (notImportedForSpace > 0) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = quantityStringResource(R.plurals.otg_stopped_low_space, notImportedForSpace, notImportedForSpace),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
                 OtherFilesNotice(otherFiles)
                 if (fileErrors.isNotEmpty()) {
                     Spacer(Modifier.height(16.dp))

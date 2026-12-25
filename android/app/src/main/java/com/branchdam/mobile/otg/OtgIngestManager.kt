@@ -63,13 +63,23 @@ sealed class OtgState {
      * pick the card's folder through the Storage Access Framework.
      */
     data class NeedsCardAccess(val deviceLabel: String) : OtgState()
-    data class AwaitingConfirmation(val scanResult: OtgScanResult) : OtgState()
+    data class AwaitingConfirmation(
+        val scanResult: OtgScanResult,
+        /** Free space on the phone when the card was scanned. */
+        val freeBytes: Long,
+    ) : OtgState() {
+        /** Whether the whole card fits above the free-space floor. */
+        val fitsOnPhone: Boolean
+            get() = UploadStaging.fitsAboveFreeSpaceFloor(scanResult.totalSizeBytes, freeBytes)
+    }
     data class Ingesting(val progress: OtgIngestProgress) : OtgState()
     data class Completed(
         val importedCount: Int,
         val totalBytes: Long,
         val fileErrors: List<OtgIngestFileError> = emptyList(),
         val otherFiles: OtgOtherFiles = OtgOtherFiles(),
+        /** Files not tried because the import stopped at the free-space floor. */
+        val notImportedForSpace: Int = 0,
     ) : OtgState()
 
     /**
@@ -186,6 +196,10 @@ class OtgIngestManager(
     private val onInterruptionDismissed: () -> Unit = {},
     /** Starts an upload run for what an import has queued. */
     private val syncTrigger: () -> Unit = {},
+    /** Usable bytes on the filesystem that holds the given staging directory. */
+    private val freeSpaceProvider: (File) -> Long = { dir ->
+        generateSequence(dir.absoluteFile) { it.parentFile }.firstOrNull { it.exists() }?.usableSpace ?: 0L
+    },
 ) {
     private val _state = MutableStateFlow<OtgState>(OtgState.Idle)
     val state: StateFlow<OtgState> = _state.asStateFlow()
@@ -240,7 +254,7 @@ class OtgIngestManager(
                 OtgCardScanner.scanDirectory(directory, deviceLabel)
             }
             if (result.candidates.isNotEmpty()) {
-                publishIfCurrent(thisRun, OtgState.AwaitingConfirmation(result))
+                publishIfCurrent(thisRun, awaitingConfirmation(result))
             } else {
                 publishIfCurrent(thisRun, OtgState.Idle)
             }
@@ -287,7 +301,7 @@ class OtgIngestManager(
             publishIfCurrent(
                 thisRun,
                 if (result.candidates.isNotEmpty()) {
-                    OtgState.AwaitingConfirmation(result)
+                    awaitingConfirmation(result)
                 } else {
                     val empty = text(R.string.otg_error_no_media_in_folder, NO_MEDIA_IN_FOLDER)
                     val notice = context?.let { result.otherFiles.notice(it.resources) }
@@ -305,6 +319,9 @@ class OtgIngestManager(
      * [OtgState.Completed.fileErrors]; the rest of the card still imports.
      * A sync is started after the first queued file, and again when the
      * run ends, however it ends, if anything was queued.
+     * The run stops at the first file that would leave less than
+     * [UploadStaging.MIN_FREE_SPACE_BYTES] free; it and the files after it
+     * are counted in [OtgState.Completed.notImportedForSpace].
      * [onFileStaged] runs after a successful enqueue.
      */
     fun confirmImport(
@@ -325,6 +342,7 @@ class OtgIngestManager(
             // Set on the IO thread: a run cancelled during the enqueue never
             // counts the file, but it is queued all the same.
             var queuedAny = false
+            var notImportedForSpace = 0
             val fileErrors = mutableListOf<OtgIngestFileError>()
 
             if (!destinationDir.exists()) {
@@ -359,6 +377,10 @@ class OtgIngestManager(
                             fileErrors += OtgIngestFileError(candidate, stageResult.message)
                             recordProgress(thisRun, importedCount, fileErrors.size)
                             continue
+                        }
+                        StageResult.OutOfSpace -> {
+                            notImportedForSpace = candidates.size - index
+                            break
                         }
                     }
                     val enqueueFailure = withContext(ioDispatcher) {
@@ -396,6 +418,7 @@ class OtgIngestManager(
                             totalBytes = importedBytes,
                             fileErrors = fileErrors,
                             otherFiles = scanResult.otherFiles,
+                            notImportedForSpace = notImportedForSpace,
                         ),
                     )
                 }
@@ -698,11 +721,13 @@ class OtgIngestManager(
         context?.getString(id, *args)
             ?: if (args.isEmpty()) fallback else String.format(Locale.ROOT, fallback, *args)
 
-    private fun defaultSessionDir(): File {
-        val root = context?.let { OtgStaging.root(it) }
-            ?: File(System.getProperty("java.io.tmpdir"), "otg_staging")
-        return OtgStaging.newSessionDir(root)
-    }
+    private fun stagingRoot(): File = context?.let { OtgStaging.root(it) }
+        ?: File(System.getProperty("java.io.tmpdir"), "otg_staging")
+
+    private fun defaultSessionDir(): File = OtgStaging.newSessionDir(stagingRoot())
+
+    private suspend fun awaitingConfirmation(result: OtgScanResult): OtgState.AwaitingConfirmation =
+        OtgState.AwaitingConfirmation(result, withContext(ioDispatcher) { freeSpaceProvider(stagingRoot()) })
 
     /**
      * Internal sealed result of [copyCandidateToStage]. Surfaces the
@@ -713,6 +738,9 @@ class OtgIngestManager(
     private sealed class StageResult {
         data class Success(val stagedFile: File) : StageResult()
         data class Failure(val message: String) : StageResult()
+
+        /** The copy would break, or has hit, the free-space limit. */
+        object OutOfSpace : StageResult()
     }
 
     /**
@@ -745,6 +773,13 @@ class OtgIngestManager(
                 text(R.string.otg_error_unsafe_path, UNSAFE_PATH, candidate.relativePath),
             )
         val partFile = OtgStaging.partFileFor(targetFile)
+        // Shared with the gallery and automatic-import staging, which may be copying now.
+        val claim = try {
+            UploadStaging.claimSpace(candidate.sizeBytes) { freeSpaceProvider(stageDir) }
+        } catch (e: UploadStaging.InsufficientSpaceException) {
+            Log.w(TAG, "no room for ${candidate.fileName}", e)
+            return StageResult.OutOfSpace
+        }
         targetFile.parentFile?.mkdirs()
 
         try {
@@ -761,7 +796,7 @@ class OtgIngestManager(
             // mid-copy never leaves a truncated file under the final name.
             val copiedBytes = input.use { stream ->
                 FileOutputStream(partFile).use { output ->
-                    val n = stream.copyTo(output, COPY_BUFFER)
+                    val n = UploadStaging.copyWithinFloor(stream, output, claim)
                     output.fd.sync()
                     n
                 }
@@ -833,15 +868,18 @@ class OtgIngestManager(
         } catch (e: Exception) {
             partFile.delete()
             targetFile.delete()
+            // Something else filled the phone while this file was copying.
+            if (UploadStaging.isOutOfSpaceError(e)) return StageResult.OutOfSpace
             return StageResult.Failure(
                 text(R.string.otg_error_copy_failed, COPY_FAILED, e.message ?: e.javaClass.simpleName),
             )
+        } finally {
+            claim.release()
         }
     }
 
     companion object {
         private const val TAG = "OtgIngestManager"
-        private const val COPY_BUFFER = 64 * 1024
 
         // English text of the R.string.otg_error_* resources, for a
         // manager without a Context. OtgIngestManagerFallbackTest checks
