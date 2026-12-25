@@ -139,6 +139,10 @@ public enum BranchDamKeys: String {
     /// `SyncStatusViewModel`.
     case cameraRollUpdateRetries = "branchdam_photokit_update_retries"
 
+    /// Removed asset IDs still watched for a restore from "Recently
+    /// Deleted", with their removal time. iOS only.
+    case cameraRollRemovedAssets = "branchdam_photokit_removed_assets"
+
     /// User-selected color-scheme mode. Stored as "system", "light", or
     /// "dark" to match the Android `ThemeMode` enum name convention so a
     /// cross-platform inspection tool can target one key string.

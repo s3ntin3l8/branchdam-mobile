@@ -841,3 +841,95 @@ func TestSyncEvents_DeleteKeepsNodeAfterRevertedOffload(t *testing.T) {
 		t.Errorf("server saw %d requests, want 0", len(reqs))
 	}
 }
+
+func restore(t *testing.T, eng *Engine, localID string) {
+	t.Helper()
+	if err := eng.MarkMediaRestored(localID); err != nil {
+		t.Fatalf("MarkMediaRestored(%q): %v", localID, err)
+	}
+}
+
+// A restored item uses the server copy again, so deleting its identical copy
+// sends nothing.
+func TestSyncEvents_DeleteKeepsNodeForRestoredCopy(t *testing.T) {
+	eng, q, srv := newEventTestEngine(t)
+	recordMedia(t, q, "L1", parentNodeUUID)
+	recordMedia(t, q, "L2", parentNodeUUID)
+	enqueueDelete(t, q, "L1")
+	syncEvents(t, eng, 10)
+
+	restore(t, eng, "L1")
+	id := enqueueDelete(t, q, "L2")
+	syncEvents(t, eng, 10)
+	if got := eventRow(t, q, id).Status; got != queue.EventSkipped || len(srv.sent()) != 0 {
+		t.Fatalf("status = %s, sent = %d, want SKIPPED and nothing sent", got, len(srv.sent()))
+	}
+}
+
+func TestSyncEvents_RestoreDropsUnsentDelete(t *testing.T) {
+	eng, q, srv := newEventTestEngine(t)
+	recordMedia(t, q, "L1", parentNodeUUID)
+	recordMedia(t, q, "L2", childNodeUUID)
+	pending := enqueueDelete(t, q, "L1")
+	failed := enqueueDelete(t, q, "L1")
+	if err := q.MarkEventTerminal(failed, queue.EventFailed, "rejected"); err != nil {
+		t.Fatalf("MarkEventTerminal: %v", err)
+	}
+	other := enqueueDelete(t, q, "L2")
+	// A payload that is not JSON must not stop the restore.
+	enqueueRaw(t, q, EventNodeDeleted, "not json")
+
+	// Shells and older queued events may spell the ID with or without ph://.
+	restore(t, eng, "ph://L1")
+	for _, id := range []int64{pending, failed} {
+		if _, err := q.GetEvent(id); err == nil {
+			t.Errorf("event %d is still queued", id)
+		}
+	}
+	syncEvents(t, eng, 10)
+	if n := len(srv.sent()); n != 1 || eventRow(t, q, other).Status != queue.EventSent {
+		t.Fatalf("sent = %d, want only the other item's delete", n)
+	}
+}
+
+// Older shells queued deletes under the server node UUID; restoring the item
+// drops those too.
+func TestSyncEvents_RestoreDropsUnsentNodeUUIDDelete(t *testing.T) {
+	eng, q, srv := newEventTestEngine(t)
+	recordMedia(t, q, "L1", parentNodeUUID)
+	id := enqueueRaw(t, q, EventNodeDeleted, `{"localId":"`+parentNodeUUID+`"}`)
+
+	restore(t, eng, "L1")
+	if _, err := q.GetEvent(id); err == nil {
+		t.Errorf("event %d is still queued", id)
+	}
+	syncEvents(t, eng, 10)
+	if n := len(srv.sent()); n != 0 {
+		t.Errorf("server saw %d requests, want 0", n)
+	}
+}
+
+// A sync that claimed the event before the restore must neither send it nor
+// mark the item gone.
+func TestSyncEvents_RestoreAfterClaimSendsNothing(t *testing.T) {
+	eng, q, _ := newEventTestEngine(t)
+	recordMedia(t, q, "L1", parentNodeUUID)
+	recordMedia(t, q, "L2", parentNodeUUID)
+	enqueueDelete(t, q, "L2")
+	syncEvents(t, eng, 10)
+	recordMedia(t, q, "L2", parentNodeUUID)
+	enqueueDelete(t, q, "L1")
+	claimed, err := q.ClaimPendingEvents(10, 0, DefaultMaxRetries)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("ClaimPendingEvents = %d, %v", len(claimed), err)
+	}
+
+	restore(t, eng, "L1")
+	if plan := eng.planEvent(claimed[0]); plan.action != actionSkip {
+		t.Fatalf("action = %v (%s), want skip", plan.action, plan.reason)
+	}
+	shared, err := q.HasOtherLiveMediaOnNode("L2", parentNodeUUID)
+	if err != nil || !shared {
+		t.Fatalf("HasOtherLiveMediaOnNode = %v, %v, want L1 to count", shared, err)
+	}
+}

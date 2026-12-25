@@ -178,15 +178,24 @@ func (q *Queue) IsNodeOffloaded(nodeUUID string) (bool, error) {
 	return exists == 1, nil
 }
 
-// SetMediaLocalDeleted records that localID's delete event has been acted on.
-// Enqueueing the item again (RecordLocalMediaWithBaseline) or reverting its
-// offload flag (SetMediaOffloaded false) clears it.
-func (q *Queue) SetMediaLocalDeleted(localID string) error {
+// SetMediaLocalDeleted records that localID's delete event eventID has been
+// acted on. It records nothing and returns false when the event is gone,
+// because the item was restored after the event was claimed. Enqueueing the
+// item again (RecordLocalMediaWithBaseline), reverting its offload flag
+// (SetMediaOffloaded false) or restoring it (MarkMediaRestored) clears it.
+func (q *Queue) SetMediaLocalDeleted(localID string, eventID int64) (bool, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
+	var exists int
+	if err := q.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM event_queue WHERE id = ?)`, eventID).Scan(&exists); err != nil {
+		return false, err
+	}
+	if exists == 0 {
+		return false, nil
+	}
 	_, err := q.db.Exec(`UPDATE local_media_state SET local_deleted = 1, updated_at_unix = ? WHERE local_id = ?`, nowUnix(), localID)
-	return err
+	return err == nil, err
 }
 
 // HasOtherLiveMediaOnNode reports whether an item other than localID still

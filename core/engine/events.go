@@ -288,8 +288,12 @@ func (e *Engine) planEdgeAttached(evt *queue.EventItem) dispatchPlan {
 func (e *Engine) planNodeDeleted(evt *queue.EventItem) dispatchPlan {
 	plan, localID := e.decideNodeDeleted(evt)
 	if localID != "" && (plan.action == actionSend || plan.action == actionSkip) {
-		if err := e.q.SetMediaLocalDeleted(localID); err != nil {
+		queued, err := e.q.SetMediaLocalDeleted(localID, evt.ID)
+		if err != nil {
 			return planf(actionRetry, "record delete of %q: %v", localID, err)
+		}
+		if !queued {
+			return planf(actionSkip, "delete not sent: %q was restored", localID)
 		}
 	}
 	return plan
@@ -355,6 +359,12 @@ func (e *Engine) decideNodeDeleted(evt *queue.EventItem) (dispatchPlan, string) 
 		return planf(actionFail, "encode delete event: %v", err), m.localID
 	}
 	return sendPlan(string(b)), m.localID
+}
+
+// MarkMediaRestored records that a deleted item is back on the phone and
+// drops its unsent delete events.
+func (e *Engine) MarkMediaRestored(localID string) error {
+	return e.q.MarkMediaRestored(EventNodeDeleted, localIDCandidates(localID))
 }
 
 func (e *Engine) deferralExpired(evt *queue.EventItem) bool {

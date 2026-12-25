@@ -164,6 +164,44 @@ extension CameraRollCursorStore {
     }
 }
 
+/// Assets whose removal was recorded, kept while they can still come back
+/// from "Recently Deleted". Persisted as asset ID -> removal time.
+extension CameraRollCursorStore {
+    /// "Recently Deleted" keeps an asset for up to 40 days.
+    static let removedAssetLifetime: TimeInterval = 60 * 24 * 3600
+
+    public var removedAssetIDs: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return removedAssetsLocked().keys.sorted()
+    }
+
+    public func addRemovedAssets(_ ids: [String]) {
+        lock.lock()
+        defer { lock.unlock() }
+        var removed = removedAssetsLocked()
+        let time = now().timeIntervalSince1970
+        for id in ids { removed[id] = time }
+        defaults.set(removed, forKey: BranchDamKeys.cameraRollRemovedAssets.rawValue)
+    }
+
+    public func forgetRemovedAssets(_ ids: [String]) {
+        lock.lock()
+        defer { lock.unlock() }
+        var removed = removedAssetsLocked()
+        for id in ids { removed[id] = nil }
+        defaults.set(removed, forKey: BranchDamKeys.cameraRollRemovedAssets.rawValue)
+    }
+
+    /// lock held. Expired entries are left out.
+    private func removedAssetsLocked() -> [String: Double] {
+        let key = BranchDamKeys.cameraRollRemovedAssets.rawValue
+        let stored = defaults.dictionary(forKey: key) as? [String: Double] ?? [:]
+        let oldest = now().timeIntervalSince1970 - Self.removedAssetLifetime
+        return stored.filter { $0.value >= oldest }
+    }
+}
+
 /// Records what one camera-roll scan found, in the only safe order: each
 /// asset's intent (a pending_import row, or for auto-import an upload
 /// row) is persisted before the scan position moves past it.

@@ -164,6 +164,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         queuedStatuses = BranchDamCoreBridge.shared.loadAllMediaStatuses()
         // After the new assets, whichever way they are found.
         defer { scheduleUpdateRetries() }
+        // Runs before the retries, after this scan's removals are recorded.
+        defer { recordRestorations(statuses: queuedStatuses) }
 
         let includeHidden = PhotoKitAssetFetch.includesHiddenPhotos()
         if let token = loadToken() {
@@ -515,6 +517,9 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
                 guard let status = bridge.loadMediaStatus(localID: id) else { return false }
                 if status != "OFFLOADED" { removed.append(id) }
             }
+            // Before the deletes: one already queued must be undone if
+            // the asset comes back, even when a later one fails.
+            cursor.addRemovedAssets(removed)
             var recorded = true
             processRemovals(removed, statuses: statuses) { id in
                 if recorded { recorded = !bridge.enqueueDeleteEvent(localID: id).isEmpty }
@@ -523,6 +528,42 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             if recorded { cursor.removeUpdateRetries(localIdentifiers) }
             return recorded
         }
+    }
+
+    /// Reports removed assets that are in the library again (restored from
+    /// "Recently Deleted"), with their companions and historical edits. An
+    /// asset stays listed until all of its IDs are recorded.
+    func recordRestorations(
+        statuses: [String: String]?,
+        present: ([String]) -> [String] = PhotoKitObserver.presentAssetIDs,
+        markRestored: (String) -> Bool = { BranchDamCoreBridge.shared.markMediaRestored(localID: $0) }
+    ) {
+        let removed = cursor.removedAssetIDs
+        // Without the statuses the historical edit IDs are unknown.
+        guard !removed.isEmpty, let statuses else { return }
+        for id in present(removed) {
+            let versionPrefix = AssetResourcePlan.editVersionPrefix(assetID: id)
+            let ids = [
+                id,
+                AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id),
+                AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: id),
+                AppleCameraRollImportNotifier.editLocalID(stillLocalID: id)
+            ] + statuses.keys.filter { $0.hasPrefix(versionPrefix) }.sorted()
+            if ids.map(markRestored).allSatisfy({ $0 }) {
+                cursor.forgetRemovedAssets([id])
+            }
+        }
+    }
+
+    /// Which of [ids] the library shows. Assets in "Recently Deleted" are
+    /// not fetched.
+    static func presentAssetIDs(_ ids: [String]) -> [String] {
+        let fetch = PHAsset.fetchAssets(
+            withLocalIdentifiers: ids, options: PhotoKitAssetFetch.options(for: .lookupOrTracking)
+        )
+        var present = [String]()
+        fetch.enumerateObjects { asset, _, _ in present.append(asset.localIdentifier) }
+        return present
     }
 
     private func removalIDs(_ localIdentifiers: [String], statuses: [String: String]?) -> [String] {
