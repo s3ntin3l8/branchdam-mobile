@@ -11,6 +11,7 @@
 		F1000011 /* CoreModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2000011 /* CoreModels.swift */; };
 		F1000004 /* ServerCollection+Gallery.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2000004 /* ServerCollection+Gallery.swift */; };
 		F1000003 /* GalleryViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2000003 /* GalleryViewModel.swift */; };
+		A6201001 /* GalleryDetailViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6202001 /* GalleryDetailViewModel.swift */; };
 		F1000002 /* GalleryFilterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2000002 /* GalleryFilterSheet.swift */; };
 		F1000005 /* GalleryDateScrubber.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2000005 /* GalleryDateScrubber.swift */; };
 		F1000001 /* AssetThumbnailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2000001 /* AssetThumbnailView.swift */; };
@@ -22,6 +23,7 @@
 		B1000002 /* VisualLineageComparisonView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000002 /* VisualLineageComparisonView.swift */; };
 		A9461001 /* LineageMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9462001 /* LineageMedia.swift */; };
 		B1000101 /* GalleryViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000101 /* GalleryViewModelTests.swift */; };
+		A6201002 /* GalleryDetailViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6202002 /* GalleryDetailViewModelTests.swift */; };
 		E3000001 /* ServerGalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4000001 /* ServerGalleryView.swift */; };
 		E3000002 /* ServerGalleryDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4000002 /* ServerGalleryDetailView.swift */; };
 		E1000001 /* ServerGalleryViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2000001 /* ServerGalleryViewModel.swift */; };
@@ -128,6 +130,7 @@
 		F2000011 /* CoreModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreModels.swift; sourceTree = "<group>"; };
 		F2000004 /* ServerCollection+Gallery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ServerCollection+Gallery.swift"; sourceTree = "<group>"; };
 		F2000003 /* GalleryViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryViewModel.swift; sourceTree = "<group>"; };
+		A6202001 /* GalleryDetailViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryDetailViewModel.swift; sourceTree = "<group>"; };
 		F2000002 /* GalleryFilterSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryFilterSheet.swift; sourceTree = "<group>"; };
 		F2000005 /* GalleryDateScrubber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryDateScrubber.swift; sourceTree = "<group>"; };
 		F2000001 /* AssetThumbnailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssetThumbnailView.swift; sourceTree = "<group>"; };
@@ -144,6 +147,7 @@
 		E4000003 /* ServerGalleryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerGalleryTests.swift; sourceTree = "<group>"; };
 		E2000002 /* ServerGalleryViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerGalleryViewModelTests.swift; sourceTree = "<group>"; };
 		B2000101 /* GalleryViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryViewModelTests.swift; sourceTree = "<group>"; };
+		A6202002 /* GalleryDetailViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryDetailViewModelTests.swift; sourceTree = "<group>"; };
 		11ADCA403051CD3A00D4BB7D /* GalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryView.swift; sourceTree = "<group>"; };
 		11ADCA423051CD4700D4BB7D /* SyncStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncStatusView.swift; sourceTree = "<group>"; };
 		11ADCA983051CD4700D4BB7D /* PairingPromptCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingPromptCard.swift; sourceTree = "<group>"; };
@@ -330,6 +334,7 @@
 			children = (
 				F2000004 /* ServerCollection+Gallery.swift */,
 				F2000003 /* GalleryViewModel.swift */,
+				A6202001 /* GalleryDetailViewModel.swift */,
 				F2000002 /* GalleryFilterSheet.swift */,
 				F2000005 /* GalleryDateScrubber.swift */,
 				F2000001 /* AssetThumbnailView.swift */,
@@ -395,6 +400,7 @@
 				A2000117 /* RunningTimeWait.swift */,
 				A2000118 /* RunningTimeWaitTests.swift */,
 				B2000101 /* GalleryViewModelTests.swift */,
+				A6202002 /* GalleryDetailViewModelTests.swift */,
 				E2000002 /* ServerGalleryViewModelTests.swift */,
 				E4000003 /* ServerGalleryTests.swift */,
 				C2000101 /* LineageViewModelTests.swift */,
@@ -506,6 +512,7 @@
 				F1000011 /* CoreModels.swift in Sources */,
 				F1000004 /* ServerCollection+Gallery.swift in Sources */,
 				F1000003 /* GalleryViewModel.swift in Sources */,
+				A6201001 /* GalleryDetailViewModel.swift in Sources */,
 				F1000002 /* GalleryFilterSheet.swift in Sources */,
 				F1000005 /* GalleryDateScrubber.swift in Sources */,
 				F1000001 /* AssetThumbnailView.swift in Sources */,
@@ -587,6 +594,7 @@
 				A1000110 /* AppleSafeSpaceManagerEligibleTests.swift in Sources */,
 				A1000111 /* PhotoKitObserverSerialTests.swift in Sources */,
 				B1000101 /* GalleryViewModelTests.swift in Sources */,
+				A6201002 /* GalleryDetailViewModelTests.swift in Sources */,
 				E1000002 /* ServerGalleryViewModelTests.swift in Sources */,
 				E3000003 /* ServerGalleryTests.swift in Sources */,
 				C1000101 /* LineageViewModelTests.swift in Sources */,
