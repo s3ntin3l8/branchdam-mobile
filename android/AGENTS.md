@@ -32,6 +32,9 @@ Android shell (Kotlin, Jetpack Compose, WorkManager) over the gomobile-bound Go 
 - **Local IDs** are `ContentUris.withAppendedId(<collection the row came from>, id)` (Images or Video); a motion
   photo's video child is `<stillLocalId>/microvideo` (`<uri>/microvideo` for MediaStore items,
   `<uri>#<size>-<mtime>/microvideo` for OTG items). Trash, lineage, reclaim and status all join on them.
+- **MediaStore rebuild** (`InstallationGuard`): `MediaStoreQueuePruner` removes only what is keyed by
+  `content://media/` IDs from `queue.db`, so card imports still upload. A queue from another installation is deleted
+  whole. A new `queue.db` table that holds local IDs must be pruned there.
 - **Staged files must survive a restart:** the engine reopens the enqueued path at sync time, possibly after process
   death. Enqueue a real file under `noBackupFilesDir` (`UploadStaging`, `OtgStaging`), never a content URI, a
   `/proc/self/fd` path or `cacheDir`. Motion-photo videos use `UploadStaging` (#308) or, for OTG, `OtgStaging`
