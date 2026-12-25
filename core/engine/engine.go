@@ -59,9 +59,9 @@ type Engine struct {
 
 	// cancelRequested is an atomic flag that the shell's SetCancelFlag
 	// (via the branchdam FFI) sets and SyncUploads / SyncEvents read
-	// + reset at the start of each batch. In-process atomic (not a
-	// SQLite column) so a single cancel never persists across
-	// syncs — this was the critical bug Hermes flagged in B.2.2.
+	// + reset when they start. In-process atomic (not a
+	// SQLite column) so a cancel is never persisted — persisting it
+	// was the critical bug Hermes flagged in B.2.2.
 	cancelRequested atomic.Bool
 
 	// syncMu serialises SyncUploads / SyncEvents within the process, so
@@ -169,8 +169,9 @@ func (e *Engine) GetActiveUploadProgress() (*ActiveUploadProgress, error) {
 // RequestCancel sets the in-process cancel flag and aborts the upload
 // currently streaming, if any. The running SyncUploads / SyncEvents call
 // observes it, returns every row it had claimed but not finished to
-// PENDING, and returns the partial-sync counts; subsequent syncs are
-// unaffected.
+// PENDING, and returns the partial-sync counts with a nil error (unless the
+// context has also ended). The flag stays set until the next SyncUploads /
+// SyncEvents call starts; that call consumes it and does nothing.
 func (e *Engine) RequestCancel() {
 	e.cancelRequested.Store(true)
 	e.inflightMu.Lock()
@@ -710,10 +711,9 @@ func (e *Engine) SyncUploadsWithPolicy(ctx context.Context, batchSize int, polic
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
 
-	// B.2.2: capture + reset the cancel flag at the start of each
-	// SyncBatch. The flag is in-process (atomic.Bool), so a single
-	// SetCancelFlag only affects the in-flight sync. The shell can
-	// safely re-sync after a cancel without being stuck.
+	// B.2.2: capture + reset the cancel flag on entry. A flag already set
+	// (while idle, or left over from an earlier phase) makes this call a
+	// no-op; the one after it runs normally.
 	cancelled := e.cancelRequested.Swap(false)
 
 	if cancelled {
