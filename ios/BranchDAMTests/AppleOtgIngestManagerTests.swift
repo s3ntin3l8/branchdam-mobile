@@ -1,4 +1,6 @@
 import XCTest
+import os
+import UIKit
 @testable import BranchDAM
 
 /// Engine stand-in: hashes, prior hashes, enqueue refusals and upload
@@ -41,6 +43,49 @@ final class FakeOtgEngine: AppleOtgIngestEngine, @unchecked Sendable {
     func mediaStatuses() -> [String: String] { statuses }
 }
 
+final class FakeOtgSessionStore: AppleOtgSessionStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: AppleOtgImportSession?
+    private var history: [AppleOtgImportSession] = []
+
+    var saved: [AppleOtgImportSession] { lock.withLock { history } }
+    func load() -> AppleOtgImportSession? { lock.withLock { current } }
+    func save(_ session: AppleOtgImportSession) {
+        lock.withLock {
+            current = session
+            history.append(session)
+        }
+    }
+    func clear() { lock.withLock { current = nil } }
+}
+
+/// Records the sync triggers and background task calls of a manager.
+@MainActor
+final class FakeOtgHost {
+    let taskID = UIBackgroundTaskIdentifier(rawValue: 7)
+    private(set) var begunCount = 0
+    private(set) var ended: [UIBackgroundTaskIdentifier] = []
+    private var expirationHandler: (@MainActor @Sendable () -> Void)?
+    private let syncs = OSAllocatedUnfairLock<Int>(initialState: 0)
+
+    nonisolated init() {}
+
+    nonisolated var syncCount: Int { syncs.withLock { $0 } }
+    nonisolated func recordSync() { syncs.withLock { $0 += 1 } }
+    func expire() { expirationHandler?() }
+
+    var backgroundTask: AppleOtgBackgroundTask {
+        AppleOtgBackgroundTask(
+            begin: { [self] handler in
+                begunCount += 1
+                expirationHandler = handler
+                return taskID
+            },
+            end: { [self] in ended.append($0) }
+        )
+    }
+}
+
 final class AppleOtgIngestManagerTests: XCTestCase {
 
     var tempDir: URL!
@@ -78,7 +123,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
         try? FileManager.default.createDirectory(at: dcim, withIntermediateDirectories: true)
         try? Data(repeating: 0x42, count: 1024).write(to: dcim.appendingPathComponent("IMG_0001.CR3"))
 
-        let manager = AppleOtgIngestManager(engine: FakeOtgEngine(), stagingRoot: stagingRoot)
+        let manager = makeManager()
         let expectation = expectation(description: "Scan completion")
 
         let cancellable = manager.$state.sink { state in
@@ -127,7 +172,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
 
         let scanResult = AppleOtgScanResult(deviceLabel: "CANON R5", rootUrl: tempDir, candidates: [candidate1, candidate2])
 
-        let manager = AppleOtgIngestManager(engine: FakeOtgEngine(), stagingRoot: stagingRoot)
+        let manager = makeManager()
         let expectation = expectation(description: "Import completion")
 
         let cancellable = manager.$state.sink { state in
@@ -154,7 +199,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
     }
 
     @MainActor func testCancelImportResetsToIdle() {
-        let manager = AppleOtgIngestManager(engine: FakeOtgEngine(), stagingRoot: stagingRoot)
+        let manager = makeManager()
         manager.cancelImport()
         XCTAssertEqual(manager.state, .idle)
     }
@@ -191,7 +236,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
         }
 
         let scanResult = AppleOtgScanResult(deviceLabel: "CANON R5", rootUrl: tempDir, candidates: candidates)
-        let manager = AppleOtgIngestManager(engine: FakeOtgEngine(), stagingRoot: stagingRoot)
+        let manager = makeManager()
 
         final class TestStateBox: @unchecked Sendable {
             let lock = NSLock()
@@ -286,7 +331,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
     /// removes the race and the runtime stress test asserts no
     /// iteration crashes, deadlocks, or produces a torn state read.
     @MainActor func testConcurrentCancelAndStateUpdateStress() {
-        let manager = AppleOtgIngestManager(engine: FakeOtgEngine(), stagingRoot: stagingRoot)
+        let manager = makeManager()
         let iterations = 1000
         let bgQueue = DispatchQueue(label: "test.otg.stress.bg", attributes: .concurrent)
         let group = DispatchGroup()
@@ -313,6 +358,133 @@ final class AppleOtgIngestManagerTests: XCTestCase {
 
         waitForRunningTime(for: [exp], timeout: 10.0)
         XCTAssertEqual(manager.state, .idle, "Final state should be .idle after 1000 cancel iterations")
+    }
+
+    /// A manager that touches neither the real sync, the app's background
+    /// tasks, nor the app's preferences.
+    @MainActor private func makeManager(
+        engine: FakeOtgEngine = FakeOtgEngine(),
+        store: FakeOtgSessionStore = FakeOtgSessionStore(),
+        host: FakeOtgHost = FakeOtgHost()
+    ) -> AppleOtgIngestManager {
+        AppleOtgIngestManager(
+            engine: engine,
+            stagingRoot: stagingRoot,
+            sessionStore: store,
+            backgroundTask: host.backgroundTask,
+            triggerSync: { host.recordSync() }
+        )
+    }
+
+    // MARK: - Sync, background task and interrupted session
+
+    @MainActor func testImportSyncsAfterTheFirstFileAndAtTheEnd() throws {
+        let candidates = [
+            try writeCandidate("DCIM/IMG_0001.JPG"),
+            try writeCandidate("DCIM/IMG_0002.JPG"),
+        ]
+        let host = FakeOtgHost()
+        let store = FakeOtgSessionStore()
+        let manager = makeManager(store: store, host: host)
+
+        _ = try XCTUnwrap(runImport(manager, candidates, stageDirectory: stageDir))
+
+        XCTAssertEqual(host.syncCount, 2)
+        XCTAssertEqual(host.begunCount, 1)
+        XCTAssertEqual(host.ended, [host.taskID])
+        XCTAssertNil(store.load())
+        XCTAssertEqual(store.saved.last, AppleOtgImportSession(total: 2, done: 2))
+    }
+
+    @MainActor func testImportWithNothingQueuedDoesNotSyncAndEndsTheTaskOnce() throws {
+        let refused = try writeCandidate("DCIM/IMG_0001.JPG")
+        let engine = FakeOtgEngine()
+        engine.refusedFileNames = ["IMG_0001.JPG"]
+        let host = FakeOtgHost()
+        let store = FakeOtgSessionStore()
+        let manager = makeManager(engine: engine, store: store, host: host)
+
+        _ = try XCTUnwrap(runImport(manager, [refused], stageDirectory: stageDir))
+
+        XCTAssertEqual(host.syncCount, 0)
+        XCTAssertEqual(host.ended, [host.taskID])
+        XCTAssertNil(store.load())
+        XCTAssertEqual(store.saved.last, AppleOtgImportSession(total: 1, failed: 1))
+    }
+
+    @MainActor func testExpiryEndsTheTaskOnceAndKeepsTheSessionWhileCopying() throws {
+        let candidate = try writeCandidate("DCIM/IMG_0001.JPG")
+        let host = FakeOtgHost()
+        let store = FakeOtgSessionStore()
+        let manager = makeManager(store: store, host: host)
+        let done = expectation(description: "Import completion")
+        let cancellable = manager.$state.sink { state in
+            if case .completed = state { done.fulfill() }
+        }
+
+        // Holds the copy loop, so the session cannot be cleared yet.
+        let release = DispatchSemaphore(value: 0)
+        manager.confirmImport(
+            scanResult: AppleOtgScanResult(deviceLabel: "CARD", rootUrl: tempDir, candidates: [candidate]),
+            stageDirectory: stageDir,
+            onFileStaged: { _, _ in _ = release.wait(timeout: .now() + 5) }
+        )
+        host.expire()
+        XCTAssertEqual(host.ended, [host.taskID])
+        XCTAssertNotNil(store.load(), "expiry must keep the session while copying")
+        release.signal()
+
+        waitForRunningTime(for: [done], timeout: 5.0)
+        cancellable.cancel()
+        XCTAssertEqual(host.ended, [host.taskID], "completion must not end the expired task again")
+        XCTAssertNil(store.load())
+    }
+
+    @MainActor func testUnfinishedSessionIsReportedAtTheNextStartUntilDismissed() {
+        let store = FakeOtgSessionStore()
+        store.save(AppleOtgImportSession(total: 5, done: 2, failed: 1))
+
+        let manager = makeManager(store: store)
+
+        XCTAssertEqual(manager.state, .interrupted(importedCount: 2, totalFiles: 5, failedCount: 1))
+        XCTAssertNotNil(store.load(), "kept until the user dismisses it")
+        manager.reset()
+        XCTAssertEqual(manager.state, .idle)
+        XCTAssertNil(store.load())
+        XCTAssertEqual(makeManager(store: store).state, .idle)
+    }
+
+    func testSessionSurvivesInUserDefaults() throws {
+        let suite = "otg-session-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let session = AppleOtgImportSession(total: 3, done: 1, failed: 1)
+
+        DefaultsOtgSessionStore(defaults: defaults).save(session)
+        XCTAssertEqual(DefaultsOtgSessionStore(defaults: defaults).load(), session)
+        DefaultsOtgSessionStore(defaults: defaults).clear()
+        XCTAssertNil(DefaultsOtgSessionStore(defaults: defaults).load())
+    }
+
+    func testInterruptedSummaryIsPluralised() {
+        func summary(_ done: Int, _ total: Int) -> String {
+            String(localized: "Import interrupted: \(done) of \(total) files copied")
+        }
+        XCTAssertEqual(summary(0, 1), "Import interrupted: 0 of 1 file copied")
+        XCTAssertEqual(summary(1, 5), "Import interrupted: 1 of 5 files copied")
+    }
+
+    func testSweepSkipsASessionStillBeingCopied() throws {
+        let session = try AppleOtgStaging.newSessionDirectory(in: stagingRoot)
+        let file = session.appendingPathComponent("IMG.JPG")
+        try Data([1]).write(to: file)
+        let later = Date().addingTimeInterval(30 * 24 * 60 * 60)
+        let statuses = ["/elsewhere/other.jpg": "PENDING"]
+
+        AppleOtgStaging.beginStaging(into: session)
+        XCTAssertEqual(AppleOtgStaging.sweep(root: stagingRoot, statuses: statuses, now: later), 0)
+        AppleOtgStaging.endStaging(into: session)
+        XCTAssertEqual(AppleOtgStaging.sweep(root: stagingRoot, statuses: statuses, now: later), 1)
     }
 
     // MARK: - M10: per-file failures, hash rejection, staging
@@ -360,7 +532,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
         let good = try writeCandidate("DCIM/100CANON/IMG_0002.CR3", bytes: 32)
         let engine = FakeOtgEngine()
         engine.priorByFileName = ["IMG_0001.CR3": String(repeating: "a", count: 64)]
-        let manager = AppleOtgIngestManager(engine: engine, stagingRoot: stagingRoot)
+        let manager = makeManager(engine: engine)
 
         let result = try XCTUnwrap(runImport(manager, [bad, good], stageDirectory: stageDir))
 
@@ -384,7 +556,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
             isVideo: false
         )
         let good = try writeCandidate("DCIM/IMG_0003.JPG")
-        let manager = AppleOtgIngestManager(engine: FakeOtgEngine(), stagingRoot: stagingRoot)
+        let manager = makeManager()
 
         let result = try XCTUnwrap(runImport(manager, [missing, good], stageDirectory: stageDir))
 
@@ -397,7 +569,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
         let refused = try writeCandidate("DCIM/IMG_0004.JPG")
         let engine = FakeOtgEngine()
         engine.refusedFileNames = ["IMG_0004.JPG"]
-        let manager = AppleOtgIngestManager(engine: engine, stagingRoot: stagingRoot)
+        let manager = makeManager(engine: engine)
 
         let result = try XCTUnwrap(runImport(manager, [refused], stageDirectory: stageDir))
 
@@ -409,7 +581,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
     @MainActor func testDefaultImportStagesInAFreshSessionUnderTheStagingRoot() throws {
         let candidate = try writeCandidate("DCIM/IMG_0005.JPG")
         let engine = FakeOtgEngine()
-        let manager = AppleOtgIngestManager(engine: engine, stagingRoot: stagingRoot)
+        let manager = makeManager(engine: engine)
 
         let result = try XCTUnwrap(runImport(manager, [candidate]))
 
@@ -496,7 +668,7 @@ final class AppleOtgIngestManagerTests: XCTestCase {
     @MainActor func testPickedFolderWithoutMediaReportsAnError() {
         let empty = tempDir.appendingPathComponent("EMPTY", isDirectory: true)
         try? FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
-        let manager = AppleOtgIngestManager(engine: FakeOtgEngine(), stagingRoot: stagingRoot)
+        let manager = makeManager()
         let reported = expectation(description: "error state")
         let cancellable = manager.$state.sink { state in
             if case .error = state { reported.fulfill() }

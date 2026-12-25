@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import os
+import UIKit
 
 public struct AppleOtgIngestProgress: Equatable, Sendable {
     public let currentFileIndex: Int
@@ -48,7 +49,78 @@ public enum AppleOtgState: Equatable, Sendable {
     case awaitingConfirmation(scanResult: AppleOtgScanResult)
     case ingesting(progress: AppleOtgIngestProgress)
     case completed(importedCount: Int, totalBytes: Int64, failures: [AppleOtgFileFailure])
+    /// An earlier import that never finished: the app was ended mid-copy.
+    case interrupted(importedCount: Int, totalFiles: Int, failedCount: Int)
     case error(message: String)
+}
+
+/// What survives of a running import: enough to tell the user how far it
+/// got if it never finishes.
+public struct AppleOtgImportSession: Codable, Equatable, Sendable {
+    public var total: Int
+    public var done: Int
+    public var failed: Int
+
+    public init(total: Int, done: Int = 0, failed: Int = 0) {
+        self.total = total
+        self.done = done
+        self.failed = failed
+    }
+}
+
+/// Persistence for the import in progress. A session still stored when the
+/// manager is created was interrupted. Called from the OTG queue and the
+/// main actor.
+public protocol AppleOtgSessionStore: Sendable {
+    func load() -> AppleOtgImportSession?
+    func save(_ session: AppleOtgImportSession)
+    func clear()
+}
+
+public struct DefaultsOtgSessionStore: AppleOtgSessionStore, @unchecked Sendable {
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    public func load() -> AppleOtgImportSession? {
+        guard let data = defaults.data(forKey: BranchDamKeys.otgImportSession.rawValue) else { return nil }
+        return try? JSONDecoder().decode(AppleOtgImportSession.self, from: data)
+    }
+
+    public func save(_ session: AppleOtgImportSession) {
+        guard let data = try? JSONEncoder().encode(session) else { return }
+        defaults.set(data, forKey: BranchDamKeys.otgImportSession.rawValue)
+    }
+
+    public func clear() {
+        defaults.removeObject(forKey: BranchDamKeys.otgImportSession.rawValue)
+    }
+}
+
+/// The `UIApplication` background task an import holds while it copies.
+public struct AppleOtgBackgroundTask: Sendable {
+    public var begin: @MainActor @Sendable (_ expirationHandler: @escaping @MainActor @Sendable () -> Void) -> UIBackgroundTaskIdentifier
+    public var end: @MainActor @Sendable (UIBackgroundTaskIdentifier) -> Void
+
+    public init(
+        begin: @escaping @MainActor @Sendable (_ expirationHandler: @escaping @MainActor @Sendable () -> Void) -> UIBackgroundTaskIdentifier,
+        end: @escaping @MainActor @Sendable (UIBackgroundTaskIdentifier) -> Void
+    ) {
+        self.begin = begin
+        self.end = end
+    }
+
+    public static let application = AppleOtgBackgroundTask(
+        begin: { expirationHandler in
+            UIApplication.shared.beginBackgroundTask(
+                withName: "com.branchdam.mobile.otg-import",
+                expirationHandler: { MainActor.assumeIsolated { expirationHandler() } }
+            )
+        },
+        end: { UIApplication.shared.endBackgroundTask($0) }
+    )
 }
 
 /// The engine calls an OTG import makes. Production goes through
@@ -137,6 +209,25 @@ public enum AppleOtgStaging {
         let session = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: session, withIntermediateDirectories: true)
         return session
+    }
+
+    /// Names of the session directories an import is still copying into.
+    /// A sync runs during the copy and sweeps after each batch, and a staged
+    /// file keeps the card's (old) mtime, so until its row exists it would
+    /// look like an abandoned copy.
+    private static let activeSessions = OSAllocatedUnfairLock<[String: Int]>(initialState: [:])
+
+    static func beginStaging(into session: URL) {
+        let name = session.lastPathComponent
+        activeSessions.withLock { $0[name, default: 0] += 1 }
+    }
+
+    static func endStaging(into session: URL) {
+        let name = session.lastPathComponent
+        activeSessions.withLock { counts in
+            let left = (counts[name] ?? 0) - 1
+            counts[name] = left > 0 ? left : nil
+        }
     }
 
     /// The staged location for `relativePath` inside `session`, or nil when
@@ -283,6 +374,10 @@ public enum AppleOtgStaging {
         for case let url as URL in enumerator {
             let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .contentModificationDateKey])
             if values?.isDirectory == true {
+                if activeSessions.withLock({ $0[url.lastPathComponent] != nil }) {
+                    enumerator.skipDescendants()
+                    continue
+                }
                 directories.append(url)
                 continue
             }
@@ -321,6 +416,9 @@ public class AppleOtgIngestManager: ObservableObject {
     private let queue = DispatchQueue(label: "com.branchdam.mobile.otg", qos: .userInitiated)
     private let engine: any AppleOtgIngestEngine
     private let stagingRoot: URL
+    private let sessionStore: any AppleOtgSessionStore
+    private let backgroundTask: AppleOtgBackgroundTask
+    private let triggerSync: @Sendable () -> Void
     /// The folder picked in Files, held open (security-scoped) from the
     /// scan until the import finishes or is dismissed.
     private var scopedCardURL: URL?
@@ -330,10 +428,26 @@ public class AppleOtgIngestManager: ObservableObject {
 
     public init(
         engine: any AppleOtgIngestEngine = BridgeOtgIngestEngine(),
-        stagingRoot: URL = AppleOtgStaging.defaultRoot()
+        stagingRoot: URL = AppleOtgStaging.defaultRoot(),
+        sessionStore: any AppleOtgSessionStore = DefaultsOtgSessionStore(),
+        backgroundTask: AppleOtgBackgroundTask = .application,
+        triggerSync: @escaping @Sendable () -> Void = {
+            BackgroundSyncManager.shared.triggerImmediateSync()
+        }
     ) {
         self.engine = engine
         self.stagingRoot = stagingRoot
+        self.sessionStore = sessionStore
+        self.backgroundTask = backgroundTask
+        self.triggerSync = triggerSync
+        // A session on disk at creation outlived the process that ran it.
+        if let session = sessionStore.load() {
+            state = .interrupted(
+                importedCount: session.done,
+                totalFiles: session.total,
+                failedCount: session.failed
+            )
+        }
     }
 
     /// Entry point for a card folder chosen in the Files picker (the
@@ -387,6 +501,10 @@ public class AppleOtgIngestManager: ObservableObject {
     /// Copies, verifies and enqueues every candidate. A file that fails
     /// (copy error, size or hash mismatch, enqueue refusal) is skipped and
     /// listed in `.completed(failures:)`; the rest of the card still imports.
+    ///
+    /// A sync starts after the first queued file and again at the end. A
+    /// background task is held while copying; if iOS ends the app before the
+    /// copy finishes, the stored session is reported at the next start.
     public func confirmImport(
         scanResult: AppleOtgScanResult,
         stageDirectory: URL? = nil,
@@ -408,13 +526,30 @@ public class AppleOtgIngestManager: ObservableObject {
             state = .error(message: String(localized: "Could not prepare storage for the import: \(error.localizedDescription)"))
             return
         }
+        // Right away, so a concurrent sweep skips the directory.
+        AppleOtgStaging.beginStaging(into: destinationDir)
 
         let candidates = scanResult.candidates
         let totalBytes = scanResult.totalSizeBytes
         let engine = self.engine
         let runs = runGeneration
+        let store = sessionStore
+        let triggerSync = self.triggerSync
 
-        queue.async { [weak self] in
+        let session = AppleOtgImportSession(total: candidates.count)
+        store.save(session)
+
+        let endTask = backgroundTask.end
+        let bgTracker = ForegroundBackgroundTaskTracker(endTask: { taskID in
+            // Every caller of endOnce is on the main thread.
+            MainActor.assumeIsolated { endTask(taskID) }
+        })
+        // On expiry only the task ends: the copy resumes if the app does,
+        // and the stored session covers the case where it is ended instead.
+        bgTracker.setTaskID(backgroundTask.begin { bgTracker.endOnce() })
+
+        queue.async { [weak self, session] in
+            var session = session
             var bytesProcessed: Int64 = 0
             var importedBytes: Int64 = 0
             var importedCount = 0
@@ -442,6 +577,9 @@ public class AppleOtgIngestManager: ObservableObject {
                 case .staged(let url):
                     importedBytes += candidate.sizeBytes
                     importedCount += 1
+                    if importedCount == 1 {
+                        DispatchQueue.main.async { triggerSync() }
+                    }
                     onFileStaged?(url, candidate)
                 case .failed(let message):
                     failures.append(AppleOtgFileFailure(
@@ -450,37 +588,58 @@ public class AppleOtgIngestManager: ObservableObject {
                         message: message
                     ))
                 }
+
+                session.done = importedCount
+                session.failed = failures.count
+                // Under the generation lock, so a cancel cannot clear the
+                // store and then have this run write it back.
+                runs.withLock { [session] current in
+                    if current == run { store.save(session) }
+                }
             }
+
+            runs.withLock { current in
+                if current == run { store.clear() }
+            }
+            AppleOtgStaging.endStaging(into: destinationDir)
 
             let finalBytes = importedBytes
             let finalImportedCount = importedCount
             let finalFailures = failures
             DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
-                if self.cardAccessGeneration == accessGeneration {
-                    self.releaseCardAccess()
+                if let self {
+                    if self.cardAccessGeneration == accessGeneration {
+                        self.releaseCardAccess()
+                    }
+                    // A cancelled run already set .idle; a newer run owns the
+                    // state now, so a superseded run leaves it alone.
+                    if runs.withLock({ $0 == run }) {
+                        self.state = .completed(
+                            importedCount: finalImportedCount,
+                            totalBytes: finalBytes,
+                            failures: finalFailures
+                        )
+                    }
                 }
-                // A cancelled run already set .idle; a newer run owns the
-                // state now, so a superseded run leaves it alone.
-                if runs.withLock({ $0 == run }) {
-                    self.state = .completed(
-                        importedCount: finalImportedCount,
-                        totalBytes: finalBytes,
-                        failures: finalFailures
-                    )
-                }
+                // After the state is published. Also for a cancelled run or
+                // a released manager: what it queued still has to upload.
+                if finalImportedCount > 0 { triggerSync() }
+                bgTracker.endOnce()
             }
         }
     }
 
     public func cancelImport() {
         _ = beginRun()
+        sessionStore.clear()
         releaseCardAccess()
         state = .idle
     }
 
+    /// Dismisses a result, including a reported interruption.
     public func reset() {
         _ = beginRun()
+        sessionStore.clear()
         releaseCardAccess()
         state = .idle
     }

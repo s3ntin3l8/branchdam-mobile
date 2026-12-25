@@ -687,7 +687,7 @@ private final class DrainSession: @unchecked Sendable {
     }
 }
 
-private final class ForegroundBackgroundTaskTracker: @unchecked Sendable {
+final class ForegroundBackgroundTaskTracker: @unchecked Sendable {
     private let lock = NSLock()
     private var taskID: UIBackgroundTaskIdentifier = .invalid
     private var ended = false
