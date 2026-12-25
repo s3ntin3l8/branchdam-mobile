@@ -51,7 +51,7 @@ class OtgCardScannerTest {
         listOf("IMG_0001.JPG", "00000.MTS", "MVI_0001.THM", "notes.XYZ", ".hidden.xyz")
             .forEach { File(dcim, it).writeBytes(ByteArray(16)) }
 
-        val result = OtgCardScanner.scanDirectory(root)
+        val result = OtgCardScanner.scanDirectory(root, "card")
 
         assertEquals(setOf("IMG_0001.JPG", "00000.MTS"), result.candidates.map { it.fileName }.toSet())
         assertEquals(1, result.videoCount)
@@ -63,7 +63,7 @@ class OtgCardScannerTest {
         val root = tempFolder.newFolder("SD_CARD_AUDIO")
         listOf("a.wav", "b.WAV", "c.abc", "README").forEach { File(root, it).writeBytes(ByteArray(16)) }
 
-        val result = OtgCardScanner.scanDirectory(root)
+        val result = OtgCardScanner.scanDirectory(root, "card")
 
         assertEquals(0, result.totalCount)
         assertEquals(OtgOtherFiles(count = 4, extensions = listOf("abc", "wav")), result.otherFiles)
@@ -72,7 +72,7 @@ class OtgCardScannerTest {
     @Test
     fun testScanEmptyOrMissingDirectory() {
         val missingDir = File(tempFolder.root, "non_existent")
-        val result = OtgCardScanner.scanDirectory(missingDir)
+        val result = OtgCardScanner.scanDirectory(missingDir, "card")
 
         assertEquals(0, result.totalCount)
         assertEquals(0L, result.totalSizeBytes)

@@ -592,7 +592,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             } catch (t: Throwable) {
                 Log.w(TAG, "loadItems failed", t)
                 if (_items.value.isEmpty()) {
-                    _loadError.value = t.message ?: "Failed to load media"
+                    _loadError.value = t.message
+                        ?: getApplication<Application>().getString(R.string.gallery_load_failed)
                 }
             } finally {
                 _isLoading.value = false

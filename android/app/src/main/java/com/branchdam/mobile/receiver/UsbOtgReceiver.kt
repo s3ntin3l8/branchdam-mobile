@@ -9,6 +9,7 @@ import android.hardware.usb.UsbManager
 import android.os.Environment
 import com.branchdam.mobile.otg.OtgIngestManager
 import androidx.core.content.IntentCompat
+import com.branchdam.mobile.R
 import java.io.File
 import java.io.IOException
 
@@ -21,7 +22,7 @@ class UsbOtgReceiver : BroadcastReceiver() {
             UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
                 val device = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
                 if (device != null && isMassStorageDevice(device)) {
-                    val label = getDeviceLabel(device)
+                    val label = getDeviceLabel(context, device)
                     val manager = OtgIngestManager.getInstance(context)
                     // Use the card's own mount when it is readable. Since
                     // scoped storage it usually is not; then the user picks
@@ -62,14 +63,14 @@ class UsbOtgReceiver : BroadcastReceiver() {
             return false
         }
 
-        fun getDeviceLabel(device: UsbDevice): String {
+        fun getDeviceLabel(context: Context, device: UsbDevice): String {
             val productName = device.productName?.takeIf { it.isNotBlank() }
             val manufacturer = device.manufacturerName?.takeIf { it.isNotBlank() }
             return when {
                 productName != null && manufacturer != null -> "$manufacturer $productName"
                 productName != null -> productName
-                manufacturer != null -> "$manufacturer Card Reader"
-                else -> "USB-C SD Card"
+                manufacturer != null -> context.getString(R.string.otg_card_reader_label, manufacturer)
+                else -> context.getString(R.string.otg_usb_card_label)
             }
         }
 

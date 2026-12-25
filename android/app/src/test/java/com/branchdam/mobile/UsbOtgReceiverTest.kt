@@ -3,12 +3,16 @@ package com.branchdam.mobile
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbInterface
+import androidx.test.core.app.ApplicationProvider
 import com.branchdam.mobile.receiver.UsbOtgReceiver
+import android.content.Context
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import org.mockito.kotlin.mock
@@ -21,7 +25,10 @@ import org.mockito.kotlin.whenever
  *
  * Requires mockito-kotlin on the test classpath (added by PR-2).
  */
+@RunWith(RobolectricTestRunner::class)
 class UsbOtgReceiverTest {
+
+    private val context: Context = ApplicationProvider.getApplicationContext()
 
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -49,7 +56,7 @@ class UsbOtgReceiverTest {
         val device = mock<UsbDevice>()
         whenever(device.productName).thenReturn("Card Reader")
         whenever(device.manufacturerName).thenReturn("SanDisk")
-        assertEquals("SanDisk Card Reader", UsbOtgReceiver.getDeviceLabel(device))
+        assertEquals("SanDisk Card Reader", UsbOtgReceiver.getDeviceLabel(context, device))
     }
 
     @Test
@@ -57,7 +64,7 @@ class UsbOtgReceiverTest {
         val device = mock<UsbDevice>()
         whenever(device.productName).thenReturn("Card Reader")
         whenever(device.manufacturerName).thenReturn(null)
-        assertEquals("Card Reader", UsbOtgReceiver.getDeviceLabel(device))
+        assertEquals("Card Reader", UsbOtgReceiver.getDeviceLabel(context, device))
     }
 
     @Test
@@ -65,7 +72,7 @@ class UsbOtgReceiverTest {
         val device = mock<UsbDevice>()
         whenever(device.productName).thenReturn(null)
         whenever(device.manufacturerName).thenReturn("SanDisk")
-        assertEquals("SanDisk Card Reader", UsbOtgReceiver.getDeviceLabel(device))
+        assertEquals("SanDisk Card Reader", UsbOtgReceiver.getDeviceLabel(context, device))
     }
 
     @Test
@@ -73,7 +80,7 @@ class UsbOtgReceiverTest {
         val device = mock<UsbDevice>()
         whenever(device.productName).thenReturn(null)
         whenever(device.manufacturerName).thenReturn(null)
-        assertEquals("USB-C SD Card", UsbOtgReceiver.getDeviceLabel(device))
+        assertEquals("USB-C SD Card", UsbOtgReceiver.getDeviceLabel(context, device))
     }
 
     @Test
@@ -81,7 +88,7 @@ class UsbOtgReceiverTest {
         val device = mock<UsbDevice>()
         whenever(device.productName).thenReturn("  ")
         whenever(device.manufacturerName).thenReturn("SanDisk")
-        assertEquals("SanDisk Card Reader", UsbOtgReceiver.getDeviceLabel(device))
+        assertEquals("SanDisk Card Reader", UsbOtgReceiver.getDeviceLabel(context, device))
     }
 
     @Test
