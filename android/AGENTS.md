@@ -40,8 +40,11 @@ Android shell (Kotlin, Jetpack Compose, WorkManager) over the gomobile-bound Go 
 - **Upload source:** when the original can't be staged, `UploadStaging.pathForUpload` falls back to a location-redacted
   copy. Such an upload must not carry a reclaim baseline (skill §1; not yet enforced, #303).
 - **Camera-roll cursor** (`MediaIntakeScanner` / `NewMediaIntake`): discovery queries `DATE_ADDED` ascending with
-  keyset pagination (`(DATE_ADDED, _ID)`) from `cursor - 24 h` (stored in `OBSERVER_LAST_ADDED_CURSOR`, seeded from
-  `OBSERVER_LAST_SCANNED_TIMESTAMP` clamped to now, or `now - 24 h`), serialized process-wide across
+  keyset pagination (`(DATE_ADDED, _ID)`) from `cursor - 24 h`, one cursor per collection
+  (`OBSERVER_IMAGES_ADDED_CURSOR`, `OBSERVER_VIDEOS_ADDED_CURSOR`; each seeded from the former single
+  `OBSERVER_LAST_ADDED_CURSOR`, else `OBSERVER_LAST_SCANNED_TIMESTAMP` clamped to now, or `now - 24 h`). A cursor moves
+  only while its collection's read permission is granted; under "Select photos" the query has no date floor, so picked
+  older items are offered and the known-item check alone filters. Scans are serialized process-wide across
   `MediaStoreObserver` (`onChange` and startup after `EngineHolder.awaitInitialized`) and periodic `SyncWorker` runs
   (one pass, no `triggerImmediateSync`). Eligibility uses folder membership (`BackupFolderPrefs.includes`), so
   enabling a folder also admits items added to it within the 24 h overlap. Known items (from a per-pass

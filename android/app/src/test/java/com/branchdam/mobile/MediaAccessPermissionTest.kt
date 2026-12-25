@@ -113,4 +113,14 @@ class MediaAccessPermissionTest {
         assertFalse(location in reselect)
         assertTrue(mediaReselectPermissions(runtimePermissionBatches(28).second) == listOf(external))
     }
+
+    @Test
+    fun collectionAccessIsJudgedPerCollection() {
+        assertEquals(CollectionAccess.FULL, collectionAccess(34, images) { it == images })
+        assertEquals(CollectionAccess.NONE, collectionAccess(34, video) { it == images })
+        assertEquals(CollectionAccess.SELECTED, collectionAccess(34, images) { it == userSelected })
+        assertEquals(CollectionAccess.NONE, collectionAccess(33, images) { it == userSelected })
+        assertEquals(CollectionAccess.FULL, collectionAccess(30, video) { it == external })
+        assertEquals(CollectionAccess.NONE, collectionAccess(30, video) { false })
+    }
 }

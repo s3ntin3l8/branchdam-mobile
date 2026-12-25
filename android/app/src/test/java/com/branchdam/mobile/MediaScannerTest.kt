@@ -1,5 +1,7 @@
 package com.branchdam.mobile
 
+import org.robolectric.Shadows.shadowOf
+import android.Manifest
 import android.app.Application
 import android.content.ContentProvider
 import android.content.ContentResolver
@@ -457,6 +459,7 @@ class MediaIntakeCatchUpTest {
         context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
         ImportConfirmationNotifier.setAutoImportEnabled(context, true)
         MediaIntakeScanner.clockSecondsFn = { 1_000_000L }
+        shadowOf(app).grantPermissions(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
     }
 
     @After
@@ -486,7 +489,7 @@ class MediaIntakeCatchUpTest {
         MediaIntakeScanner.scanCatchUp(context, triggerSync = false, enqueue = ::recordEnqueue)
 
         assertEquals(listOf(1L), enqueuedIds)
-        assertEquals(1_000_010L, prefs.getLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 0L))
+        assertEquals(1_000_010L, prefs.getLong(BranchDamKeys.OBSERVER_IMAGES_ADDED_CURSOR, 0L))
     }
 
     @Test
@@ -632,7 +635,7 @@ class MediaIntakeCatchUpTest {
         MediaIntakeScanner.scanCatchUp(context, triggerSync = false, enqueue = ::recordEnqueue)
 
         assertEquals(listOf(8L), enqueuedIds)
-        assertEquals(1_000_010L, prefs.getLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 0L))
+        assertEquals(1_000_010L, prefs.getLong(BranchDamKeys.OBSERVER_IMAGES_ADDED_CURSOR, 0L))
     }
 
     @Test
@@ -672,7 +675,7 @@ class MediaIntakeCatchUpTest {
         MediaIntakeScanner.scanCatchUp(context, triggerSync = false, enqueue = ::recordEnqueue)
 
         assertEquals((1L..250L).toList(), enqueuedIds)
-        assertEquals(1_000_250L, prefs.getLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 0L))
+        assertEquals(1_000_250L, prefs.getLong(BranchDamKeys.OBSERVER_IMAGES_ADDED_CURSOR, 0L))
     }
 
     @Test
@@ -689,7 +692,7 @@ class MediaIntakeCatchUpTest {
         MediaIntakeScanner.scanCatchUp(context, triggerSync = false, enqueue = ::recordEnqueue)
 
         assertEquals((1L..total.toLong()).toList(), enqueuedIds)
-        assertEquals(1_000_000L + total, prefs.getLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 0L))
+        assertEquals(1_000_000L + total, prefs.getLong(BranchDamKeys.OBSERVER_IMAGES_ADDED_CURSOR, 0L))
     }
 
     @Test
@@ -724,7 +727,7 @@ class MediaIntakeCatchUpTest {
         MediaIntakeScanner.scanCatchUp(context, triggerSync = false, enqueue = ::recordEnqueue)
 
         assertEquals(listOf(10L, 11L), enqueuedIds)
-        assertEquals(1_000_030L, prefs.getLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 0L))
+        assertEquals(1_000_030L, prefs.getLong(BranchDamKeys.OBSERVER_IMAGES_ADDED_CURSOR, 0L))
     }
 
     @Test
@@ -732,6 +735,6 @@ class MediaIntakeCatchUpTest {
         val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 5_000_000L).commit()
 
-        assertEquals(1_000_000L, MediaIntakeScanner.readCursor(prefs, nowSeconds = 1_000_000L))
+        assertEquals(1_000_000L, MediaIntakeScanner.readCursor(prefs, BranchDamKeys.OBSERVER_IMAGES_ADDED_CURSOR, nowSeconds = 1_000_000L))
     }
 }

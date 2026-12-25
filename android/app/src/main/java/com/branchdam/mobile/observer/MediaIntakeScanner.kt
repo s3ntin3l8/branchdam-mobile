@@ -1,8 +1,14 @@
 package com.branchdam.mobile.observer
 
+import android.Manifest
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import com.branchdam.mobile.BranchDamKeys
+import com.branchdam.mobile.CollectionAccess
+import com.branchdam.mobile.collectionAccess
 import com.branchdam.mobile.EngineHolder
 import com.branchdam.mobile.lineage.EditCorrelator
 import com.branchdam.mobile.lineage.PairDetector
@@ -20,9 +26,12 @@ import kotlinx.coroutines.sync.withLock
  * All scan triggers (the debounced [MediaStoreObserver], app startup after
  * [EngineHolder.awaitInitialized], and periodic [com.branchdam.mobile.service.SyncWorker]
  * runs) share [scanMutex] so they never query or stage the same item
- * concurrently. Each pass reads the `DATE_ADDED` cursor from preferences,
- * queries from `cursor - 24 h` ascending, drops already-known items before
- * staging/notifying/lineage, and processes at most 200 unknown items.
+ * concurrently. Each pass reads one `DATE_ADDED` cursor per collection
+ * (images, videos) from preferences, queries from `cursor - 24 h` ascending
+ * (from 0 under "Select photos"), drops already-known items before
+ * staging/notifying/lineage, and processes at most 200 unknown items. A
+ * cursor only moves while its collection is fully readable, so items hidden
+ * by partial access are still offered once access returns.
  */
 internal object MediaIntakeScanner {
 
@@ -51,17 +60,22 @@ internal object MediaIntakeScanner {
     )
 
     /**
-     * Reads the current `DATE_ADDED` cursor from [prefs].
+     * Reads the `DATE_ADDED` cursor stored under [key] from [prefs].
      *
-     * Migration: when [BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR] is absent,
+     * Migration: when [key] is absent, seeds from the former single cursor
+     * [BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR]; when that is absent too,
      * seeds from [BranchDamKeys.OBSERVER_LAST_SCANNED_TIMESTAMP] (clamped to
      * [nowSeconds], because the legacy value was a capture date that could lie
      * ahead of the clock), or `[nowSeconds] - 24 h` when neither key exists.
      */
     internal fun readCursor(
         prefs: SharedPreferences,
+        key: String,
         nowSeconds: Long = clockSecondsFn(),
     ): Long {
+        if (prefs.contains(key)) {
+            return prefs.getLong(key, nowSeconds - OVERLAP_SECONDS).coerceIn(0L, nowSeconds)
+        }
         if (prefs.contains(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR)) {
             return prefs.getLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, nowSeconds - OVERLAP_SECONDS)
                 .coerceIn(0L, nowSeconds)
@@ -71,6 +85,35 @@ internal object MediaIntakeScanner {
             return legacy.coerceIn(0L, nowSeconds)
         }
         return (nowSeconds - OVERLAP_SECONDS).coerceAtLeast(0L)
+    }
+
+    private class CollectionCursor(val key: String, val cursor: Long, val access: CollectionAccess) {
+        /**
+         * "Select photos" shows only what the user picked, which may be far
+         * older than the cursor, so there is no date floor then.
+         */
+        val queryFloor: Long =
+            if (access == CollectionAccess.SELECTED) 0L else (cursor - OVERLAP_SECONDS).coerceAtLeast(0L)
+    }
+
+    /**
+     * Reads the cursor and current access of one collection, and stores the
+     * seeded value at once so a collection that cannot advance does not drift
+     * with the clock. Call before querying: access widened in between then
+     * only leaves the cursor where it was.
+     */
+    private fun collectionCursor(
+        context: Context,
+        prefs: SharedPreferences,
+        key: String,
+        readPermission: String,
+    ): CollectionCursor {
+        val cursor = readCursor(prefs, key)
+        if (!prefs.contains(key)) prefs.edit().putLong(key, cursor).apply()
+        val access = collectionAccess(Build.VERSION.SDK_INT, readPermission) {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+        }
+        return CollectionCursor(key, cursor, access)
     }
 
     /**
@@ -141,20 +184,29 @@ internal object MediaIntakeScanner {
         proposedLineagePairs: MutableSet<Pair<String, String>>,
     ): ScanPassResult {
         val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
-        val pendingIds = EngineHolder.listPendingImports()?.mapTo(mutableSetOf()) { it.localId }
-            ?: return ScanPassResult(0, 0, readCursor(prefs), hasMore = false, stoppedForBudget = false)
-        val statuses = EngineHolder.getAllMediaStatusesOrNull()
-            ?: return ScanPassResult(0, 0, readCursor(prefs), hasMore = false, stoppedForBudget = false)
+        @Suppress("InlinedApi")
+        val images = collectionCursor(
+            context, prefs, BranchDamKeys.OBSERVER_IMAGES_ADDED_CURSOR, Manifest.permission.READ_MEDIA_IMAGES,
+        )
+        @Suppress("InlinedApi")
+        val videos = collectionCursor(
+            context, prefs, BranchDamKeys.OBSERVER_VIDEOS_ADDED_CURSOR, Manifest.permission.READ_MEDIA_VIDEO,
+        )
+        val advancing = listOf(images, videos).filter { it.access == CollectionAccess.FULL }
+        val startCursor = advancing.ifEmpty { listOf(images, videos) }.minOf { it.cursor }
 
-        val startCursor = readCursor(prefs)
-        val minDateAddedUnix = (startCursor - OVERLAP_SECONDS).coerceAtLeast(0L)
+        val pendingIds = EngineHolder.listPendingImports()?.mapTo(mutableSetOf()) { it.localId }
+            ?: return ScanPassResult(0, 0, startCursor, hasMore = false, stoppedForBudget = false)
+        val statuses = EngineHolder.getAllMediaStatusesOrNull()
+            ?: return ScanPassResult(0, 0, startCursor, hasMore = false, stoppedForBudget = false)
+
         val backupFolders = BackupFolderPrefs.read(prefs)
         val autoImport = ImportConfirmationNotifier.getAutoImportEnabled(context)
         val passBudget = if (autoImport && hasStagingBudget == null) UploadStaging.newPassBudget(context) else null
 
         val result = NewMediaIntake.commit(
             startCursor = startCursor,
-            orderedScanned = scanAddedMediaSequence(context, minDateAddedUnix, DEFAULT_QUERY_LIMIT),
+            orderedScanned = scanAddedMediaSequence(context, images.queryFloor, videos.queryFloor, DEFAULT_QUERY_LIMIT),
             isEligible = { BackupFolderPrefs.includes(backupFolders.keys, it) },
             isKnown = { item ->
                 (statuses[item.contentUri] ?: "NOT_ENQUEUED") != "NOT_ENQUEUED" ||
@@ -171,7 +223,9 @@ internal object MediaIntakeScanner {
                 )
             },
             saveCursor = { cursor ->
-                prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, cursor).apply()
+                val editor = prefs.edit()
+                advancing.forEach { editor.putLong(it.key, maxOf(it.cursor, cursor)) }
+                editor.apply()
             },
         )
 
@@ -212,12 +266,13 @@ internal object MediaIntakeScanner {
 
     private fun scanAddedMediaSequence(
         context: Context,
-        minDateAddedUnix: Long,
+        minImageDateAddedUnix: Long,
+        minVideoDateAddedUnix: Long,
         pageSize: Int,
     ): Sequence<MediaItem> = sequence {
         var imagePage = MediaScanner.queryImagesAddedSince(
             context,
-            minDateAddedUnix = minDateAddedUnix,
+            minDateAddedUnix = minImageDateAddedUnix,
             limit = pageSize,
         )
         var imageHasMore = imagePage.size >= pageSize
@@ -225,7 +280,7 @@ internal object MediaIntakeScanner {
 
         var videoPage = MediaScanner.queryVideosAddedSince(
             context,
-            minDateAddedUnix = minDateAddedUnix,
+            minDateAddedUnix = minVideoDateAddedUnix,
             limit = pageSize,
         )
         var videoHasMore = videoPage.size >= pageSize
@@ -236,7 +291,7 @@ internal object MediaIntakeScanner {
                 val last = imagePage.last()
                 imagePage = MediaScanner.queryImagesAddedSince(
                     context,
-                    minDateAddedUnix = minDateAddedUnix,
+                    minDateAddedUnix = minImageDateAddedUnix,
                     limit = pageSize,
                     afterDateAddedUnix = last.dateAddedUnix,
                     afterId = last.id,
@@ -248,7 +303,7 @@ internal object MediaIntakeScanner {
                 val last = videoPage.last()
                 videoPage = MediaScanner.queryVideosAddedSince(
                     context,
-                    minDateAddedUnix = minDateAddedUnix,
+                    minDateAddedUnix = minVideoDateAddedUnix,
                     limit = pageSize,
                     afterDateAddedUnix = last.dateAddedUnix,
                     afterId = last.id,

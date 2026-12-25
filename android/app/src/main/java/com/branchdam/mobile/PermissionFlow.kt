@@ -184,6 +184,36 @@ internal fun mediaAccessLevel(sdkInt: Int, hasPermission: (String) -> Boolean): 
     else -> MediaAccessLevel.DENIED
 }
 
+/** How much of one MediaStore collection (images or videos) the app can read. */
+internal enum class CollectionAccess {
+    FULL,
+
+    /** API 34+ "Select photos": only the items the user picked. */
+    SELECTED,
+
+    NONE,
+}
+
+/**
+ * Like [mediaAccessLevel], but for the single collection that
+ * [readPermission] (READ_MEDIA_IMAGES or READ_MEDIA_VIDEO) covers on API 33+.
+ */
+internal fun collectionAccess(
+    sdkInt: Int,
+    readPermission: String,
+    hasPermission: (String) -> Boolean,
+): CollectionAccess {
+    if (sdkInt < Build.VERSION_CODES.TIRAMISU) {
+        return if (hasPermission(Manifest.permission.READ_EXTERNAL_STORAGE)) CollectionAccess.FULL else CollectionAccess.NONE
+    }
+    return when {
+        hasPermission(readPermission) -> CollectionAccess.FULL
+        sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            hasPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) -> CollectionAccess.SELECTED
+        else -> CollectionAccess.NONE
+    }
+}
+
 /**
  * The permissions to request when the user asks to change a "Select
  * photos" grant: the read permissions plus the partial-access marker, so

@@ -151,6 +151,14 @@ object BranchDamKeys {
     const val OBSERVER_LAST_ADDED_CURSOR = "branchdam_observer_last_added_cursor"
 
     /**
+     * Per-collection `DATE_ADDED` cursors (seconds), each seeded from
+     * [OBSERVER_LAST_ADDED_CURSOR] and moved only while the app has full
+     * read access to that collection.
+     */
+    const val OBSERVER_IMAGES_ADDED_CURSOR = "branchdam_observer_images_added_cursor"
+    const val OBSERVER_VIDEOS_ADDED_CURSOR = "branchdam_observer_videos_added_cursor"
+
+    /**
      * User-selected color-scheme mode (System / Light / Dark).
      * Stored as the lowercase [com.branchdam.mobile.ui.theme.ThemeMode]
      * name (`"system"` / `"light"` / `"dark"`).
