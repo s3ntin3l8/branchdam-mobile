@@ -106,7 +106,7 @@ struct ServerAssetPhotoSaver: Sendable {
             PHPhotoLibrary.authorizationStatus(for: .readWrite)
         },
         createAsset: { fileURL, resourceType, originalFilename, creationDate, completion in
-            var createdLocalID: String?
+            let created = CreatedAssetID()
             PHPhotoLibrary.shared().performChanges({
                 let request = PHAssetCreationRequest.forAsset()
                 let options = PHAssetResourceCreationOptions()
@@ -118,7 +118,7 @@ struct ServerAssetPhotoSaver: Sendable {
                     request.creationDate = creationDate
                 }
                 guard let placeholder = request.placeholderForCreatedAsset else { return }
-                createdLocalID = placeholder.localIdentifier
+                created.localID = placeholder.localIdentifier
 
                 let fetchOptions = PHFetchOptions()
                 fetchOptions.predicate = NSPredicate(format: "title = %@", ServerAssetPhotoSaver.albumName)
@@ -133,7 +133,7 @@ struct ServerAssetPhotoSaver: Sendable {
                     albumRequest.addAssets([placeholder] as NSArray)
                 }
             }, completionHandler: { success, error in
-                if success, let localID = createdLocalID, !localID.isEmpty {
+                if success, let localID = created.localID, !localID.isEmpty {
                     completion(.success(localID))
                 } else {
                     completion(.failure(error ?? NSError(
@@ -148,6 +148,12 @@ struct ServerAssetPhotoSaver: Sendable {
             BranchDamCoreBridge.photoLibraryFileState(localID: localID).modifiedUnix
         }
     )
+}
+
+/// Carries the new asset's identifier from the change block to the completion
+/// handler. Unchecked: PhotoKit runs the handler only after the block returned.
+private final class CreatedAssetID: @unchecked Sendable {
+    var localID: String?
 }
 
 /// State machine for downloading a server-only / cloud-only asset and saving
