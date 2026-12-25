@@ -116,15 +116,18 @@ CREATE TABLE IF NOT EXISTS import_run (
 );
 
 -- server_removal holds a removal the server queued for this device after an
--- "everywhere" trash (branchDAM#1261). removal_id is the server's id. local_id
--- is the phone item the node maps to ('' when none: result is then
--- 'not_found' from the start). result is '' while the user has not decided,
--- else removed / declined / not_found / kept_modified; acked is 1 once the
--- server has been told. A 'removed' row is kept after its ack so the delete
--- it caused is never reported back (no EVENT_NODE_DELETED echo), until the
--- item is enqueued for upload again.
+-- "everywhere" trash (branchDAM#1261), one row per phone item the removal's
+-- node maps to (identical photos share a node). removal_id is the server's id,
+-- item_id the id the shells answer by. local_id is '' when there is no such
+-- item: result is then 'not_found' from the start. result is '' while the user
+-- has not decided, else removed / declined / not_found / kept_modified. The
+-- server is told once every row of a removal has a result, and acked is then 1.
+-- A 'removed' row is kept after its ack so the delete it caused is never
+-- reported back (no EVENT_NODE_DELETED echo), until the item is enqueued for
+-- upload again.
 CREATE TABLE IF NOT EXISTS server_removal (
-    removal_id          INTEGER PRIMARY KEY,
+    item_id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    removal_id          INTEGER NOT NULL,
     node_uuid           TEXT    NOT NULL DEFAULT '',
     local_id            TEXT    NOT NULL DEFAULT '',
     file_name           TEXT    NOT NULL DEFAULT '',
@@ -137,4 +140,7 @@ CREATE TABLE IF NOT EXISTS server_removal (
 
 CREATE INDEX IF NOT EXISTS idx_server_removal_local_id
 ON server_removal(local_id);
+
+CREATE INDEX IF NOT EXISTS idx_server_removal_removal_id
+ON server_removal(removal_id);
 `

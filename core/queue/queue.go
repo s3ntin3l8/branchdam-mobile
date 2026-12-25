@@ -85,6 +85,11 @@ func Open(dbPath string) (*Queue, error) {
 		}
 	}
 
+	if err := migrateServerRemoval(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+
 	if err := recoverTransportFailures(db); err != nil {
 		db.Close()
 		return nil, err

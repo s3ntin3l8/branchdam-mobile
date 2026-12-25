@@ -847,7 +847,7 @@ func (e *Engine) IsRemovedByServer(localID string) (bool, error) {
 }
 
 // RecordRemovalResults stores the user's answers to pending removals, a JSON
-// object of removal id -> "removed" | "declined" | "not_found" |
+// object of pending-entry id -> "removed" | "declined" | "not_found" |
 // "kept_modified", and sends them to the server (see
 // BindingRecordRemovalResults).
 func (e *Engine) RecordRemovalResults(resultsJSON string) error {

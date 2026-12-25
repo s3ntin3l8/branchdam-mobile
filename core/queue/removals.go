@@ -2,7 +2,6 @@ package queue
 
 import (
 	"database/sql"
-	"errors"
 	"fmt"
 )
 
@@ -16,15 +15,23 @@ const (
 	RemovalKeptModified = "kept_modified"
 )
 
-// ServerRemoval is one row of server_removal.
+// ServerRemoval is one row of server_removal: one phone item of a removal.
 type ServerRemoval struct {
+	// ID is the row's own id, the one RecordRemovalResults takes.
 	ID            int64
+	RemovalID     int64 // the server's id
 	NodeUUID      string
 	LocalID       string
 	FileName      string
 	TrashedAtUnix int64
 	Result        string
 	Acked         bool
+}
+
+// RemovalAnswer is what the server is told about one removal.
+type RemovalAnswer struct {
+	RemovalID int64
+	Result    string
 }
 
 // RemovalIn is a removal as the server listed it.
@@ -37,8 +44,8 @@ type RemovalIn struct {
 
 // SyncServerRemovals reconciles server_removal with a complete list from the
 // server, in one transaction:
-//   - a listed removal not stored yet is added, mapped to the local item its
-//     node was uploaded as (a reclaimed item has no local copy and a node
+//   - a listed removal not stored yet is added, one row for every local item
+//     its node was uploaded as (a reclaimed item has no local copy and a node
 //     this device has no item for is the same); with no local item it is
 //     stored as not_found, to be acked right away;
 //   - a stored removal the user has not decided on that the list no longer
@@ -69,31 +76,17 @@ func (q *Queue) SyncServerRemovals(listed []RemovalIn) (int, error) {
 		if exists == 1 {
 			continue
 		}
-		localID := ""
-		if r.NodeUUID != "" {
-			err := tx.QueryRow(`SELECT local_id FROM local_media_state
-				WHERE node_uuid = ? AND is_offloaded = 0
-				ORDER BY downloaded ASC, created_at_unix ASC, local_id ASC LIMIT 1`, r.NodeUUID).Scan(&localID)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return 0, fmt.Errorf("map removal to local item failed: %w", err)
-			}
+		localIDs, err := localItemsOfNode(tx, r.NodeUUID)
+		if err != nil {
+			return 0, err
 		}
 		result := RemovalUndecided
-		if localID == "" {
-			result = RemovalNotFound
+		if len(localIDs) == 0 {
+			localIDs, result = []string{""}, RemovalNotFound
 		}
-		if _, err := tx.Exec(`INSERT INTO server_removal
-			(removal_id, node_uuid, local_id, file_name, trashed_at_unix, result, acked, created_at_unix, updated_at_unix)
-			VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-			r.ID, r.NodeUUID, localID, r.FileName, r.TrashedAtUnix, result, now, now); err != nil {
-			return 0, fmt.Errorf("store removal failed: %w", err)
-		}
-		if localID != "" {
-			// The server trashed it: the gallery says so until the user
-			// decides.
-			if _, err := tx.Exec(`UPDATE local_media_state SET server_state = ?, server_checked_unix = ? WHERE local_id = ?`,
-				ServerStateTrashed, now, localID); err != nil {
-				return 0, fmt.Errorf("mark removal's item trashed failed: %w", err)
+		for _, localID := range localIDs {
+			if err := storeRemovalItem(tx, r, localID, result, now); err != nil {
+				return 0, err
 			}
 		}
 		added++
@@ -147,6 +140,49 @@ func (q *Queue) SyncServerRemovals(listed []RemovalIn) (int, error) {
 	return added, nil
 }
 
+// storeRemovalItem adds the row of one phone item of r, and marks the item
+// trashed on the server: the gallery says so until the user decides.
+func storeRemovalItem(tx *sql.Tx, r RemovalIn, localID, result string, now int64) error {
+	if _, err := tx.Exec(`INSERT INTO server_removal
+		(removal_id, node_uuid, local_id, file_name, trashed_at_unix, result, acked, created_at_unix, updated_at_unix)
+		VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+		r.ID, r.NodeUUID, localID, r.FileName, r.TrashedAtUnix, result, now, now); err != nil {
+		return fmt.Errorf("store removal failed: %w", err)
+	}
+	if localID == "" {
+		return nil
+	}
+	if _, err := tx.Exec(`UPDATE local_media_state SET server_state = ?, server_checked_unix = ? WHERE local_id = ?`,
+		ServerStateTrashed, now, localID); err != nil {
+		return fmt.Errorf("mark removal's item trashed failed: %w", err)
+	}
+	return nil
+}
+
+// localItemsOfNode returns every item on the phone uploaded as nodeUUID,
+// downloaded copies last.
+func localItemsOfNode(tx *sql.Tx, nodeUUID string) ([]string, error) {
+	if nodeUUID == "" {
+		return nil, nil
+	}
+	rows, err := tx.Query(`SELECT local_id FROM local_media_state
+		WHERE node_uuid = ? AND is_offloaded = 0
+		ORDER BY downloaded ASC, created_at_unix ASC, local_id ASC`, nodeUUID)
+	if err != nil {
+		return nil, fmt.Errorf("map removal to local items failed: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("read removal's local item failed: %w", err)
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // HasUndecidedRemovals reports whether a removal waits for the user.
 func (q *Queue) HasUndecidedRemovals() (bool, error) {
 	q.mu.RLock()
@@ -156,22 +192,13 @@ func (q *Queue) HasUndecidedRemovals() (bool, error) {
 	return n == 1, err
 }
 
-// ListPendingRemovals returns the removals the user has not decided on,
-// oldest trash first.
+// ListPendingRemovals returns the items of removals the user has not decided
+// on, oldest trash first.
 func (q *Queue) ListPendingRemovals() ([]ServerRemoval, error) {
-	return q.listRemovals(`WHERE result = '' ORDER BY trashed_at_unix ASC, removal_id ASC`)
-}
-
-// ListUnackedRemovals returns decided removals the server was not told about
-// yet, oldest first, at most limit.
-func (q *Queue) ListUnackedRemovals(limit int) ([]ServerRemoval, error) {
-	return q.listRemovals(fmt.Sprintf(`WHERE result != '' AND acked = 0 ORDER BY removal_id ASC LIMIT %d`, max(limit, 1)))
-}
-
-func (q *Queue) listRemovals(tail string) ([]ServerRemoval, error) {
 	q.mu.RLock()
 	defer q.mu.RUnlock()
-	rows, err := q.db.Query(`SELECT removal_id, node_uuid, local_id, file_name, trashed_at_unix, result, acked FROM server_removal ` + tail)
+	rows, err := q.db.Query(`SELECT item_id, removal_id, node_uuid, local_id, file_name, trashed_at_unix, result, acked
+		FROM server_removal WHERE result = '' ORDER BY trashed_at_unix ASC, removal_id ASC, item_id ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("query removals failed: %w", err)
 	}
@@ -180,7 +207,7 @@ func (q *Queue) listRemovals(tail string) ([]ServerRemoval, error) {
 	for rows.Next() {
 		var r ServerRemoval
 		var acked int
-		if err := rows.Scan(&r.ID, &r.NodeUUID, &r.LocalID, &r.FileName, &r.TrashedAtUnix, &r.Result, &acked); err != nil {
+		if err := rows.Scan(&r.ID, &r.RemovalID, &r.NodeUUID, &r.LocalID, &r.FileName, &r.TrashedAtUnix, &r.Result, &acked); err != nil {
 			return nil, fmt.Errorf("read removals failed: %w", err)
 		}
 		r.Acked = acked == 1
@@ -189,8 +216,44 @@ func (q *Queue) listRemovals(tail string) ([]ServerRemoval, error) {
 	return out, rows.Err()
 }
 
-// RecordRemovalResults stores the user's answer for each undecided removal
-// named in results (id -> one of the Removal* results), in one transaction.
+// ListUnackedRemovals returns the answers the server was not told yet, oldest
+// removal first, at most limit. A removal is answered once all its items are.
+// It reads 'removed' only when no copy was kept: a declined item makes the
+// whole removal declined, else a kept_modified one makes it kept_modified,
+// else one removed item makes it removed (the others were already gone).
+func (q *Queue) ListUnackedRemovals(limit int) ([]RemovalAnswer, error) {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	rows, err := q.db.Query(`SELECT removal_id, CASE
+			WHEN SUM(result = ?) > 0 THEN ?
+			WHEN SUM(result = ?) > 0 THEN ?
+			WHEN SUM(result = ?) > 0 THEN ?
+			ELSE ? END
+		FROM server_removal GROUP BY removal_id
+		HAVING SUM(result = '') = 0 AND MIN(acked) = 0
+		ORDER BY removal_id ASC LIMIT ?`,
+		RemovalDeclined, RemovalDeclined,
+		RemovalKeptModified, RemovalKeptModified,
+		RemovalRemoved, RemovalRemoved,
+		RemovalNotFound, max(limit, 1))
+	if err != nil {
+		return nil, fmt.Errorf("query unacked removals failed: %w", err)
+	}
+	defer rows.Close()
+	var out []RemovalAnswer
+	for rows.Next() {
+		var a RemovalAnswer
+		if err := rows.Scan(&a.RemovalID, &a.Result); err != nil {
+			return nil, fmt.Errorf("read unacked removals failed: %w", err)
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// RecordRemovalResults stores the user's answer for each undecided item named
+// in results (ServerRemoval.ID -> one of the Removal* results), in one
+// transaction.
 // An id that is unknown or already decided is left alone. Returns how many
 // rows changed.
 func (q *Queue) RecordRemovalResults(results map[int64]string) (int, error) {
@@ -204,7 +267,7 @@ func (q *Queue) RecordRemovalResults(results map[int64]string) (int, error) {
 	now := nowUnix()
 	changed := 0
 	for id, result := range results {
-		res, err := tx.Exec(`UPDATE server_removal SET result = ?, updated_at_unix = ? WHERE removal_id = ? AND result = ''`, result, now, id)
+		res, err := tx.Exec(`UPDATE server_removal SET result = ?, updated_at_unix = ? WHERE item_id = ? AND result = ''`, result, now, id)
 		if err != nil {
 			return 0, fmt.Errorf("record removal decision failed: %w", err)
 		}
@@ -218,12 +281,12 @@ func (q *Queue) RecordRemovalResults(results map[int64]string) (int, error) {
 	return changed, nil
 }
 
-// MarkRemovalsAcked records that the server has the results of ids. A
-// 'removed' row stays (it blocks the delete echo, see IsRemovedByServer)
-// unless forgetRemoval detached it from its item; any other acked row is done
-// with and deleted.
-func (q *Queue) MarkRemovalsAcked(ids []int64) error {
-	if len(ids) == 0 {
+// MarkRemovalsAcked records that the server has the answers to the removals
+// removalIDs. A 'removed' row stays (it blocks the delete echo, see
+// IsRemovedByServer) unless forgetRemoval detached it from its item; any
+// other acked row is done with and deleted.
+func (q *Queue) MarkRemovalsAcked(removalIDs []int64) error {
+	if len(removalIDs) == 0 {
 		return nil
 	}
 	q.mu.Lock()
@@ -234,7 +297,7 @@ func (q *Queue) MarkRemovalsAcked(ids []int64) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	now := nowUnix()
-	for _, id := range ids {
+	for _, id := range removalIDs {
 		if _, err := tx.Exec(`UPDATE server_removal SET acked = 1, updated_at_unix = ? WHERE removal_id = ? AND result != ''`, now, id); err != nil {
 			return fmt.Errorf("mark removal acked failed: %w", err)
 		}
@@ -293,4 +356,87 @@ func (q *Queue) IsRemovedByServer(localID string) (bool, error) {
 		return false, fmt.Errorf("query removed-by-server failed: %w", err)
 	}
 	return n == 1, nil
+}
+
+// migrateServerRemoval rebuilds a server_removal table from before it held one
+// row per phone item (removal_id was the primary key). A stored row keeps its
+// removal_id as item_id. A removal the server does not have an answer to yet,
+// and whose answer can still change (undecided or 'removed'), also gets a row
+// for every other phone item of its node: SyncServerRemovals never maps a
+// stored removal again.
+func migrateServerRemoval(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin server_removal migration: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var migrated bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('server_removal') WHERE name = 'item_id')`).Scan(&migrated); err != nil {
+		return fmt.Errorf("query server_removal columns: %w", err)
+	}
+	if migrated {
+		return nil
+	}
+	const columns = `removal_id, node_uuid, local_id, file_name, trashed_at_unix, result, acked, created_at_unix, updated_at_unix`
+	for _, stmt := range []string{
+		`ALTER TABLE server_removal RENAME TO server_removal_old`,
+		// The indexes moved with the table; free their names.
+		`DROP INDEX IF EXISTS idx_server_removal_local_id`,
+		`DROP INDEX IF EXISTS idx_server_removal_removal_id`,
+		// Only server_removal is missing, so this creates it and its indexes.
+		schemaSQL,
+		`INSERT INTO server_removal (item_id, ` + columns + `) SELECT removal_id, ` + columns + ` FROM server_removal_old`,
+		`DROP TABLE server_removal_old`,
+	} {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("migrate server_removal: %w", err)
+		}
+	}
+	if err := addOtherRemovalItems(tx, nowUnix()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// addOtherRemovalItems gives each migrated removal that can still change its
+// answer an undecided row for every phone item of its node it does not name.
+func addOtherRemovalItems(tx *sql.Tx, now int64) error {
+	rows, err := tx.Query(`SELECT removal_id, node_uuid, local_id, file_name, trashed_at_unix FROM server_removal
+		WHERE acked = 0 AND local_id != '' AND result IN (?, ?)`, RemovalUndecided, RemovalRemoved)
+	if err != nil {
+		return fmt.Errorf("query removals to remap: %w", err)
+	}
+	defer rows.Close()
+	type stored struct {
+		r       RemovalIn
+		localID string
+	}
+	var old []stored
+	for rows.Next() {
+		var s stored
+		if err := rows.Scan(&s.r.ID, &s.r.NodeUUID, &s.localID, &s.r.FileName, &s.r.TrashedAtUnix); err != nil {
+			return fmt.Errorf("read removals to remap: %w", err)
+		}
+		old = append(old, s)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read removals to remap: %w", err)
+	}
+	// The transaction has one connection; free it before writing.
+	_ = rows.Close()
+	for _, s := range old {
+		localIDs, err := localItemsOfNode(tx, s.r.NodeUUID)
+		if err != nil {
+			return err
+		}
+		for _, localID := range localIDs {
+			if localID == s.localID {
+				continue
+			}
+			if err := storeRemovalItem(tx, s.r, localID, RemovalUndecided, now); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
