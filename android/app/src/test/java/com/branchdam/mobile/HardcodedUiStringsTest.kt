@@ -14,8 +14,8 @@ import java.io.File
  * their text outside a composable, so there every literal that reads as a
  * sentence or phrase fails, except logs and the listed non-UI literals.
  * OtgIngestManager, which JVM tests build without a Context, keeps English
- * fallbacks in `const val`s; OtgIngestManagerFallbackTest pins each to its
- * resource.
+ * fallbacks in `const val`s, exempt in that file only;
+ * OtgIngestManagerFallbackTest pins each to its resource.
  */
 class HardcodedUiStringsTest {
 
@@ -67,7 +67,7 @@ class HardcodedUiStringsTest {
         """\bhttp error (\d{3})$""",
     )
 
-    /** A log call or a fallback constant: its literals are not UI text. */
+    /** A log call, or a constant in [fallbackSource]: its literals are not UI text. */
     private val logCall = Regex("""\b(?:Log\.[vdiwe]|SyncLogger\.log)\(""")
     private val fallbackConstant = Regex("""\bconst val \w+ =\s*"(?:[^"\\\n]|\\.)*"""")
     private val stringLiteral = Regex(""""((?:[^"\\\n]|\\.)*)"""")
@@ -90,12 +90,17 @@ class HardcodedUiStringsTest {
         return out.toString()
     }
 
-    /** The literals in [source] that hold a word and a space. */
-    private fun shownPhrases(source: String): List<String> {
+    /** The only file whose `const val` literals a test pins to resources. */
+    private val fallbackSource = "otg/OtgIngestManager.kt"
+
+    /** The literals in [source], read from [path], that hold a word and a space. */
+    private fun shownPhrases(path: String, source: String): List<String> {
         val code = source
             .replace(Regex("""(?s)/\*.*?\*/"""), "")
             .lines().joinToString("\n") { it.substringBefore("//") }
-        return stringLiteral.findAll(withoutLogCalls(code).replace(fallbackConstant, ""))
+        val logless = withoutLogCalls(code)
+        val checked = if (path == fallbackSource) logless.replace(fallbackConstant, "") else logless
+        return stringLiteral.findAll(checked)
             .map { it.groupValues[1] }
             .filter { it !in notShown }
             .filter {
@@ -111,7 +116,7 @@ class HardcodedUiStringsTest {
         val offenders = messageSources.flatMap { path ->
             val file = File(root, path)
             assertTrue("missing $file", file.isFile)
-            shownPhrases(file.readText()).map { "$path: \"$it\"" }
+            shownPhrases(path, file.readText()).map { "$path: \"$it\"" }
         }
         assertTrue(
             "hard-coded user-facing strings (move them to strings.xml):\n" + offenders.joinToString("\n"),
@@ -121,11 +126,14 @@ class HardcodedUiStringsTest {
 
     @Test
     fun theMessageGuardCatchesAPhrase() {
-        assertTrue(shownPhrases("""finish("Nothing was removed.")""").isNotEmpty())
-        assertTrue(shownPhrases("""?: "Server unreachable"""").isNotEmpty())
-        assertTrue(shownPhrases("""Log.w(TAG, "upload failed (${'$'}{e.message})")""").isEmpty())
-        assertTrue(shownPhrases("""const val COPY_FAILED = "Copy failed"""").isEmpty())
-        assertTrue(shownPhrases("""getString(R.string.sync_now)""").isEmpty())
+        val other = "service/SyncNotificationHelper.kt"
+        assertTrue(shownPhrases(other, """finish("Nothing was removed.")""").isNotEmpty())
+        assertTrue(shownPhrases(other, """?: "Server unreachable"""").isNotEmpty())
+        assertTrue(shownPhrases(other, """Log.w(TAG, "upload failed (${'$'}{e.message})")""").isEmpty())
+        assertTrue(shownPhrases(other, """getString(R.string.sync_now)""").isEmpty())
+        val constant = """const val COPY_FAILED = "Copy failed""""
+        assertTrue(shownPhrases(fallbackSource, constant).isEmpty())
+        assertTrue(shownPhrases(other, constant).isNotEmpty())
     }
 
     /** A string literal passed where the user will see or hear it. */
