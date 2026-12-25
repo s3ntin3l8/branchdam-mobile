@@ -10,9 +10,12 @@ import java.io.File
  * a content description or a title/label argument fails here instead of
  * shipping untranslatable.
  *
- * View-model messages are not scanned here: they come from resources via
- * the application Context, or (OtgIngestManager, which JVM tests build
- * without a Context) via a resource with an English fallback.
+ * The message sources (view models, notifications, the card import) build
+ * their text outside a composable, so there every literal that reads as a
+ * sentence or phrase fails, except logs and the listed non-UI literals.
+ * OtgIngestManager, which JVM tests build without a Context, keeps English
+ * fallbacks in `const val`s; OtgIngestManagerFallbackTest pins each to its
+ * resource.
  */
 class HardcodedUiStringsTest {
 
@@ -45,6 +48,85 @@ class HardcodedUiStringsTest {
         "ui/sync/PendingImportsCard.kt",
         "ui/sync/SyncStatusScreen.kt",
     )
+
+    private val messageSources = listOf(
+        "ConnectionErrors.kt",
+        "otg/OtgIngestManager.kt",
+        "service/SyncNotificationHelper.kt",
+        "triage/SafeSpaceManager.kt",
+        "ui/safespace/SafeSpaceViewModel.kt",
+        "ui/settings/SettingsViewModel.kt",
+    )
+
+    /** Phrases in [messageSources] that are matched against or logged, never shown. */
+    private val notShown = setOf(
+        "reclaim ineligible: ",
+        "local state lookup",
+        "local flag set failed",
+        "offloaded flag rollback failed: ${'$'}{candidate.uri}",
+        """\bhttp error (\d{3})$""",
+    )
+
+    /** A log call or a fallback constant: its literals are not UI text. */
+    private val logCall = Regex("""\b(?:Log\.[vdiwe]|SyncLogger\.log)\(""")
+    private val fallbackConstant = Regex("""\bconst val \w+ =\s*"(?:[^"\\\n]|\\.)*"""")
+    private val stringLiteral = Regex(""""((?:[^"\\\n]|\\.)*)"""")
+
+    private fun withoutLogCalls(source: String): String {
+        val out = StringBuilder(source)
+        for (match in logCall.findAll(source)) {
+            var depth = 0
+            var index = match.range.last
+            while (index < source.length) {
+                if (source[index] == '(') depth++
+                if (source[index] == ')') depth--
+                if (depth == 0) break
+                index++
+            }
+            for (i in match.range.first..minOf(index, source.lastIndex)) {
+                if (out[i] != '\n') out.setCharAt(i, ' ')
+            }
+        }
+        return out.toString()
+    }
+
+    /** The literals in [source] that hold a word and a space. */
+    private fun shownPhrases(source: String): List<String> {
+        val code = source
+            .replace(Regex("""(?s)/\*.*?\*/"""), "")
+            .lines().joinToString("\n") { it.substringBefore("//") }
+        return stringLiteral.findAll(withoutLogCalls(code).replace(fallbackConstant, ""))
+            .map { it.groupValues[1] }
+            .filter { it !in notShown }
+            .filter {
+                val text = interpolation.replace(it, "").trim()
+                Regex("[A-Za-z]{2}").containsMatchIn(text) && text.any(Char::isWhitespace)
+            }
+            .toList()
+    }
+
+    @Test
+    fun messageSourcesHaveNoHardcodedUserFacingStrings() {
+        val root = sourceRoot()
+        val offenders = messageSources.flatMap { path ->
+            val file = File(root, path)
+            assertTrue("missing $file", file.isFile)
+            shownPhrases(file.readText()).map { "$path: \"$it\"" }
+        }
+        assertTrue(
+            "hard-coded user-facing strings (move them to strings.xml):\n" + offenders.joinToString("\n"),
+            offenders.isEmpty(),
+        )
+    }
+
+    @Test
+    fun theMessageGuardCatchesAPhrase() {
+        assertTrue(shownPhrases("""finish("Nothing was removed.")""").isNotEmpty())
+        assertTrue(shownPhrases("""?: "Server unreachable"""").isNotEmpty())
+        assertTrue(shownPhrases("""Log.w(TAG, "upload failed (${'$'}{e.message})")""").isEmpty())
+        assertTrue(shownPhrases("""const val COPY_FAILED = "Copy failed"""").isEmpty())
+        assertTrue(shownPhrases("""getString(R.string.sync_now)""").isEmpty())
+    }
 
     /** A string literal passed where the user will see or hear it. */
     private val literalArgument = Regex(

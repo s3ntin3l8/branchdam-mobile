@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.branchdam.mobile.EngineHolder
+import com.branchdam.mobile.R
 import com.branchdam.mobile.observer.MediaScanner
 import com.branchdam.mobile.triage.MediaDeleteCoordinator
 import com.branchdam.mobile.triage.MediaStoreDeleter
@@ -104,8 +105,7 @@ class SafeSpaceViewModel(application: Application) : AndroidViewModel(applicatio
                         checkedCount = candidates.size,
                         notYetVerifiedCount = 0,
                         isLoading = false,
-                        loadError = "Couldn't check archive status with the branchDAM server. " +
-                            "Nothing will be removed until it can be verified.",
+                        loadError = context.getString(R.string.safespace_check_failed),
                     )
                 }
                 return@launch
@@ -181,7 +181,7 @@ class SafeSpaceViewModel(application: Application) : AndroidViewModel(applicatio
                 toReclaim.map { ReclaimCandidate(it.contentUri, it.sizeBytes) },
             ) { uri -> SafeSpaceManager.reclaimWithCurrentState(context, uri) }
             if (plan.approved.isEmpty()) {
-                finishReclaim(SafeSpaceManager.nothingApprovedMessage(plan.keptReasons))
+                finishReclaim(context.getString(SafeSpaceManager.nothingApprovedMessage(plan.keptReasons)))
                 return@launch
             }
 
@@ -192,9 +192,15 @@ class SafeSpaceViewModel(application: Application) : AndroidViewModel(applicatio
                 val result = SafeSpaceManager.completeReclaim(plan, done.deleted)
                 val freedMb = result.freedBytesEstimate / (1024L * 1024L)
                 val message = if (result.reclaimedCount == 0) {
-                    "Nothing was removed from this device."
+                    context.getString(R.string.safespace_nothing_removed)
                 } else {
-                    "Reclaimed ${result.reclaimedCount} of ${result.eligibleCount} items, freed ~$freedMb MB"
+                    context.resources.getQuantityString(
+                        R.plurals.safespace_reclaimed,
+                        result.eligibleCount,
+                        result.reclaimedCount,
+                        result.eligibleCount,
+                        freedMb,
+                    )
                 }
                 finishReclaim(message)
             }
@@ -202,7 +208,7 @@ class SafeSpaceViewModel(application: Application) : AndroidViewModel(applicatio
                 // Another delete is still waiting on the user; undo the
                 // gate's flags rather than leave them dangling.
                 SafeSpaceManager.completeReclaim(plan, emptySet())
-                finishReclaim("Another delete is still waiting for confirmation.")
+                finishReclaim(context.getString(R.string.safespace_delete_in_progress))
             }
         }
     }
