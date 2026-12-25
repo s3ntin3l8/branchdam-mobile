@@ -744,3 +744,52 @@ func TestSyncEvents_ReviewedGuessKeepsItsConfidence(t *testing.T) {
 		t.Errorf("alias payload = %s", reqs[1].Payload)
 	}
 }
+
+// Identical photos share one server node: it is trashed only when the last
+// local item using it is deleted.
+func TestSyncEvents_DeleteSharedNodeSendsOnlyForLastCopy(t *testing.T) {
+	eng, q, srv := newEventTestEngine(t)
+	recordMedia(t, q, "L1", parentNodeUUID)
+	recordMedia(t, q, "L2", parentNodeUUID)
+
+	first := enqueueDelete(t, q, "L1")
+	syncEvents(t, eng, 10)
+	if got := eventRow(t, q, first).Status; got != queue.EventSkipped || len(srv.sent()) != 0 {
+		t.Fatalf("first delete: status = %s, sent = %d, want SKIPPED and nothing sent", got, len(srv.sent()))
+	}
+
+	enqueueDelete(t, q, "L2")
+	syncEvents(t, eng, 10)
+	if n := len(srv.sent()); n != 1 {
+		t.Fatalf("after second delete: sent = %d, want 1", n)
+	}
+}
+
+func TestSyncEvents_DeleteSharedNodeBothQueuedTogetherSendsOnce(t *testing.T) {
+	eng, q, srv := newEventTestEngine(t)
+	recordMedia(t, q, "L1", parentNodeUUID)
+	recordMedia(t, q, "L2", parentNodeUUID)
+	enqueueDelete(t, q, "L1")
+	enqueueDelete(t, q, "L2")
+
+	syncEvents(t, eng, 10)
+	if n := len(srv.sent()); n != 1 {
+		t.Fatalf("sent = %d, want 1", n)
+	}
+}
+
+// An item enqueued again after its delete holds the node again.
+func TestSyncEvents_DeleteKeepsNodeForReEnqueuedCopy(t *testing.T) {
+	eng, q, srv := newEventTestEngine(t)
+	recordMedia(t, q, "L1", parentNodeUUID)
+	recordMedia(t, q, "L2", parentNodeUUID)
+	enqueueDelete(t, q, "L1")
+	syncEvents(t, eng, 10)
+
+	recordMedia(t, q, "L1", parentNodeUUID)
+	enqueueDelete(t, q, "L2")
+	syncEvents(t, eng, 10)
+	if n := len(srv.sent()); n != 0 {
+		t.Fatalf("sent = %d, want 0", n)
+	}
+}
