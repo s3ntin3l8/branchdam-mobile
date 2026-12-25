@@ -841,7 +841,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             .map { directory.appendingPathComponent($0).path }
     }
 
-    enum ResourceCopy {
+    enum ResourceCopy: Sendable {
         case staged(String)
         case cloudOnly
         case failed
@@ -851,18 +851,12 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     /// filename cache. Existing queue rows may still own earlier copies.
     static func stageFreshResource(_ resource: PHAssetResource, allowNetwork: Bool) -> ResourceCopy {
         let done = DispatchSemaphore(value: 0)
-        let lock = NSLock()
-        var copy: ResourceCopy?
-        var expired = false
+        let pending = PendingResourceCopy()
         copyResourceAtomically(
             resource: resource, filename: "\(UUID().uuidString)_\(resource.originalFilename)",
             directory: stagedMediaDirectory(), allowNetwork: allowNetwork
         ) { result in
-            let accepted = lock.withLock {
-                guard !expired else { return false }
-                copy = result
-                return true
-            }
+            let accepted = pending.accept(result)
             // PhotoKit may finish after the caller has moved on. This
             // unique staged file was never handed to the queue.
             if !accepted, case .staged(let path) = result {
@@ -876,10 +870,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         if done.wait(timeout: .now() + .seconds(timeoutSeconds)) == .timedOut {
             NSLog("PhotoKitObserver: timed out staging an asset resource")
         }
-        return lock.withLock {
-            expired = true
-            return copy ?? .failed
-        }
+        return pending.expire() ?? .failed
     }
 
     /**
@@ -891,7 +882,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         resource: PHAssetResource,
         filename: String,
         directory: URL = stagedMediaDirectory(),
-        completion: @escaping (String?) -> Void
+        completion: @escaping @Sendable (String?) -> Void
     ) {
         copyResourceAtomically(resource: resource, filename: filename, directory: directory, allowNetwork: true) {
             if case .staged(let path) = $0 {
@@ -904,7 +895,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
 
     private static func copyResourceAtomically(
         resource: PHAssetResource, filename: String, directory: URL, allowNetwork: Bool,
-        completion: @escaping (ResourceCopy) -> Void
+        completion: @escaping @Sendable (ResourceCopy) -> Void
     ) {
         let targetURL = directory.appendingPathComponent(filename)
         if FileManager.default.fileExists(atPath: targetURL.path),
@@ -947,6 +938,30 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
                 try? FileManager.default.removeItem(at: partURL)
                 completion(.failed)
             }
+        }
+    }
+}
+
+/// Hands a staged copy from PhotoKit's completion to the waiting caller, and
+/// refuses one that arrives after the caller gave up. Unchecked: every access
+/// holds the lock.
+private final class PendingResourceCopy: @unchecked Sendable {
+    private let lock = NSLock()
+    private var copy: PhotoKitObserver.ResourceCopy?
+    private var expired = false
+
+    func accept(_ result: PhotoKitObserver.ResourceCopy) -> Bool {
+        lock.withLock {
+            guard !expired else { return false }
+            copy = result
+            return true
+        }
+    }
+
+    func expire() -> PhotoKitObserver.ResourceCopy? {
+        lock.withLock {
+            expired = true
+            return copy
         }
     }
 }
