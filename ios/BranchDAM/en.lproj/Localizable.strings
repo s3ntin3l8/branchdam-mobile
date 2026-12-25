@@ -179,6 +179,7 @@
 "Pending Queue" = "Pending Queue";
 "Last Sync" = "Last Sync";
 "Retry Failed Uploads (%lld)" = "Retry Failed Uploads (%lld)";
+"The app tries again on its own. Check the free space on this device and the connection to iCloud." = "The app tries again on its own. Check the free space on this device and the connection to iCloud.";
 "Active Upload" = "Active Upload";
 "%@ / %@" = "%1$@ / %2$@";
 "Item %lld of %lld" = "Item %1$lld of %2$lld";

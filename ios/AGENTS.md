@@ -85,7 +85,9 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
   whose upload row is `COMPLETED`/`OFFLOADED`; an import deletes the copy it just staged when the core deduplicated it.
   Never delete other unreferenced staged files outside the 7-day prune: another import may not have enqueued yet.
 - **Camera-roll observation** advances its persisted position (PhotoKit change token, else a creation-date cursor)
-  only after new assets are staged in the core's `pending_import` table.
+  only after new assets are staged in the core's `pending_import` table and deletions are recorded. An edit that cannot be
+  recorded does not hold it back: its asset ID is persisted first (`BranchDamKeys.cameraRollUpdateRetries`), retried on
+  later scans with backoff and counted on the Sync tab.
 
 ## First run
 

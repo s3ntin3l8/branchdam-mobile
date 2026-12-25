@@ -134,6 +134,11 @@ public enum BranchDamKeys: String {
     /// Read and written by `CameraRollCursorStore`.
     case cameraRollChangeToken = "branchdam_photokit_change_token"
 
+    /// Asset IDs whose edits could not be recorded yet, with their backoff.
+    /// iOS only. Written by `CameraRollCursorStore`, counted by
+    /// `SyncStatusViewModel`.
+    case cameraRollUpdateRetries = "branchdam_photokit_update_retries"
+
     /// User-selected color-scheme mode. Stored as "system", "light", or
     /// "dark" to match the Android `ThemeMode` enum name convention so a
     /// cross-platform inspection tool can target one key string.

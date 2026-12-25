@@ -160,6 +160,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         // failed read is nil, not "nothing queued": persistIntent then
         // asks per asset rather than re-staging the whole library.
         queuedStatuses = BranchDamCoreBridge.shared.loadAllMediaStatuses()
+        // After the new assets, whichever way they are found.
+        defer { scheduleUpdateRetries() }
 
         let includeHidden = PhotoKitAssetFetch.includesHiddenPhotos()
         if let token = loadToken() {
@@ -198,10 +200,22 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         finishScan(persisted: result.persisted)
     }
 
+    /// Retries the listed edits whose backoff is over. Each is its own
+    /// block, so a scan already waiting on the queue runs between them.
+    private func scheduleUpdateRetries() {
+        for id in cursor.dueUpdateRetryIDs {
+            scanQueue.async {
+                guard Self.libraryReadable, BranchDamCoreBridge.shared.isInitialized else { return }
+                self.cursor.attemptUpdate(id, record: self.recordUpdatedAsset)
+            }
+        }
+    }
+
     /// Walks the persistent change history one change at a time. A
-    /// change's token is saved only after its insertions, updated renditions
-    /// and deletions were recorded; the walk stops at the
-    /// first change that could not be recorded, so it is retried.
+    /// change's token is saved only after its insertions and deletions were
+    /// recorded, and each updated rendition was recorded or listed for retry;
+    /// the walk stops at the first insertion or deletion that could not be
+    /// recorded, so it is retried.
     private func scanPersistentChanges(
         since token: PHPersistentChangeToken,
         includeHidden: Bool
@@ -223,6 +237,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             guard Self.commitChange(
                 insertionsRecorded: result.complete,
                 updatedIDs: details.updatedLocalIdentifiers.subtracting(details.deletedLocalIdentifiers),
+                retries: cursor,
                 recordUpdate: recordUpdatedAsset,
                 recordRemovals: { recordRemovals(Array(details.deletedLocalIdentifiers)) },
                 advance: {
@@ -239,11 +254,17 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     static func commitChange(
         insertionsRecorded: Bool,
         updatedIDs: Set<String>,
+        retries: CameraRollCursorStore,
         recordUpdate: (String) -> Bool,
         recordRemovals: () -> Bool,
         advance: () -> Void
     ) -> Bool {
-        guard insertionsRecorded, updatedIDs.allSatisfy(recordUpdate), recordRemovals() else { return false }
+        guard insertionsRecorded else { return false }
+        // A failed update is listed in [retries] before the token can move.
+        for id in updatedIDs.sorted() {
+            retries.attemptUpdate(id, record: recordUpdate)
+        }
+        guard recordRemovals() else { return false }
         advance()
         return true
     }
@@ -472,6 +493,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             processRemovals(removed, statuses: statuses) { id in
                 if recorded { recorded = !bridge.enqueueDeleteEvent(localID: id).isEmpty }
             }
+            // A deleted asset has no edit left to back up.
+            if recorded { cursor.removeUpdateRetries(localIdentifiers) }
             return recorded
         }
     }
