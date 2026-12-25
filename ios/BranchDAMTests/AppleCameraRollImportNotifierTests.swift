@@ -412,6 +412,29 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         waitForRunningTime(for: [finished], timeout: 15.0)
     }
 
+    /// The scan requests the import and then waits, with nothing running
+    /// yet: the waiter must not overtake the request.
+    func testWhenAutoImportIdleWaitsForAPassRequestedJustBefore() {
+        _ = engine.stagePendingImport(PendingImportItem(localId: "A/L0/001", filename: "a.heic", capturedAtUnix: 1, createdAtUnix: 1))
+        let stager = HeldStager()
+        let notifier = AppleCameraRollImportNotifier(engine: engine, stager: stager, afterImport: { _, _ in })
+        let idle = HandledFlag()
+        let finished = expectation(description: "auto-import idle")
+        let staging = expectation(description: "pass staging")
+        stager.onStage = { staging.fulfill() }
+
+        notifier.importAllPending()
+        notifier.whenAutoImportIdle {
+            idle.value = true
+            finished.fulfill()
+        }
+
+        waitForRunningTime(for: [staging], timeout: 15.0)
+        XCTAssertFalse(idle.value)
+        stager.release()
+        waitForRunningTime(for: [finished], timeout: 15.0)
+    }
+
     func testStillPairPlanSelectionUsesUniformTypeNotOrder() {
         let dng = UTType.rawImage.identifier
         let jpg = UTType.jpeg.identifier

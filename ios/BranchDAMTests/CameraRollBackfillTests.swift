@@ -362,7 +362,11 @@ final class CameraRollBackfillTests: XCTestCase {
         let savedSweep = manager.afterBatchSweep
         let savedBackfill = manager.continueBackfill
         let savedSchedule = manager.schedule
+        let savedScan = manager.scanCameraRoll
+        // The real scan reads the photo library.
+        manager.scanCameraRoll = { $0() }
         defer {
+            manager.scanCameraRoll = savedScan
             manager.runSyncBatch = savedBatch
             manager.afterBatchSweep = savedSweep
             manager.continueBackfill = savedBackfill
@@ -404,7 +408,11 @@ final class CameraRollBackfillTests: XCTestCase {
         let savedSweep = manager.afterBatchSweep
         let savedBackfill = manager.continueBackfill
         let savedSchedule = manager.schedule
+        let savedScan = manager.scanCameraRoll
+        // The real scan reads the photo library.
+        manager.scanCameraRoll = { $0() }
         defer {
+            manager.scanCameraRoll = savedScan
             manager.runSyncBatch = savedBatch
             manager.afterBatchSweep = savedSweep
             manager.continueBackfill = savedBackfill

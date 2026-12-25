@@ -481,6 +481,76 @@ final class BackgroundSyncManagerTests: XCTestCase {
         XCTAssertEqual(calls.calls, ["complete(false)", "schedule(true)"])
     }
 
+    /// The real auto-import, with its default `afterImport`: a pass that
+    /// ends after the expiry starts no drain, and the next one does.
+    func testAutoImportEndingAfterExpiryStartsNoDrain() {
+        let manager = BackgroundSyncManager.shared
+        let savedBatch = manager.runSyncBatch
+        let savedSweep = manager.afterBatchSweep
+        let savedSchedule = manager.scheduleWithWorkRemaining
+        let savedBegin = manager.beginBackgroundTask
+        let savedEnd = manager.endBackgroundTask
+        let savedActive = manager.isAppActive
+        defer {
+            manager.runSyncBatch = savedBatch
+            manager.afterBatchSweep = savedSweep
+            manager.scheduleWithWorkRemaining = savedSchedule
+            manager.beginBackgroundTask = savedBegin
+            manager.endBackgroundTask = savedEnd
+            manager.isAppActive = savedActive
+            manager.resetReportedPathForTesting()
+        }
+        // The import's sync reads the measured path.
+        manager.updatePath(isExpensive: false, usesCellular: false)
+
+        let calls = SyncCallRecorder()
+        let batchStarted = expectation(description: "batch started")
+        manager.isAppActive = { false }
+        manager.beginBackgroundTask = { _ in UIBackgroundTaskIdentifier(rawValue: 42) }
+        manager.endBackgroundTask = { _ in }
+        manager.afterBatchSweep = {}
+        manager.scheduleWithWorkRemaining = { _ in }
+        manager.runSyncBatch = { _, _ in
+            calls.record("batch")
+            batchStarted.fulfill()
+            return .success(uploaded: 0, eventsSent: 0)
+        }
+
+        let engine = FakePendingImportEngine()
+        let notifier = AppleCameraRollImportNotifier(engine: engine, stager: ImmediateStager())
+        _ = engine.stagePendingImport(PendingImportItem(localId: "A/L0/001", filename: "a.heic", capturedAtUnix: 1, createdAtUnix: 1))
+        let finishScan = LockedBox<(@Sendable () -> Void)?>(nil)
+        manager.scanCameraRoll = { done in
+            finishScan.value = {
+                notifier.importAllPending()
+                notifier.whenAutoImportIdle(done)
+            }
+        }
+
+        let queue = DispatchQueue(label: "test.backgroundSync.expiryDuringImport", qos: .userInitiated)
+        let expire = manager.runBackgroundSync(
+            isOnCellular: false,
+            queue: queue,
+            complete: { _ in },
+            cancel: {}
+        )
+        expire()
+        XCTAssertTrue(manager.holdsAutoImportDrain)
+        finishScan.value?()
+        let idle = expectation(description: "import finished")
+        notifier.whenAutoImportIdle { idle.fulfill() }
+        waitForRunningTime(for: [idle], timeout: 15.0)
+
+        XCTAssertEqual(engine.enqueued.map { $0.localID }, ["A/L0/001"])
+        XCTAssertEqual(calls.calls, [])
+        XCTAssertFalse(manager.holdsAutoImportDrain)
+
+        // The hold is over: a later import syncs as before.
+        _ = engine.stagePendingImport(PendingImportItem(localId: "B/L0/001", filename: "b.heic", capturedAtUnix: 2, createdAtUnix: 2))
+        notifier.importAllPending()
+        waitForRunningTime(for: [batchStarted], timeout: 15.0)
+    }
+
     /// The scan's auto-import starts a drain under a short `UIApplication`
     /// task; once the processing task has joined it, that task's expiry
     /// must not cancel it.
@@ -1164,5 +1234,11 @@ private final class SyncCallRecorder: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return _calls
+    }
+}
+
+private struct ImmediateStager: AssetStager {
+    func stage(localIdentifier: String, filename: String, completion: @escaping @Sendable (String?) -> Void) {
+        completion("/tmp/staged/\(filename)")
     }
 }

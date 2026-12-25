@@ -224,8 +224,44 @@ public class BackgroundSyncManager: @unchecked Sendable {
         try BGTaskScheduler.shared.submit(request)
     }
 
+    /// Whether the app is in the foreground. Injectable for tests.
+    var isAppActive: @Sendable () -> Bool = {
+        BackgroundSyncManager.onMainActorSync { UIApplication.shared.applicationState == .active }
+    }
+
     private let sessionLock = NSLock()
     private var activeSession: DrainSession?
+    /// Expired processing tasks whose scan is still running; guarded by
+    /// `sessionLock`.
+    private var expiredScans = 0
+
+    /// Whether an auto-import pass must not start a drain: its processing
+    /// task has already expired and completed. Not in the foreground, where
+    /// the drain is the user's. May block on the main thread.
+    var holdsAutoImportDrain: Bool {
+        sessionLock.lock()
+        let held = expiredScans > 0
+        sessionLock.unlock()
+        return held && !isAppActive()
+    }
+
+    private func holdDrain(for run: ScanRun) {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
+        guard !run.finished, !run.held else { return }
+        run.held = true
+        expiredScans += 1
+    }
+
+    private func scanFinished(_ run: ScanRun) {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
+        run.finished = true
+        if run.held {
+            run.held = false
+            expiredScans -= 1
+        }
+    }
 
     private static let defaultBatchSize = 10
     private static let defaultTimeoutSecs = 120
@@ -502,10 +538,13 @@ public class BackgroundSyncManager: @unchecked Sendable {
         let drain = ExpiringWork()
         let backfill = ExpiringWork()
         let continueBackfill = continueBackfill
+        let scan = ScanRun()
         let expirationHandler: @Sendable () -> Void = { [weak self] in
-            // Still scanning: stop a drain something else is running, as
-            // joining it would have. The import's own drain is not started.
+            // Still scanning: keep the scan's auto-import from starting a
+            // drain, and stop one something else is running, as joining it
+            // would have.
             if !drain.expire() {
+                self?.holdDrain(for: scan)
                 self?.cancelSync()
             }
             backfill.expire()
@@ -527,6 +566,8 @@ public class BackgroundSyncManager: @unchecked Sendable {
             }
         }
         scanCameraRoll { [weak self] in
+            // After the import's `afterImport`, so the hold covered it.
+            self?.scanFinished(scan)
             drain.start {
                 guard let self else { return {} }
                 return self.joinDrain(
@@ -787,6 +828,13 @@ final class ForegroundBackgroundTaskTracker: @unchecked Sendable {
 
         endTask(id)
     }
+}
+
+/// One processing task's camera-roll scan; guarded by the manager's
+/// `sessionLock`.
+private final class ScanRun: @unchecked Sendable {
+    var finished = false
+    var held = false
 }
 
 /// Work started partway through a background task: not started once the
