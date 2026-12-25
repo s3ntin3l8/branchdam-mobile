@@ -50,13 +50,12 @@ public struct AppleServerRemovals: Sendable {
     }
 
     /**
-     * The assets to offer. A removal whose asset is gone is answered
-     * `not_found` here, but only with full library access: otherwise an
-     * unseen asset may still be there, so it waits.
-     *
-     * An asset is offered only when the server removed its own file. A
-     * removal naming just a companion (an edit, the video of a Live Photo)
-     * stays pending: deleting the asset would delete the original too.
+     * The assets to offer. An asset is offered only when the server removed
+     * its own file. Removals naming just its companions (an edit, the video
+     * of a Live Photo) are answered `declined` here: deleting the asset would
+     * delete the original too. A removal whose asset is gone is answered
+     * `not_found`, or `removed` when this app deleted it. All these answers
+     * need full library access: otherwise they wait.
      */
     public func pendingItems() -> [ServerRemovalItem] {
         // Not while `apply` is between its delete and its answer: the asset
@@ -71,14 +70,20 @@ public struct AppleServerRemovals: Sendable {
             deletes.remove(Array(present))
             if status == .authorized {
                 let deleted = deletes.assetIDs()
-                let gone = groups.filter { !present.contains($0.key) }.values.flatMap { $0 }
-                if !gone.isEmpty {
-                    _ = engine.recordRemovalResults(
-                        Dictionary(uniqueKeysWithValues: gone.map {
-                            ($0.id, deleted.contains(AssetResourcePlan.parentAssetID(of: $0.localId))
-                                ? Self.removed : Self.notFound)
-                        })
-                    )
+                var results = [Int64: String]()
+                for (assetID, entries) in groups {
+                    let result: String
+                    if !present.contains(assetID) {
+                        result = deleted.contains(assetID) ? Self.removed : Self.notFound
+                    } else if !entries.contains(where: { $0.localId == assetID }) {
+                        result = Self.declined
+                    } else {
+                        continue
+                    }
+                    for entry in entries { results[entry.id] = result }
+                }
+                if !results.isEmpty {
+                    _ = engine.recordRemovalResults(results)
                 }
             }
             var offered = Set<String>()
