@@ -188,6 +188,18 @@ class SyncStatusViewModelTest {
     }
 
     @Test
+    fun testCheckConnection_accountDisabledDoesNotAskToRepair() = runTest(testDispatcher) {
+        SyncStatusViewModel.testConnectionFn = { false }
+        SyncStatusViewModel.testConnectionDetailedFn = { "branchdam: ACCOUNT_DISABLED: http error 403" }
+
+        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.accountDisabled)
+        assertFalse(viewModel.uiState.value.needsRepair)
+    }
+
+    @Test
     fun testCheckConnection_transientFailureKeepsNeedsRepairFalse() = runTest(testDispatcher) {
         SyncStatusViewModel.testConnectionFn = { false }
         SyncStatusViewModel.testConnectionDetailedFn = { "Connection timed out" }

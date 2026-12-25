@@ -165,6 +165,8 @@ public class GalleryViewModel: ObservableObject {
                 collectionsState = .unsupported
             case CoreErrorCodes.authFailed:
                 collectionsState = .authFailed
+            case CoreErrorCodes.accountDisabled:
+                collectionsState = .accountDisabled
             default:
                 collectionsState = .failed(error.localizedDescription)
             }

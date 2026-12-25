@@ -157,6 +157,11 @@ const (
 	// re-pair. NETWORK_ERROR stays reserved for transport failures and
 	// other HTTP errors (5xx and the like).
 	CodeAuthFailed = "AUTH_FAILED"
+	// CodeAccountDisabled: the server answered 403 ACCOUNT_DISABLED: the
+	// user who paired this device is disabled. The shell should say so and
+	// wait, not ask to re-pair. Same string as client.CodeAccountDisabled,
+	// which errToError passes through.
+	CodeAccountDisabled = "ACCOUNT_DISABLED"
 	// CodeServerUnsupported: the server answered 404, or a non-JSON 2xx
 	// (e.g. its web app's HTML), on the asset list route (ListServerAssets),
 	// the thumbnail route, the asset detail route (BindingGetServerAssetDetail),
@@ -205,6 +210,8 @@ func errToError(err error) *Error {
 //     IO_ERROR) → INTERNAL (transient; shell should retry)
 //   - Credential rejection (client.ClientError with AUTH_FAILED) →
 //     AUTH_FAILED (the device must be re-paired; not a verdict)
+//   - A disabled account (ACCOUNT_DISABLED) → ACCOUNT_DISABLED (not a
+//     verdict either; the file is kept)
 //   - engine.ErrLocalFlagSetFailed (typed sentinel from
 //     core/engine) → DB_ERROR (transient; the local flag write
 //     failed, shell should retry)
@@ -229,6 +236,9 @@ func reclaimErrorToBranchdamError(err error) *Error {
 		}
 		if ce.Code == client.CodeAuthFailed {
 			return newError(CodeAuthFailed, "reclaim: %s", err.Error())
+		}
+		if ce.Code == client.CodeAccountDisabled {
+			return newError(CodeAccountDisabled, "reclaim: %s", err.Error())
 		}
 	}
 

@@ -1099,6 +1099,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 Log.w(TAG, "loadCollections failed: $t")
                 when (coreErrorCode(t.message)) {
                     CoreErrorCodes.AUTH_FAILED -> CollectionsState.AuthFailed
+                    CoreErrorCodes.ACCOUNT_DISABLED -> CollectionsState.AccountDisabled
                     CoreErrorCodes.SERVER_UNSUPPORTED -> CollectionsState.Unsupported
                     else -> CollectionsState.Failed(t.message ?: t.toString())
                 }

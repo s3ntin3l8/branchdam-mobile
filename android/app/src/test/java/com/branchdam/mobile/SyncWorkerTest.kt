@@ -320,6 +320,25 @@ class SyncWorkerDrainLoopTest {
     }
 
     @Test
+    fun testAccountDisabledStopsWithoutRetryOrRepairFlag() = kotlinx.coroutines.runBlocking {
+        SyncWorker.recordOutcome(prefs, SyncWorker.Decision.AUTH_FAILED, 1_000L)
+        var calls = 0
+        SyncWorker.pendingCountFn = { 5L }
+        SyncWorker.syncBatchFn = { _, _ ->
+            calls++
+            SyncBatchOutcome.Failed(CoreErrorCodes.ACCOUNT_DISABLED, "branchdam: ACCOUNT_DISABLED: http error 403")
+        }
+
+        assertEquals(androidx.work.ListenableWorker.Result.failure(), buildWorker().doWork())
+        assertEquals(1, calls)
+        assertTrue(prefs.getLong(BranchDamKeys.SYNC_ACCOUNT_DISABLED_AT, 0L) > 0L)
+        assertEquals(0L, prefs.getLong(BranchDamKeys.SYNC_AUTH_FAILED_AT, 0L))
+
+        SyncWorker.recordOutcome(prefs, SyncWorker.Decision.SUCCESS, 2_000L)
+        assertEquals(0L, prefs.getLong(BranchDamKeys.SYNC_ACCOUNT_DISABLED_AT, 0L))
+    }
+
+    @Test
     fun testContextCanceledContinuesOnlyWhenPendingCountDropped() = kotlinx.coroutines.runBlocking {
         var pending = 15L
         var calls = 0

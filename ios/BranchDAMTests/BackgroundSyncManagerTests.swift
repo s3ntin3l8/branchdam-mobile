@@ -178,6 +178,24 @@ final class BackgroundSyncManagerTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: key))
     }
 
+    func testRecordOutcomeAccountDisabledIsNotAnAuthFailure() {
+        let suiteName = "BackgroundSyncManagerTests.accountDisabled.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let authKey = BranchDamKeys.syncAuthFailedAt.rawValue
+        let disabledKey = BranchDamKeys.syncAccountDisabledAt.rawValue
+        let now = Date(timeIntervalSince1970: 1_000)
+
+        BackgroundSyncManager.recordOutcome(.failed(code: CoreErrorCodes.authFailed), defaults: defaults, now: now)
+        BackgroundSyncManager.recordOutcome(.failed(code: CoreErrorCodes.accountDisabled), defaults: defaults, now: now)
+        XCTAssertEqual(defaults.double(forKey: disabledKey), 1_000)
+        XCTAssertNil(defaults.object(forKey: authKey))
+
+        BackgroundSyncManager.recordOutcome(.success(uploaded: 0, eventsSent: 0), defaults: defaults, now: now)
+        XCTAssertNil(defaults.object(forKey: disabledKey))
+    }
+
     func testTriggerImmediateSyncAuthFailedStoresSyncAuthFailedAt() {
         let manager = BackgroundSyncManager.shared
         let savedBatch = manager.runSyncBatch

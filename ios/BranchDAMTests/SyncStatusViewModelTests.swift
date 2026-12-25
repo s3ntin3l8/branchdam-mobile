@@ -62,6 +62,21 @@ final class SyncStatusViewModelTests: XCTestCase {
         XCTAssertFalse(vm.needsRepair)
     }
 
+    @MainActor
+    func testAccountDisabledDiagnosticDoesNotAskToRepair() {
+        let suiteName = "SyncStatusViewModelTests.accountDisabled.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let vm = SyncStatusViewModel(defaults: defaults)
+        vm.applyConnectionDiagnostic("branchdam: ACCOUNT_DISABLED: http error 403")
+        XCTAssertTrue(vm.accountDisabled)
+        XCTAssertFalse(vm.needsRepair)
+
+        vm.applyConnectionDiagnostic(nil)
+        XCTAssertFalse(vm.accountDisabled)
+    }
+
     func testFreeSpaceLabelShowsOnlyWhenKnown() {
         let known = ServerSpaceStatus(known: true, freeBytes: 1_200_000_000_000, totalBytes: 2_000_000_000_000, lowSpace: false, paused: false)
         let label = SyncStatusViewModel.serverFreeSpaceLabel(known)

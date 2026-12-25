@@ -3,6 +3,8 @@ import Foundation
 /// Well-known error codes returned by the Go core (root `branchdam.go`).
 public enum CoreErrorCodes {
     public static let authFailed = "AUTH_FAILED"
+    /// The user who paired this device is disabled: wait, don't re-pair.
+    public static let accountDisabled = "ACCOUNT_DISABLED"
     public static let serverUnsupported = "SERVER_UNSUPPORTED"
     public static let contextCanceled = "CONTEXT_CANCELED"
     public static let verifiedRequired = "VERIFIED_REQUIRED"

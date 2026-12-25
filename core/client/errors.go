@@ -79,11 +79,17 @@ const (
 	// CodePathConflict: the server answered 409 PATH_CONFLICT, another
 	// live node already holds the path. Permanent.
 	CodePathConflict = "PATH_CONFLICT"
+	// CodeAccountDisabled: the server answered 403 ACCOUNT_DISABLED, the
+	// user who paired this device is disabled. Nothing is revoked: the
+	// device waits for an admin to re-enable the account; re-pairing does
+	// not help.
+	CodeAccountDisabled = "ACCOUNT_DISABLED"
 )
 
 // codeForResponse is CodeForStatus that first reads the "code" of the
 // server's problem+json body, passing through the codes the client acts on.
-// body must be the whole body, not the truncated ClientError.Body.
+// A body cut off mid-JSON reads as carrying no code, so callers pass the
+// whole body, or at least MaxErrorBodyBytes of it for the short 403 envelope.
 func codeForResponse(status int, body []byte) string {
 	var problem struct {
 		Code string `json:"code"`
@@ -91,7 +97,8 @@ func codeForResponse(status int, body []byte) string {
 	if json.Unmarshal(body, &problem) == nil {
 		switch {
 		case status == http.StatusBadRequest && problem.Code == CodePathReserved,
-			status == http.StatusConflict && problem.Code == CodePathConflict:
+			status == http.StatusConflict && problem.Code == CodePathConflict,
+			status == http.StatusForbidden && problem.Code == CodeAccountDisabled:
 			return problem.Code
 		}
 	}
@@ -104,6 +111,13 @@ func codeForResponse(status int, body []byte) string {
 func IsPermanentError(err error) bool {
 	var ce *ClientError
 	return errors.As(err, &ce) && (ce.Code == CodePathReserved || ce.Code == CodePathConflict)
+}
+
+// IsAccountDisabledError reports whether err is (or wraps) a ClientError for
+// a disabled account.
+func IsAccountDisabledError(err error) bool {
+	var ce *ClientError
+	return errors.As(err, &ce) && ce.Code == CodeAccountDisabled
 }
 
 // CodeForStatus returns the ClientError code for a non-2xx HTTP status:
@@ -132,11 +146,13 @@ func IsAuthStatus(status int) bool {
 	return status == 401 || status == 403
 }
 
-// IsAuthError reports whether err is (or wraps) a ClientError for a
-// credential rejection.
+// IsAuthError reports whether err is (or wraps) a ClientError saying the
+// server refuses this device as a whole: rejected credentials or a disabled
+// account. A sync stops on either without using a retry; only the former
+// calls for re-pairing.
 func IsAuthError(err error) bool {
 	var ce *ClientError
-	return errors.As(err, &ce) && ce.Code == CodeAuthFailed
+	return errors.As(err, &ce) && (ce.Code == CodeAuthFailed || ce.Code == CodeAccountDisabled)
 }
 
 // IsNoResponseError reports whether err is (or wraps) a ClientError for a

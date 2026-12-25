@@ -391,6 +391,8 @@ public class AppleSafeSpaceManager {
         switch coreErrorCode(engineReason) {
         case CoreErrorCodes.authFailed:
             return String(localized: "The server rejected this device. Pair it again in Settings")
+        case CoreErrorCodes.accountDisabled:
+            return String(localized: "Account disabled — ask your branchDAM admin to re-enable it")
         case CoreErrorCodes.verifiedRequired:
             break
         default:
