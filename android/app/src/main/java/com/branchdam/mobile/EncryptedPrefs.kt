@@ -5,6 +5,12 @@ import android.content.SharedPreferences
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import java.io.File
+import java.security.KeyStore
+import javax.crypto.AEADBadTagException
+import javax.crypto.Cipher
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Helper that produces the SharedPreferences instance used to hold
@@ -29,6 +35,7 @@ import androidx.security.crypto.MasterKey
 object EncryptedPrefs {
 
     private const val TAG = "EncryptedPrefs"
+    private const val MAX_CAUSE_DEPTH = 10
 
     /**
      * Keystore master-key alias. Pinned in source so multiple
@@ -74,8 +81,18 @@ object EncryptedPrefs {
     }
 
     /**
+     * Test seam: reports whether the Keystore master key under [alias] can
+     * encrypt and decrypt right now.
+     */
+    @androidx.annotation.VisibleForTesting
+    internal var masterKeyProbe: (alias: String) -> Boolean = ::roundTripsWithKeystore
+
+    /**
      * Returns an EncryptedSharedPreferences for [name], or null if
-     * Keystore initialization fails. The returned object is cached
+     * Keystore initialization fails. A file that was written under a
+     * different master key (copied from another phone) can never be read
+     * again, so it is deleted and replaced by an empty one, and the device
+     * is marked as unpaired. Any other failure leaves the file alone. The returned object is cached
      * for the lifetime of the process because MasterKey construction
      * involves a Keystore round-trip that we don't want to pay per
      * read.
@@ -86,21 +103,77 @@ object EncryptedPrefs {
             return cachedPrefs
         }
 
-        return try {
-            val masterKey = masterKeyBuilder(context, MASTER_KEY_ALIAS)
-            val prefs = encryptedPrefsFactory(context, name, masterKey)
-            if (name == SECURE_PREFS_NAME && prefs != null) {
-                cachedPrefs = prefs
-            }
-            prefs
+        val prefs = try {
+            open(context, name)
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to initialize encrypted prefs '$name': $t")
-            if (name == SECURE_PREFS_NAME) {
-                cachedPrefs = null
-            }
-            null
+            if (name == SECURE_PREFS_NAME) recoverUndecryptable(context, t) else null
         }
+        if (name == SECURE_PREFS_NAME) cachedPrefs = prefs
+        return prefs
     }
+
+    private fun open(context: Context, name: String): SharedPreferences? =
+        encryptedPrefsFactory(context, name, masterKeyBuilder(context, MASTER_KEY_ALIAS))
+
+    /** True when the encrypted prefs file is on disk, readable or not. */
+    internal fun secureFileExists(context: Context): Boolean =
+        File(context.dataDir, "shared_prefs/$SECURE_PREFS_NAME.xml").exists()
+
+    /**
+     * Deletes the secure prefs only if they are provably unreadable for
+     * good: decryption fails authentication twice while the master key
+     * itself works. A Keystore that is busy, locked or broken fails the
+     * probe or throws something else, and the file is kept.
+     */
+    private fun recoverUndecryptable(context: Context, failure: Throwable): SharedPreferences? = try {
+        if (!isAuthenticationFailure(failure) || !secureFileExists(context)) {
+            null
+        } else {
+            val second = runCatching { open(context, SECURE_PREFS_NAME) }
+            val again = second.exceptionOrNull()
+            when {
+                again == null -> second.getOrNull()
+                !isAuthenticationFailure(again) || !masterKeyProbe(MASTER_KEY_ALIAS) -> null
+                !markUnpaired(context) -> null
+                else -> {
+                    Log.w(TAG, "Encrypted prefs were written with another key; deleting them. Pair this device again.")
+                    context.deleteSharedPreferences(SECURE_PREFS_NAME)
+                    open(context, SECURE_PREFS_NAME)
+                }
+            }
+        }
+    } catch (t: Throwable) {
+        Log.e(TAG, "Could not replace the unreadable encrypted prefs: $t")
+        null
+    }
+
+    private fun isAuthenticationFailure(failure: Throwable): Boolean =
+        generateSequence(failure) { it.cause }.take(MAX_CAUSE_DEPTH).any { it is AEADBadTagException }
+
+    /**
+     * Records, before the file is deleted, that the stored pairing is gone:
+     * the Sync and Lineage tabs then ask the user to pair, and
+     * [InstallationGuard] learns that older data may be from another phone.
+     */
+    private fun markUnpaired(context: Context): Boolean =
+        context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(BranchDamKeys.PAIRED_SERVER_URL)
+            .putBoolean(BranchDamKeys.PAIRED_CONFIRMED_MIGRATED, true)
+            .putBoolean(BranchDamKeys.UNOWNED_QUEUE_IS_FOREIGN, true)
+            .commit()
+
+    private fun roundTripsWithKeystore(alias: String): Boolean = runCatching {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val key = keyStore.getKey(alias, null) as SecretKey
+        val plain = byteArrayOf(1, 2, 3, 4)
+        val encrypt = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key) }
+        val sealed = encrypt.doFinal(plain)
+        val decrypt = Cipher.getInstance("AES/GCM/NoPadding")
+            .apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, encrypt.iv)) }
+        decrypt.doFinal(sealed).contentEquals(plain)
+    }.getOrDefault(false)
 
     /**
      * Resets the cached SharedPreferences instance between test runs.

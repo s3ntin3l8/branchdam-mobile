@@ -11,6 +11,7 @@ import com.branchdam.mobile.BuildConfig
 import com.branchdam.mobile.ConnectionSettingsStore
 import com.branchdam.mobile.EncryptedPrefs
 import com.branchdam.mobile.EngineHolder
+import com.branchdam.mobile.InstallationGuard
 import com.branchdam.mobile.PairingResult
 import com.branchdam.mobile.mapPairingResult
 import com.branchdam.mobile.R
@@ -482,7 +483,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             val context = getApplication<Application>()
             val dbPath = defaultEngineDbPath(context.filesDir)
             val devHosts = UrlValidator.cleartextHostsCsv(BuildConfig.DEBUG)
-            val initSuccess = engineInit(
+            val initSuccess = InstallationGuard.recheckIfBlocked(context, securePrefs != null) && engineInit(
                 dbPath,
                 _serverUrl.value,
                 _apiKey.value,

@@ -264,6 +264,13 @@ object BranchDamKeys {
     /** Set once [migratePairingConfirmed] has run, so it only ever runs on the first launch of the version that added [PAIRED_SERVER_URL]. */
     const val PAIRED_CONFIRMED_MIGRATED = "branchdam_paired_confirmed_migrated"
 
+    /**
+     * Set when nothing shows that an ownerless queue.db is this phone's: its
+     * encrypted prefs were missing, or unreadable and deleted. Cleared by
+     * [InstallationGuard] once it has dealt with the queue.
+     */
+    const val UNOWNED_QUEUE_IS_FOREIGN = "branchdam_unowned_queue_is_foreign"
+
     /** Default background sync interval in minutes. */
     const val DEFAULT_SYNC_INTERVAL_MINUTES = 15
 

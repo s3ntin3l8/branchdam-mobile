@@ -1225,7 +1225,7 @@ internal class FirstAttemptGate {
     }
 }
 
-fun defaultEngineDbPath(filesDir: File): String = File(filesDir, "branchdam_queue.db").absolutePath
+fun defaultEngineDbPath(filesDir: File): String = File(filesDir, InstallationGuard.DB_NAME).absolutePath
 
 /** How an [EngineHolder.syncBatchDetailed] call ended. */
 sealed class SyncBatchOutcome {
