@@ -378,13 +378,6 @@ final class AppleOtgIngestManagerTests: XCTestCase {
 
     // MARK: - Sync, background task and interrupted session
 
-    /// Waits for the work the run queued on the main queue after `.completed`.
-    @MainActor private func drainMainQueue() {
-        let drained = expectation(description: "main queue drained")
-        DispatchQueue.main.async { drained.fulfill() }
-        waitForRunningTime(for: [drained], timeout: 5.0)
-    }
-
     @MainActor func testImportSyncsAfterTheFirstFileAndAtTheEnd() throws {
         let candidates = [
             try writeCandidate("DCIM/IMG_0001.JPG"),
@@ -395,7 +388,6 @@ final class AppleOtgIngestManagerTests: XCTestCase {
         let manager = makeManager(store: store, host: host)
 
         _ = try XCTUnwrap(runImport(manager, candidates, stageDirectory: stageDir))
-        drainMainQueue()
 
         XCTAssertEqual(host.syncCount, 2)
         XCTAssertEqual(host.begunCount, 1)
@@ -413,7 +405,6 @@ final class AppleOtgIngestManagerTests: XCTestCase {
         let manager = makeManager(engine: engine, store: store, host: host)
 
         _ = try XCTUnwrap(runImport(manager, [refused], stageDirectory: stageDir))
-        drainMainQueue()
 
         XCTAssertEqual(host.syncCount, 0)
         XCTAssertEqual(host.ended, [host.taskID])
@@ -431,18 +422,22 @@ final class AppleOtgIngestManagerTests: XCTestCase {
             if case .completed = state { done.fulfill() }
         }
 
+        // Holds the copy loop, so the session cannot be cleared yet.
+        let release = DispatchSemaphore(value: 0)
         manager.confirmImport(
             scanResult: AppleOtgScanResult(deviceLabel: "CARD", rootUrl: tempDir, candidates: [candidate]),
-            stageDirectory: stageDir
+            stageDirectory: stageDir,
+            onFileStaged: { _, _ in _ = release.wait(timeout: .now() + 5) }
         )
-        // Still on the main actor: the run cannot have finished publishing.
         host.expire()
         XCTAssertEqual(host.ended, [host.taskID])
+        XCTAssertNotNil(store.load(), "expiry must keep the session while copying")
+        release.signal()
 
         waitForRunningTime(for: [done], timeout: 5.0)
         cancellable.cancel()
-        drainMainQueue()
         XCTAssertEqual(host.ended, [host.taskID], "completion must not end the expired task again")
+        XCTAssertNil(store.load())
     }
 
     @MainActor func testUnfinishedSessionIsReportedAtTheNextStartUntilDismissed() {

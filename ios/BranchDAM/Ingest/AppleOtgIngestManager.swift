@@ -526,6 +526,8 @@ public class AppleOtgIngestManager: ObservableObject {
             state = .error(message: String(localized: "Could not prepare storage for the import: \(error.localizedDescription)"))
             return
         }
+        // Right away, so a concurrent sweep skips the directory.
+        AppleOtgStaging.beginStaging(into: destinationDir)
 
         let candidates = scanResult.candidates
         let totalBytes = scanResult.totalSizeBytes
@@ -545,7 +547,6 @@ public class AppleOtgIngestManager: ObservableObject {
         // On expiry only the task ends: the copy resumes if the app does,
         // and the stored session covers the case where it is ended instead.
         bgTracker.setTaskID(backgroundTask.begin { bgTracker.endOnce() })
-        AppleOtgStaging.beginStaging(into: destinationDir)
 
         queue.async { [weak self, session] in
             var session = session
@@ -606,23 +607,22 @@ public class AppleOtgIngestManager: ObservableObject {
             let finalImportedCount = importedCount
             let finalFailures = failures
             DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
-                if self.cardAccessGeneration == accessGeneration {
-                    self.releaseCardAccess()
+                if let self {
+                    if self.cardAccessGeneration == accessGeneration {
+                        self.releaseCardAccess()
+                    }
+                    // A cancelled run already set .idle; a newer run owns the
+                    // state now, so a superseded run leaves it alone.
+                    if runs.withLock({ $0 == run }) {
+                        self.state = .completed(
+                            importedCount: finalImportedCount,
+                            totalBytes: finalBytes,
+                            failures: finalFailures
+                        )
+                    }
                 }
-                // A cancelled run already set .idle; a newer run owns the
-                // state now, so a superseded run leaves it alone.
-                if runs.withLock({ $0 == run }) {
-                    self.state = .completed(
-                        importedCount: finalImportedCount,
-                        totalBytes: finalBytes,
-                        failures: finalFailures
-                    )
-                }
-            }
-            // After the block above, so the state is published first. Also
-            // for a cancelled run: what it queued still has to upload.
-            DispatchQueue.main.async {
+                // After the state is published. Also for a cancelled run or
+                // a released manager: what it queued still has to upload.
                 if finalImportedCount > 0 { triggerSync() }
                 bgTracker.endOnce()
             }
