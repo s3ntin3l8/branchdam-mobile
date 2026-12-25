@@ -162,10 +162,8 @@ public enum BranchDamKeys: String {
     /// `SyncStatusViewModel` to prompt the user to re-pair.
     case syncAuthFailedAt = "branchdam_sync_auth_failed_at"
 
-    /// The server URL the device is configured with. Written per keystroke
-    /// by the connection form's Server URL field (`@AppStorage`) and by
-    /// `PairingController.pair`, read by
-    /// `BranchDamCoreBridge.startEngineIfNeeded` and `PairingStatus`.
+    /// The server URL the device is configured with. Written only by
+    /// `PairingController.pair`, read by `PairingStatus`.
     /// iOS only: Android keeps its URL under `server_url`.
     case serverUrl = "branchdam_server_url"
 

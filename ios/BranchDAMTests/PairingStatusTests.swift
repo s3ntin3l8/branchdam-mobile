@@ -25,6 +25,27 @@ final class PairingStatusTests: XCTestCase {
         defaults.set(url, forKey: BranchDamKeys.serverUrl.rawValue)
     }
 
+    // MARK: - engineServerUrl
+
+    func testEngineServerUrlPrefersTheConfirmedUrlOverAnEditedOne() {
+        storeServerUrl("https://dam.example.com")
+        PairingStatus.confirmPairing(defaults: defaults)
+        storeServerUrl("https://edited.example.com")
+
+        XCTAssertEqual(PairingStatus.engineServerUrl(defaults: defaults), "https://dam.example.com")
+    }
+
+    func testEngineServerUrlFallsBackToAConnectedButUnansweredUrl() {
+        XCTAssertNil(PairingStatus.engineServerUrl(defaults: defaults))
+        storeServerUrl("https://dam.example.com")
+        PairingStatus.confirmPairing(defaults: defaults)
+
+        storeServerUrl("https://other.example.com")
+        PairingStatus.invalidateIfServerChanged(defaults: defaults, serverUrl: "https://other.example.com")
+
+        XCTAssertEqual(PairingStatus.engineServerUrl(defaults: defaults), "https://other.example.com")
+    }
+
     // MARK: - isPaired / confirmPairing
 
     func testIsPairedFalseOnFreshInstall() {
@@ -48,7 +69,7 @@ final class PairingStatusTests: XCTestCase {
         storeServerUrl("https://dam.example.com")
         PairingStatus.confirmPairing(defaults: defaults)
 
-        // @AppStorage writes the field per keystroke.
+        // Another attempt stores a different URL.
         storeServerUrl("https://dam.example.co")
 
         XCTAssertFalse(PairingStatus.isPaired(defaults: defaults))

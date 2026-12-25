@@ -51,6 +51,20 @@ final class BranchDamCoreBridgeTests: XCTestCase {
         XCTAssertTrue(success)
     }
 
+    func testStartEngineIgnoresAnEditedUnconfirmedUrl() {
+        let defaults = UserDefaults.standard
+        let keys = [BranchDamKeys.serverUrl.rawValue, BranchDamKeys.pairedServerUrl.rawValue]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { zip(keys, saved).forEach { defaults.set($1, forKey: $0) } }
+        defaults.set("https://edited.example.com", forKey: BranchDamKeys.serverUrl.rawValue)
+        defaults.set("https://dam.example.com", forKey: BranchDamKeys.pairedServerUrl.rawValue)
+        let bridge = BranchDamCoreBridge.shared
+        bridge.shutdown()
+
+        XCTAssertTrue(bridge.startEngineIfNeeded())
+        XCTAssertEqual(bridge.configuredBaseURL, "https://dam.example.com")
+    }
+
     func testEnqueueMediaMock() {
         let bridge = BranchDamCoreBridge.shared
         _ = bridge.initialize(
