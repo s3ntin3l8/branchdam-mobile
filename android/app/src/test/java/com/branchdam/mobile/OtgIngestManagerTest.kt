@@ -217,6 +217,59 @@ class OtgIngestManagerTest {
     }
 
     @Test
+    fun anUnderReportedCardFileStopsAtTheFloor() = runTest(testDispatcher) {
+        val source = tempFolder.newFile("IMG_0001.JPG").apply { writeBytes(ByteArray(1024)) }
+        val stageDir = tempFolder.newFolder("otg_stage_unknown_size")
+        val manager = OtgIngestManager(
+            scope = this,
+            ioDispatcher = testDispatcher,
+            enqueuer = OtgEnqueuer { _, _ -> throw AssertionError("nothing may be enqueued") },
+            freeSpaceProvider = { UploadStaging.MIN_FREE_SPACE_BYTES + 100 },
+        )
+
+        manager.confirmImport(OtgScanResult("CARD", source.parent!!, listOf(candidateFor(source, 0L))), stageDir)
+
+        val completed = manager.state.value as OtgState.Completed
+        assertEquals(1, completed.notImportedForSpace)
+        assertTrue(stageDir.walk().none { it.isFile })
+    }
+
+    @Test
+    fun aRunningStagingCopyCountsAgainstTheCardImport() = runTest(testDispatcher) {
+        val source = tempFolder.newFile("IMG_0001.JPG").apply { writeBytes(ByteArray(1024)) }
+        val scan = OtgScanResult("CARD", source.parent!!, listOf(candidateFor(source, 1024L)))
+        // Room for the card file or the other copy, not both.
+        val free = UploadStaging.MIN_FREE_SPACE_BYTES + 1500
+        val manager = OtgIngestManager(
+            scope = this,
+            ioDispatcher = testDispatcher,
+            enqueuer = acceptAll,
+            freeSpaceProvider = { free },
+        )
+
+        val other = UploadStaging.claimSpace(800) { free }
+        try {
+            manager.confirmImport(scan, tempFolder.newFolder("otg_stage_overlap"))
+            assertEquals(1, (manager.state.value as OtgState.Completed).notImportedForSpace)
+        } finally {
+            other.release()
+        }
+
+        manager.confirmImport(scan, tempFolder.newFolder("otg_stage_after"))
+        assertEquals(1, (manager.state.value as OtgState.Completed).importedCount)
+    }
+
+    private fun candidateFor(source: File, sizeBytes: Long) = OtgMediaCandidate(
+        uri = source.absolutePath,
+        relativePath = source.name,
+        fileName = source.name,
+        sizeBytes = sizeBytes,
+        lastModifiedUnix = 1700000000,
+        isRaw = false,
+        isVideo = false,
+    )
+
+    @Test
     fun theConfirmationComparesTheCardWithFreeSpace() = runTest(testDispatcher) {
         val root = tempFolder.newFolder("SD_CARD_CHECK")
         File(root, "DCIM").mkdirs()

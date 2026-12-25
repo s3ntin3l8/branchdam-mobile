@@ -773,7 +773,11 @@ class OtgIngestManager(
                 text(R.string.otg_error_unsafe_path, UNSAFE_PATH, candidate.relativePath),
             )
         val partFile = OtgStaging.partFileFor(targetFile)
-        if (!UploadStaging.fitsAboveFreeSpaceFloor(candidate.sizeBytes, freeSpaceProvider(stageDir))) {
+        // Shared with the gallery and automatic-import staging, which may be copying now.
+        val claim = try {
+            UploadStaging.claimSpace(candidate.sizeBytes) { freeSpaceProvider(stageDir) }
+        } catch (e: UploadStaging.InsufficientSpaceException) {
+            Log.w(TAG, "no room for ${candidate.fileName}", e)
             return StageResult.OutOfSpace
         }
         targetFile.parentFile?.mkdirs()
@@ -792,7 +796,7 @@ class OtgIngestManager(
             // mid-copy never leaves a truncated file under the final name.
             val copiedBytes = input.use { stream ->
                 FileOutputStream(partFile).use { output ->
-                    val n = stream.copyTo(output, COPY_BUFFER)
+                    val n = UploadStaging.copyWithinFloor(stream, output, claim)
                     output.fd.sync()
                     n
                 }
@@ -869,12 +873,13 @@ class OtgIngestManager(
             return StageResult.Failure(
                 text(R.string.otg_error_copy_failed, COPY_FAILED, e.message ?: e.javaClass.simpleName),
             )
+        } finally {
+            claim.release()
         }
     }
 
     companion object {
         private const val TAG = "OtgIngestManager"
-        private const val COPY_BUFFER = 64 * 1024
 
         // English text of the R.string.otg_error_* resources, for a
         // manager without a Context. OtgIngestManagerFallbackTest checks

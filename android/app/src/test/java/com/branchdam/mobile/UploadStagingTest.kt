@@ -610,6 +610,25 @@ class UploadStagingTest {
         assertEquals(0L, id)
     }
 
+    @Test
+    fun aCopyLargerThanItsDeclaredSizeStopsAtTheFloor() {
+        val context = stagingContext(ByteArray(0))
+        for (declared in listOf(0L, 10L)) {
+            val failure = runCatching {
+                UploadStaging.stage(
+                    context,
+                    testItem().copy(sizeBytes = declared),
+                    requireOriginal = true,
+                    usableSpaceProvider = { UploadStaging.MIN_FREE_SPACE_BYTES + 100 },
+                    openOriginal = { ByteArrayInputStream(ByteArray(1024)) },
+                )
+            }.exceptionOrNull()
+
+            assertTrue(failure is UploadStaging.InsufficientSpaceException)
+            assertTrue(UploadStaging.stagingDir(context).listFiles().orEmpty().isEmpty())
+        }
+    }
+
     private fun testItem(): MediaItem = MediaItem(
         id = 1L,
         contentUri = "content://media/external/images/media/1",
