@@ -69,6 +69,7 @@ sealed class OtgState {
         val importedCount: Int,
         val totalBytes: Long,
         val fileErrors: List<OtgIngestFileError> = emptyList(),
+        val otherFiles: OtgOtherFiles = OtgOtherFiles(),
     ) : OtgState()
 
     /**
@@ -288,7 +289,9 @@ class OtgIngestManager(
                 if (result.candidates.isNotEmpty()) {
                     OtgState.AwaitingConfirmation(result)
                 } else {
-                    OtgState.Error(text(R.string.otg_error_no_media_in_folder, NO_MEDIA_IN_FOLDER))
+                    val empty = text(R.string.otg_error_no_media_in_folder, NO_MEDIA_IN_FOLDER)
+                    val notice = context?.let { result.otherFiles.notice(it.resources) }
+                    OtgState.Error(listOfNotNull(empty, notice).joinToString("\n\n"))
                 },
             )
         }
@@ -392,6 +395,7 @@ class OtgIngestManager(
                             importedCount = importedCount,
                             totalBytes = importedBytes,
                             fileErrors = fileErrors,
+                            otherFiles = scanResult.otherFiles,
                         ),
                     )
                 }

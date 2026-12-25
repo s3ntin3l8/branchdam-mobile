@@ -5,6 +5,7 @@ import com.branchdam.mobile.otg.OtgHashProvider
 import com.branchdam.mobile.otg.OtgIngestFileError
 import com.branchdam.mobile.otg.InMemoryOtgSessionStore
 import com.branchdam.mobile.otg.OtgImportSession
+import com.branchdam.mobile.otg.OtgOtherFiles
 import com.branchdam.mobile.otg.OtgSessionStore
 import com.branchdam.mobile.otg.OtgIngestManager
 import com.branchdam.mobile.otg.OtgMediaCandidate
@@ -712,6 +713,31 @@ class OtgIngestManagerTest {
         assertEquals("IMG_0001.CR3", completed.fileErrors.single().candidate.fileName)
         assertFalse("a copy the queue refused must not linger", File(stageDir, "DCIM/IMG_0001.CR3").exists())
         assertEquals(listOf(File(stageDir, "DCIM/IMG_0002.CR3").absolutePath), enqueued)
+    }
+
+    @Test
+    fun testCompletedImportReportsTheFilesLeftBehind() = runTest(testDispatcher) {
+        val root = tempFolder.newFolder("SD_CARD_LEFT")
+        val photo = File(root, "IMG_0001.CR3").apply { writeBytes(ByteArray(100)) }
+        val manager = OtgIngestManager(
+            scope = this,
+            ioDispatcher = testDispatcher,
+            enqueuer = OtgEnqueuer { _, _ -> 1L },
+        )
+        val others = OtgOtherFiles(count = 1, extensions = listOf("wav"))
+
+        manager.confirmImport(
+            scanResult = OtgScanResult(
+                "CARD",
+                root.absolutePath,
+                listOf(candidateFor(photo, "IMG_0001.CR3")),
+                otherFiles = others,
+            ),
+            destinationDir = tempFolder.newFolder("otg_stage_left"),
+        )
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(others, (manager.state.value as OtgState.Completed).otherFiles)
     }
 
     @Test

@@ -9,14 +9,18 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.branchdam.mobile.R
 import com.branchdam.mobile.otg.OtgIngestFileError
 import com.branchdam.mobile.otg.OtgIngestProgress
+import com.branchdam.mobile.otg.OtgOtherFiles
 import com.branchdam.mobile.otg.OtgScanResult
 import com.branchdam.mobile.otg.OtgState
+import com.branchdam.mobile.otg.notice
 import com.branchdam.mobile.ui.components.quantityStringResource
 
 @Composable
@@ -73,6 +77,8 @@ fun OtgImportConfirmationDialog(
                     }
                 }
 
+                OtherFilesNotice(scanResult.otherFiles)
+
                 Spacer(Modifier.height(16.dp))
                 Text(
                     text = stringResource(R.string.otg_confirm_body),
@@ -91,6 +97,18 @@ fun OtgImportConfirmationDialog(
                 Text(stringResource(R.string.common_cancel))
             }
         }
+    )
+}
+
+@Composable
+private fun OtherFilesNotice(otherFiles: OtgOtherFiles) {
+    LocalConfiguration.current
+    val notice = otherFiles.notice(LocalContext.current.resources) ?: return
+    Spacer(Modifier.height(12.dp))
+    Text(
+        text = notice,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.error
     )
 }
 
@@ -164,6 +182,7 @@ fun OtgIngestCompletedDialog(
     totalBytes: Long,
     onDismiss: () -> Unit,
     fileErrors: List<OtgIngestFileError> = emptyList(),
+    otherFiles: OtgOtherFiles = OtgOtherFiles(),
     modifier: Modifier = Modifier
 ) {
     AlertDialog(
@@ -183,6 +202,7 @@ fun OtgIngestCompletedDialog(
                     text = quantityStringResource(R.plurals.otg_staged_items, importedCount, importedCount, com.branchdam.mobile.otg.OtgMediaCandidate.formatBytes(totalBytes)),
                     style = MaterialTheme.typography.bodyLarge
                 )
+                OtherFilesNotice(otherFiles)
                 if (fileErrors.isNotEmpty()) {
                     Spacer(Modifier.height(16.dp))
                     Text(
