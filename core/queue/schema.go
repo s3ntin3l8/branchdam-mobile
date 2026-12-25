@@ -120,7 +120,8 @@ CREATE TABLE IF NOT EXISTS import_run (
 -- 'not_found' from the start). result is '' while the user has not decided,
 -- else removed / declined / not_found / kept_modified; acked is 1 once the
 -- server has been told. A 'removed' row is kept after its ack so the delete
--- it caused is never reported back (no EVENT_NODE_DELETED echo).
+-- it caused is never reported back (no EVENT_NODE_DELETED echo), until the
+-- item is enqueued for upload again.
 CREATE TABLE IF NOT EXISTS server_removal (
     removal_id          INTEGER PRIMARY KEY,
     node_uuid           TEXT    NOT NULL DEFAULT '',
