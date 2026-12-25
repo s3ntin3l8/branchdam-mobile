@@ -117,7 +117,7 @@ func TestRepointPendingUploadLeavesOtherStatesAlone(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := q.RepointPendingUpload(id, "new", 1, 2); err != nil {
+		if err := q.RepointPendingUpload(id, "new", "owner", 1, 2); err != nil {
 			t.Fatal(err)
 		}
 		got, err := q.GetUploadItem(id)

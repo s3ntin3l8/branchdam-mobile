@@ -662,3 +662,41 @@ func TestRecordDownloadedMedia_ConflictAndForget(t *testing.T) {
 		t.Fatal("row still downloaded after forget")
 	}
 }
+
+// TestRepointedUploadTakesNewOwner: each way of pointing a row at another
+// item's file also makes that item the row's owner.
+func TestRepointedUploadTakesNewOwner(t *testing.T) {
+	cases := map[string]func(q *Queue, id int64) error{
+		"retry of a failed row": func(q *Queue, id int64) error {
+			if err := q.MarkUploadFailed(id, "x", 1); err != nil {
+				return err
+			}
+			return q.ResetUploadByBlake3Hash("b3", "/new", "new-owner", 1, 2)
+		},
+		"forced re-upload": func(q *Queue, id int64) error {
+			return q.ForceRequeueUpload(id, "/new", "new-owner", 1, 2)
+		},
+		"pending repoint": func(q *Queue, id int64) error {
+			return q.RepointPendingUpload(id, "/new", "new-owner", 1, 2)
+		},
+	}
+	for name, repoint := range cases {
+		t.Run(name, func(t *testing.T) {
+			q := newTestQueue(t)
+			id, err := q.EnqueueUpload(&UploadItem{LocalPath: "/old", TargetFilename: "p.jpg", Blake3Hash: "b3", SourcePathHash: "old-owner"})
+			if err != nil {
+				t.Fatalf("EnqueueUpload: %v", err)
+			}
+			if err := repoint(q, id); err != nil {
+				t.Fatalf("repoint: %v", err)
+			}
+			item, err := q.GetUploadItem(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if item.LocalPath != "/new" || item.SourcePathHash != "new-owner" {
+				t.Errorf("row = (%q, %q), want (/new, new-owner)", item.LocalPath, item.SourcePathHash)
+			}
+		})
+	}
+}

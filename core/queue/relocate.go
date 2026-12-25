@@ -15,14 +15,15 @@ const MissingFileErrorPrefix = "file stat failed: "
 
 // RepointPendingUpload points the PENDING upload row id at another copy of
 // the same bytes, for a row whose stored file is gone. The attempts used on
-// the old path are forgotten. A row in any other state, IN_PROGRESS in
-// particular, is left alone.
-func (q *Queue) RepointPendingUpload(id int64, localPath string, sizeBytes, mtimeUnixNano int64) error {
+// the old path are forgotten, and the item of the new copy (sourcePathHash)
+// becomes the row's owner (see UpdateUploadContent). A row in any other
+// state, IN_PROGRESS in particular, is left alone.
+func (q *Queue) RepointPendingUpload(id int64, localPath, sourcePathHash string, sizeBytes, mtimeUnixNano int64) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	_, err := q.db.Exec(`UPDATE upload_queue SET local_path = ?, size_bytes = ?, mtime_unix_nano = ?,
+	_, err := q.db.Exec(`UPDATE upload_queue SET local_path = ?, source_path_hash = ?, size_bytes = ?, mtime_unix_nano = ?,
 		retry_count = 0, last_attempt_unix = 0, error_msg = '', updated_at_unix = ?
-		WHERE id = ? AND status = 'PENDING'`, localPath, sizeBytes, mtimeUnixNano, nowUnix(), id)
+		WHERE id = ? AND status = 'PENDING'`, localPath, sourcePathHash, sizeBytes, mtimeUnixNano, nowUnix(), id)
 	if err != nil {
 		return fmt.Errorf("repoint upload %d: %w", id, err)
 	}

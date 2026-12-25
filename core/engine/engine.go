@@ -424,11 +424,25 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 		}
 	}
 
+	// The item localPath belongs to. A new upload row records it as its
+	// owner, and so does a row repointed at localPath, so that a later change
+	// to the file moves only this item (see queue.UpdateUploadContent).
+	if srcPathHash == "" {
+		if localID != "" {
+			// Stable across iOS app launches where sandbox container UUID changes
+			h := sha256.Sum256([]byte(localID))
+			srcPathHash = hex.EncodeToString(h[:])
+		} else if localPath != "" {
+			h := sha256.Sum256([]byte(localPath))
+			srcPathHash = hex.EncodeToString(h[:])
+		}
+	}
+
 	e.uploadRecordMu.Lock()
 	defer e.uploadRecordMu.Unlock()
 
 	// Reset any previous FAILED entry for this file so re-enqueueing recovers it
-	_ = e.q.ResetUploadByBlake3Hash(fullHash, localPath, sizeBytes, mtime)
+	_ = e.q.ResetUploadByBlake3Hash(fullHash, localPath, srcPathHash, sizeBytes, mtime)
 
 	// A confirmed "upload again" of an item the server trashed.
 	forced := false
@@ -443,7 +457,7 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 			// The local row already says COMPLETED, so without this the
 			// gate would return it and nothing would be sent.
 			staleTusURL := existing.TusUploadURL
-			if err := e.q.ForceRequeueUpload(existing.ID, localPath, sizeBytes, mtime); err != nil {
+			if err := e.q.ForceRequeueUpload(existing.ID, localPath, srcPathHash, sizeBytes, mtime); err != nil {
 				return nil, fmt.Errorf("requeue upload: %w", err)
 			}
 			// The requeue forgot the saved URL; drop the partial upload on
@@ -458,7 +472,7 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 		// its directory moved) would fail every attempt: send this copy
 		// instead. A copy that still opens is kept.
 		if existing.Status == queue.UploadPending && !opensAsRegularFile(existing.LocalPath) {
-			if err := e.q.RepointPendingUpload(existing.ID, localPath, sizeBytes, mtime); err != nil {
+			if err := e.q.RepointPendingUpload(existing.ID, localPath, srcPathHash, sizeBytes, mtime); err != nil {
 				return nil, err
 			}
 			refreshed, err := e.q.GetUploadItem(existing.ID)
@@ -473,17 +487,6 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 			}
 		}
 		return existing, nil
-	}
-
-	if srcPathHash == "" {
-		if localID != "" {
-			// Stable across iOS app launches where sandbox container UUID changes
-			h := sha256.Sum256([]byte(localID))
-			srcPathHash = hex.EncodeToString(h[:])
-		} else if localPath != "" {
-			h := sha256.Sum256([]byte(localPath))
-			srcPathHash = hex.EncodeToString(h[:])
-		}
 	}
 
 	item := &queue.UploadItem{
