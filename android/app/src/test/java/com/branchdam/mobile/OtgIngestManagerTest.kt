@@ -1,5 +1,6 @@
 package com.branchdam.mobile
 
+import com.branchdam.mobile.observer.UploadStaging
 import com.branchdam.mobile.otg.OtgEnqueuer
 import com.branchdam.mobile.otg.OtgHashProvider
 import com.branchdam.mobile.otg.OtgIngestFileError
@@ -179,6 +180,63 @@ class OtgIngestManagerTest {
         val state = manager.state.value
         assertTrue(state is OtgState.Completed)
         assertEquals(2, (state as OtgState.Completed).importedCount)
+    }
+
+    @Test
+    fun theImportStopsAtTheFreeSpaceFloor() = runTest(testDispatcher) {
+        val root = tempFolder.newFolder("SD_CARD_FULL")
+        val candidates = (1..3).map { n ->
+            val source = File(root, "IMG_000$n.JPG").apply { writeBytes(ByteArray(1024)) }
+            OtgMediaCandidate(
+                uri = source.absolutePath,
+                relativePath = source.name,
+                fileName = source.name,
+                sizeBytes = 1024,
+                lastModifiedUnix = 1700000000,
+                isRaw = false,
+                isVideo = false,
+            )
+        }
+        val stageDir = tempFolder.newFolder("otg_stage_full")
+        // Room for one file above the floor.
+        var free = UploadStaging.MIN_FREE_SPACE_BYTES + 1500
+        val manager = OtgIngestManager(
+            scope = this,
+            ioDispatcher = testDispatcher,
+            enqueuer = OtgEnqueuer { _, _ -> free -= 1024; 1L },
+            freeSpaceProvider = { free },
+        )
+
+        manager.confirmImport(OtgScanResult("CARD", root.absolutePath, candidates), stageDir)
+
+        val completed = manager.state.value as OtgState.Completed
+        assertEquals(1, completed.importedCount)
+        assertEquals(2, completed.notImportedForSpace)
+        assertEquals(emptyList<OtgIngestFileError>(), completed.fileErrors)
+        assertEquals(listOf("IMG_0001.JPG"), stageDir.listFiles().orEmpty().map { it.name })
+    }
+
+    @Test
+    fun theConfirmationComparesTheCardWithFreeSpace() = runTest(testDispatcher) {
+        val root = tempFolder.newFolder("SD_CARD_CHECK")
+        File(root, "DCIM").mkdirs()
+        File(root, "DCIM/IMG_0001.JPG").writeBytes(ByteArray(1024))
+        var free = UploadStaging.MIN_FREE_SPACE_BYTES + 1024
+        val manager = OtgIngestManager(
+            scope = this,
+            ioDispatcher = testDispatcher,
+            enqueuer = acceptAll,
+            freeSpaceProvider = { free },
+        )
+
+        manager.onCardDetected("CARD", root)
+        val fits = manager.state.value as OtgState.AwaitingConfirmation
+        assertEquals(free, fits.freeBytes)
+        assertTrue(fits.fitsOnPhone)
+
+        free -= 1
+        manager.onCardDetected("CARD", root)
+        assertFalse((manager.state.value as OtgState.AwaitingConfirmation).fitsOnPhone)
     }
 
     @Test

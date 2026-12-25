@@ -537,6 +537,79 @@ class UploadStagingTest {
         isRaw = false,
     )
 
+    @Test
+    fun aCopyThatWouldBreakTheFreeSpaceFloorIsNeverStarted() {
+        val context = stagingContext(ByteArray(0))
+        var opened = false
+        val failure = runCatching {
+            UploadStaging.stage(
+                context,
+                testItem(),
+                requireOriginal = true,
+                usableSpaceProvider = { UploadStaging.MIN_FREE_SPACE_BYTES },
+                openOriginal = { opened = true; ByteArrayInputStream(ByteArray(8)) },
+            )
+        }.exceptionOrNull()
+
+        assertTrue(failure != null && UploadStaging.isOutOfSpaceError(failure))
+        assertFalse(opened)
+        assertTrue(UploadStaging.stagingDir(context).listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun aRunningCopyCountsAgainstTheNextOne() {
+        val context = stagingContext(ByteArray(0))
+        val size = testItem().sizeBytes
+        val roomForOne = { _: Context -> UploadStaging.MIN_FREE_SPACE_BYTES + size }
+        var concurrent: Throwable? = null
+
+        val first = UploadStaging.stage(
+            context,
+            testItem(),
+            requireOriginal = true,
+            usableSpaceProvider = roomForOne,
+            openOriginal = {
+                concurrent = runCatching {
+                    UploadStaging.stage(
+                        context,
+                        testItem(),
+                        requireOriginal = true,
+                        usableSpaceProvider = roomForOne,
+                        openOriginal = { ByteArrayInputStream(ByteArray(8)) },
+                    )
+                }.exceptionOrNull()
+                ByteArrayInputStream(ByteArray(8))
+            },
+        )
+
+        assertNotNull(first)
+        assertTrue(concurrent is UploadStaging.InsufficientSpaceException)
+        // The finished copy gave its claim back.
+        assertNotNull(
+            UploadStaging.stage(
+                context,
+                testItem(),
+                requireOriginal = true,
+                usableSpaceProvider = roomForOne,
+                openOriginal = { ByteArrayInputStream(ByteArray(8)) },
+            ),
+        )
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun anItemBelowTheFloorIsNotEnqueuedNorReadThroughTheDataPath() {
+        val context = stagingContext(ByteArray(0))
+        val id = UploadStaging.enqueue(
+            context,
+            testItem(),
+            resolvePath = { c, i -> UploadStaging.pathForUpload(c, i, usableSpaceProvider = { 0L }) },
+            enqueueMedia = { _, _, _, _, _ -> throw AssertionError("nothing may be enqueued") },
+        )
+
+        assertEquals(0L, id)
+    }
+
     private fun testItem(): MediaItem = MediaItem(
         id = 1L,
         contentUri = "content://media/external/images/media/1",

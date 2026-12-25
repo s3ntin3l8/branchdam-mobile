@@ -532,6 +532,8 @@
     <string name="otg_jpegs_heics">JPEGs / HEICs</string>
     <string name="otg_videos">Videos</string>
     <string name="otg_confirm_body">Confirm import to copy full-resolution masters into branchDAM local queue for sync.</string>
+    <string name="otg_free_space">%1$s free on this phone.</string>
+    <string name="otg_not_enough_space">Not enough space for the whole card. The import stops before less than 1 GB would be left free.</string>
     <string name="otg_import_button">Import to branchDAM</string>
     <string name="otg_importing_title">Importing Media</string>
     <string name="otg_percent">%1$d%%</string>
@@ -546,6 +548,10 @@
     <plurals name="otg_staged_items">
         <item quantity="one">Successfully staged %1$d item (%2$s) to branchDAM queue.</item>
         <item quantity="other">Successfully staged %1$d items (%2$s) to branchDAM queue.</item>
+    </plurals>
+    <plurals name="otg_stopped_low_space">
+        <item quantity="one">Stopped: not enough free space. %1$d file was not imported. Free up space, then import the card again.</item>
+        <item quantity="other">Stopped: not enough free space. %1$d files were not imported. Free up space, then import the card again.</item>
     </plurals>
     <plurals name="otg_skipped_items">
         <item quantity="one">%1$d item skipped:</item>
