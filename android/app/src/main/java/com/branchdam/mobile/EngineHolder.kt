@@ -370,6 +370,21 @@ object EngineHolder {
     }
 
     /**
+     * Like [getMediaStatus] but `null` when the engine can't answer, so a
+     * caller can tell a failed query from "never enqueued".
+     */
+    fun getMediaStatusOrNull(localID: String): String? {
+        if (!nativeAvailable.get()) return mockMediaStatusMap[localID] ?: "NOT_ENQUEUED"
+        if (!isInitialized) return null
+        return try {
+            queryExecutor.submit(Callable { Branchdam.bindingGetMediaStatus(localID) }).get()
+        } catch (t: Throwable) {
+            Log.w(TAG, "getMediaStatusOrNull failed: $t")
+            null
+        }
+    }
+
+    /**
      * True when the server holds (or will hold, once the queued upload ends)
      * a node for [localID]: its status is COMPLETED, PENDING or IN_PROGRESS.
      * NOT_ENQUEUED and FAILED have no node to trash. Unlike [getMediaStatus]

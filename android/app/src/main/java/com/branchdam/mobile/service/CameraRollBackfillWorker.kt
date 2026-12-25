@@ -73,6 +73,7 @@ object CameraRollBackfillScheduler {
             .putInt(BranchDamKeys.BACKFILL_PROCESSED_COUNT, 0)
             .putInt(BranchDamKeys.BACKFILL_TOTAL_COUNT, 0)
             .putInt(BranchDamKeys.BACKFILL_FAILED_COUNT, 0)
+            .putInt(BranchDamKeys.BACKFILL_WAIT_ATTEMPTS, 0)
             .commit()
 
         val request = OneTimeWorkRequestBuilder<CameraRollBackfillWorker>()
@@ -88,9 +89,46 @@ object CameraRollBackfillScheduler {
         return true
     }
 
-    internal fun enqueueContinuation(context: Context, delaySeconds: Long = 0L) {
+    /**
+     * [waitingForUpload] adds the sync worker's network constraint: staged
+     * copies only drain once a sync can run, so there is no point waking before.
+     */
+    internal fun enqueueContinuation(
+        context: Context,
+        delaySeconds: Long = 0L,
+        waitingForUpload: Boolean = false,
+    ) {
+        enqueue(context, delaySeconds, waitingForUpload, ExistingWorkPolicy.APPEND_OR_REPLACE)
+    }
+
+    /**
+     * Replaces a continuation that is waiting for upload, so a change of the
+     * mobile-data setting applies to it at once.
+     */
+    fun applyNetworkSetting(context: Context) {
+        val prefs = context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getString(BranchDamKeys.BACKFILL_STATE, null) != BackfillState.WAITING.name) return
+        val reason = prefs.getString(BranchDamKeys.BACKFILL_WAIT_REASON, null)
+        if (reason != BackfillWaitReason.STAGING_CAP.name && reason != BackfillWaitReason.LOW_SPACE.name) return
+        enqueue(context, 0L, waitingForUpload = true, ExistingWorkPolicy.REPLACE)
+    }
+
+    private fun enqueue(
+        context: Context,
+        delaySeconds: Long,
+        waitingForUpload: Boolean,
+        policy: ExistingWorkPolicy,
+    ) {
+        val constraints = if (waitingForUpload) {
+            val syncOnMobile = SyncScheduler.getSyncOnMobileData(context)
+            Constraints.Builder(buildConstraints())
+                .setRequiredNetworkType(SyncScheduler.resolveImmediateNetworkType(syncOnMobile))
+                .build()
+        } else {
+            buildConstraints()
+        }
         val request = OneTimeWorkRequestBuilder<CameraRollBackfillWorker>()
-            .setConstraints(buildConstraints())
+            .setConstraints(constraints)
             .addTag(UNIQUE_WORK_NAME)
             .apply {
                 if (delaySeconds > 0L) {
@@ -99,11 +137,7 @@ object CameraRollBackfillScheduler {
             }
             .build()
 
-        WorkManager.getInstance(context).enqueueUniqueWork(
-            UNIQUE_WORK_NAME,
-            ExistingWorkPolicy.APPEND_OR_REPLACE,
-            request,
-        )
+        WorkManager.getInstance(context).enqueueUniqueWork(UNIQUE_WORK_NAME, policy, request)
     }
 
     /**
@@ -214,6 +248,7 @@ class CameraRollBackfillWorker(
         val proposedLineagePairs = mutableSetOf<Pair<String, String>>()
         var carryOverCandidates = emptyList<MediaItem>()
         var stagedAny = false
+        val processedAtStart = processed
 
         suspend fun processCollection(
             isVideo: Boolean,
@@ -379,11 +414,10 @@ class CameraRollBackfillWorker(
                             }
 
                             stagedAny = true
-                            if (staged.isStagedCopy) {
-                                val statuses = allStatusesProvider()
-                                if (statuses.isNotEmpty() && statuses[staged.path] == null) {
-                                    UploadStaging.discardIfStaged(applicationContext, staged.path)
-                                }
+                            // A content-deduplicated enqueue leaves no row for this path. A
+                            // failed read (null) keeps the copy: it may be the only one queued.
+                            if (staged.isStagedCopy && stagedStatusProvider(staged.path) == "NOT_ENQUEUED") {
+                                UploadStaging.discardIfStaged(applicationContext, staged.path)
                             }
 
                             val microResult = enqueueMicroVideoFn(applicationContext, item)
@@ -433,12 +467,12 @@ class CameraRollBackfillWorker(
                 CollectionOutcome.MISSING_PERMISSION -> return@withContext Result.success()
                 CollectionOutcome.MEDIA_READ_FAILED -> return@withContext Result.retry()
                 CollectionOutcome.WAITING -> {
-                    enqueueContinuationFn(applicationContext, WAIT_DELAY_SECONDS)
+                    continueAfterWait(prefs, madeProgress = processed > processedAtStart)
                     return@withContext Result.success()
                 }
                 CollectionOutcome.BUDGET_EXHAUSTED -> {
                     if (stagedAny) triggerSyncFn(applicationContext)
-                    enqueueContinuationFn(applicationContext, 0L)
+                    enqueueContinuationFn(applicationContext, 0L, false)
                     return@withContext Result.success()
                 }
                 CollectionOutcome.DONE -> Unit
@@ -456,12 +490,12 @@ class CameraRollBackfillWorker(
                 CollectionOutcome.MISSING_PERMISSION -> return@withContext Result.success()
                 CollectionOutcome.MEDIA_READ_FAILED -> return@withContext Result.retry()
                 CollectionOutcome.WAITING -> {
-                    enqueueContinuationFn(applicationContext, WAIT_DELAY_SECONDS)
+                    continueAfterWait(prefs, madeProgress = processed > processedAtStart)
                     return@withContext Result.success()
                 }
                 CollectionOutcome.BUDGET_EXHAUSTED -> {
                     if (stagedAny) triggerSyncFn(applicationContext)
-                    enqueueContinuationFn(applicationContext, 0L)
+                    enqueueContinuationFn(applicationContext, 0L, false)
                     return@withContext Result.success()
                 }
                 CollectionOutcome.DONE -> Unit
@@ -498,6 +532,17 @@ class CameraRollBackfillWorker(
         return runCatching { BackfillState.valueOf(raw) }.getOrDefault(BackfillState.IDLE)
     }
 
+    /**
+     * Schedules the next attempt while copies wait for upload, doubling the
+     * delay for every run in a row that processed nothing.
+     */
+    private fun continueAfterWait(prefs: SharedPreferences, madeProgress: Boolean) {
+        val attempts = if (madeProgress) 0 else prefs.getInt(BranchDamKeys.BACKFILL_WAIT_ATTEMPTS, 0)
+        val delaySeconds = waitDelaySeconds(attempts)
+        prefs.edit().putInt(BranchDamKeys.BACKFILL_WAIT_ATTEMPTS, attempts + 1).apply()
+        enqueueContinuationFn(applicationContext, delaySeconds, true)
+    }
+
     private fun writeWaiting(prefs: SharedPreferences, reason: BackfillWaitReason) {
         prefs.edit()
             .putString(BranchDamKeys.BACKFILL_STATE, BackfillState.WAITING.name)
@@ -514,9 +559,13 @@ class CameraRollBackfillWorker(
         const val MAX_PENDING_UPLOADS_API28 = 50L
         const val BACKGROUND_BUDGET_MS = 8L * 60L * 1000L
         const val WAIT_DELAY_SECONDS = 30L
+        const val MAX_WAIT_DELAY_SECONDS = 30L * 60L
         const val MAX_ENGINE_WAIT_ATTEMPTS = 5
         const val PAGE_SIZE = MediaScanner.DEFAULT_BACKFILL_PAGE_SIZE
         private const val LINEAGE_CARRY_OVER_LIMIT = 100
+
+        internal fun waitDelaySeconds(attempts: Int): Long =
+            (WAIT_DELAY_SECONDS shl attempts.coerceIn(0, 16)).coerceAtMost(MAX_WAIT_DELAY_SECONDS)
 
         internal fun checkBackpressure(
             usesDataPath: Boolean,
@@ -563,6 +612,7 @@ class CameraRollBackfillWorker(
             MediaScanner::queryVideosPage
         internal var statusProvider: (String) -> String = EngineHolder::getMediaStatus
         internal var allStatusesProvider: () -> Map<String, String> = EngineHolder::getAllMediaStatuses
+        internal var stagedStatusProvider: (String) -> String? = EngineHolder::getMediaStatusOrNull
         internal var pendingUploadsCountProvider: () -> Long = EngineHolder::countPendingUploads
         internal var pendingImportsProvider: () -> List<PendingImport>? = { EngineHolder.listPendingImports() }
         internal var deletePendingImportFn: (String) -> Boolean = EngineHolder::deletePendingImport
@@ -585,8 +635,9 @@ class CameraRollBackfillWorker(
         internal var usableSpaceProvider: (Context) -> Long = UploadStaging::usableStagingSpaceBytes
         internal var stagedCountProvider: (Context) -> Int = UploadStaging::stagedCopyCount
         internal var stagedBytesProvider: (Context) -> Long = UploadStaging::stagedCopyBytes
-        internal var cleanupStagedFn: (Context) -> Int = { UploadStaging.cleanup(it) }
+        internal var cleanupStagedFn: (Context) -> Int = { UploadStaging.cleanup(it, allStatusesProvider()) }
         internal var clockMsFn: () -> Long = { System.currentTimeMillis() }
-        internal var enqueueContinuationFn: (Context, Long) -> Unit = CameraRollBackfillScheduler::enqueueContinuation
+        internal var enqueueContinuationFn: (Context, Long, Boolean) -> Unit =
+            CameraRollBackfillScheduler::enqueueContinuation
     }
 }

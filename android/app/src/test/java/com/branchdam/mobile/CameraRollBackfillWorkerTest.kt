@@ -12,6 +12,7 @@ import android.provider.MediaStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.ListenableWorker
+import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
@@ -24,6 +25,7 @@ import com.branchdam.mobile.service.BackfillState
 import com.branchdam.mobile.service.BackfillWaitReason
 import com.branchdam.mobile.service.CameraRollBackfillScheduler
 import com.branchdam.mobile.service.CameraRollBackfillWorker
+import com.branchdam.mobile.service.SyncScheduler
 import com.branchdam.mobile.triage.LocalFileState
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -48,6 +50,11 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class CameraRollBackfillWorkerTest {
+
+    companion object {
+        // Read when the class loads, before any test replaces the seam.
+        private val defaultCleanupStagedFn = CameraRollBackfillWorker.cleanupStagedFn
+    }
 
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -89,6 +96,8 @@ class CameraRollBackfillWorkerTest {
         CameraRollBackfillWorker.videoPageProvider = { _, _, _, _, _ -> emptyList() }
         CameraRollBackfillWorker.statusProvider = EngineHolder::getMediaStatus
         CameraRollBackfillWorker.allStatusesProvider = EngineHolder::getAllMediaStatuses
+        // Matches the default enqueueMediaFn, which accepts every staged copy.
+        CameraRollBackfillWorker.stagedStatusProvider = { "PENDING" }
         CameraRollBackfillWorker.pendingUploadsCountProvider = { 0L }
         CameraRollBackfillWorker.pendingImportsProvider = { EngineHolder.listPendingImports() }
         CameraRollBackfillWorker.deletePendingImportFn = EngineHolder::deletePendingImport
@@ -107,7 +116,7 @@ class CameraRollBackfillWorkerTest {
         CameraRollBackfillWorker.stagedBytesProvider = UploadStaging::stagedCopyBytes
         CameraRollBackfillWorker.cleanupStagedFn = { 0 }
         CameraRollBackfillWorker.clockMsFn = { 1_000_000L }
-        CameraRollBackfillWorker.enqueueContinuationFn = { _, _ -> }
+        CameraRollBackfillWorker.enqueueContinuationFn = { _, _, _ -> }
     }
 
     private fun imageItem(id: Long, folder: String = "Camera", sizeBytes: Long = 100L) = MediaItem(
@@ -212,7 +221,7 @@ class CameraRollBackfillWorkerTest {
             file.writeBytes(byteArrayOf(1))
             UploadStaging.BackfillStageOutcome.Ready(file.absolutePath, isStagedCopy = true, baseline = LocalFileState.UNKNOWN)
         }
-        CameraRollBackfillWorker.enqueueContinuationFn = { _, delay -> continuationDelay = delay }
+        CameraRollBackfillWorker.enqueueContinuationFn = { _, delay, _ -> continuationDelay = delay }
 
         // First worker processes items 1, 2, 3, then hits budget before item 4.
         val firstResult = buildWorker().doWork()
@@ -241,7 +250,7 @@ class CameraRollBackfillWorkerTest {
             listOf(item1, item2).filter { it.id in (lastId + 1)..maxId }
         }
         CameraRollBackfillWorker.statusProvider = { uri -> uriStatusMap[uri] ?: "NOT_ENQUEUED" }
-        CameraRollBackfillWorker.allStatusesProvider = { statusMap.toMap() }
+        CameraRollBackfillWorker.stagedStatusProvider = { path -> statusMap[path] ?: "NOT_ENQUEUED" }
         CameraRollBackfillWorker.stageItemFn = { ctx, item ->
             val file = File(UploadStaging.stagingDir(ctx).apply { mkdirs() }, "${item.id}_${item.displayName}")
             file.writeBytes(byteArrayOf(1, 2, 3))
@@ -280,6 +289,105 @@ class CameraRollBackfillWorkerTest {
     }
 
     @Test
+    fun fullStatusMapIsReadOncePerRunAndNeverPerStagedItem() = runBlocking {
+        // More than two pages, so a full read per page would show.
+        val itemCount = CameraRollBackfillWorker.PAGE_SIZE * 2 + 1
+        var pages = 0
+        var fullReads = 0
+        val singleReads = mutableListOf<String>()
+        prepareRunningPrefs()
+        CameraRollBackfillWorker.maxImageIdProvider = { itemCount.toLong() }
+        CameraRollBackfillWorker.imagePageProvider = { _, lastId, maxId, _, limit ->
+            pages++
+            ((lastId + 1)..minOf(maxId, lastId + limit)).map { imageItem(it) }
+        }
+        // Keeps the staging cap from pausing the run before the last page.
+        CameraRollBackfillWorker.stagedCountProvider = { 0 }
+        CameraRollBackfillWorker.stagedBytesProvider = { 0L }
+        CameraRollBackfillWorker.cleanupStagedFn = defaultCleanupStagedFn
+        CameraRollBackfillWorker.allStatusesProvider = {
+            fullReads++
+            emptyMap()
+        }
+        CameraRollBackfillWorker.stagedStatusProvider = { path ->
+            singleReads += path
+            "PENDING"
+        }
+
+        buildWorker().doWork()
+
+        assertEquals(3, pages)
+        assertEquals("only the cleanup at the start of the run", 1, fullReads)
+        assertEquals(itemCount, singleReads.size)
+        assertEquals(itemCount, UploadStaging.stagedCopyCount(testContext))
+    }
+
+    @Test
+    fun stagedCopyIsKeptWhenItsStatusCannotBeRead() = runBlocking {
+        prepareRunningPrefs()
+        CameraRollBackfillWorker.maxImageIdProvider = { 1L }
+        CameraRollBackfillWorker.imagePageProvider = { _, lastId, maxId, _, _ ->
+            ((lastId + 1)..maxId).map { imageItem(it) }
+        }
+        CameraRollBackfillWorker.stagedStatusProvider = { null }
+
+        buildWorker().doWork()
+
+        assertEquals(1, UploadStaging.stagedCopyCount(testContext))
+    }
+
+    @Test
+    fun waitingForUploadBacksOffUntilProgressResumes() = runBlocking {
+        val continuations = mutableListOf<Pair<Long, Boolean>>()
+        var stagedCount = CameraRollBackfillWorker.MAX_STAGED_ITEMS
+        prepareRunningPrefs()
+        CameraRollBackfillWorker.maxImageIdProvider = { 2L }
+        CameraRollBackfillWorker.imagePageProvider = { _, lastId, maxId, _, _ ->
+            ((lastId + 1)..maxId).map { imageItem(it) }
+        }
+        CameraRollBackfillWorker.stagedCountProvider = { stagedCount }
+        CameraRollBackfillWorker.enqueueContinuationFn = { _, delay, waiting -> continuations += delay to waiting }
+
+        repeat(3) { buildWorker().doWork() }
+        // One item gets through before the cap is hit again: the delay starts over.
+        stagedCount = CameraRollBackfillWorker.MAX_STAGED_ITEMS - 1
+        CameraRollBackfillWorker.enqueueMediaFn = { _, _, _, _, _ ->
+            stagedCount = CameraRollBackfillWorker.MAX_STAGED_ITEMS
+            1L
+        }
+        buildWorker().doWork()
+
+        assertEquals(listOf(30L to true, 60L to true, 120L to true, 30L to true), continuations)
+        assertEquals(
+            CameraRollBackfillWorker.MAX_WAIT_DELAY_SECONDS,
+            CameraRollBackfillWorker.waitDelaySeconds(Int.MAX_VALUE),
+        )
+    }
+
+    @Test
+    fun waitingContinuationNeedsTheSyncNetworkAndFollowsTheMobileDataSetting() {
+        fun pending() = WorkManager.getInstance(testContext)
+            .getWorkInfosForUniqueWork(CameraRollBackfillScheduler.UNIQUE_WORK_NAME)
+            .get()
+            .single { !it.state.isFinished }
+
+        SyncScheduler.setSyncOnMobileData(testContext, false)
+        CameraRollBackfillScheduler.enqueueContinuation(testContext, 60L, waitingForUpload = true)
+        assertEquals(NetworkType.UNMETERED, pending().constraints.requiredNetworkType)
+        assertTrue(pending().constraints.requiresBatteryNotLow())
+        assertTrue(pending().constraints.requiresStorageNotLow())
+
+        testContext.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(BranchDamKeys.BACKFILL_STATE, BackfillState.WAITING.name)
+            .putString(BranchDamKeys.BACKFILL_WAIT_REASON, BackfillWaitReason.STAGING_CAP.name)
+            .commit()
+        SyncScheduler.setSyncOnMobileData(testContext, true)
+        CameraRollBackfillScheduler.applyNetworkSetting(testContext)
+        assertEquals(NetworkType.CONNECTED, pending().constraints.requiredNetworkType)
+        SyncScheduler.setSyncOnMobileData(testContext, false)
+    }
+
+    @Test
     fun stagingStopsAtBackpressureLimitAndContinuesAfterCopiesAreReaped() = runBlocking {
         val total = 25L
         val enqueuedIds = mutableListOf<Long>()
@@ -295,7 +403,7 @@ class CameraRollBackfillWorkerTest {
             enqueuedIds += id
             id
         }
-        CameraRollBackfillWorker.enqueueContinuationFn = { _, delay -> continuationDelay = delay }
+        CameraRollBackfillWorker.enqueueContinuationFn = { _, delay, _ -> continuationDelay = delay }
 
         // First run stops at MAX_STAGED_ITEMS (20).
         buildWorker().doWork()
@@ -534,7 +642,7 @@ class CameraRollBackfillWorkerTest {
             nowMs += CameraRollBackfillWorker.BACKGROUND_BUDGET_MS + 1L
             5
         }
-        CameraRollBackfillWorker.enqueueContinuationFn = { _, delay -> continuationDelay = delay }
+        CameraRollBackfillWorker.enqueueContinuationFn = { _, delay, _ -> continuationDelay = delay }
 
         val result = buildWorker().doWork()
         assertEquals(ListenableWorker.Result.success(), result)
