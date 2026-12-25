@@ -99,8 +99,8 @@ jobs:
         # with "Unresolved reference 'Branchdam'". This job never built it —
         # see #104. Uses the same script as mobile-bind.yml's Android job so
         # the gomobile invocation isn't duplicated; built here rather than
-        # downloaded from that workflow's artifact because both trigger off
-        # the same push and there's no ordering guarantee between them.
+        # downloaded from that workflow's artifact because mobile-bind.yml
+        # does not run on pushes, so there is no artifact to download.
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/25.1.8937393
         run: ./scripts/build-mobile.sh --android-only
