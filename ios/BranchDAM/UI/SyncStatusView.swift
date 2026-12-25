@@ -1,5 +1,6 @@
 import Combine
 import SwiftUI
+import UserNotifications
 
 extension Notification.Name {
     static let branchdamSwitchToSettings = Notification.Name("com.branchdam.mobile.switchToSettings")
@@ -28,6 +29,12 @@ final class SyncStatusViewModel: ObservableObject {
     @Published var requiredClientVersion = ""
     /// Edits `PhotoKitObserver` could not record yet and will retry.
     @Published var retryingEditCount = 0
+    /// Assets awaiting an import decision; none while auto-import is on.
+    @Published var pendingImports: [PendingImportItem] = []
+    @Published var isApplyingImportAction = false
+    /// Notifications are denied and auto-import is off, so new photos are
+    /// not announced.
+    @Published var showsNotificationsDeniedHint = false
 
     private static let lastSyncTimeKey = BranchDamKeys.lastSyncTime.rawValue
     private let defaults: UserDefaults
@@ -36,6 +43,10 @@ final class SyncStatusViewModel: ObservableObject {
     private var pollingTask: Task<Void, Never>? = nil
     private var isCancelled = false
     private var handshakeObserver: AnyCancellable? = nil
+    private let importer: AppleCameraRollImportNotifier
+    private let notificationsDenied: @Sendable () async -> Bool
+    /// Serial, so an older read never lands after a newer one.
+    private let pendingImportsQueue = DispatchQueue(label: "com.branchdam.mobile.pendingImports", qos: .userInitiated)
 
     init(
         defaults: UserDefaults = .standard,
@@ -45,11 +56,15 @@ final class SyncStatusViewModel: ObservableObject {
         },
         countFailedUploads: @escaping @Sendable () async -> Int64? = {
             await BranchDamCoreBridge.shared.countFailedUploadsAsync()
-        }
+        },
+        importer: AppleCameraRollImportNotifier = .shared,
+        notificationsDenied: @escaping @Sendable () async -> Bool = SyncStatusViewModel.systemNotificationsDenied
     ) {
         self.defaults = defaults
         self.readRequiredClientVersion = readRequiredClientVersion
         self.countFailedUploads = countFailedUploads
+        self.importer = importer
+        self.notificationsDenied = notificationsDenied
         // Handshakes also happen in syncs this screen did not start (card
         // import, background task), and `onAppear` does not fire again when
         // the app returns to the foreground.
@@ -67,6 +82,56 @@ final class SyncStatusViewModel: ObservableObject {
         requiredClientVersion = await readRequiredClientVersion()
     }
 
+    nonisolated static func systemNotificationsDenied() async -> Bool {
+        await withCheckedContinuation { continuation in
+            UNUserNotificationCenter.current().getNotificationSettings { settings in
+                continuation.resume(returning: settings.authorizationStatus == .denied)
+            }
+        }
+    }
+
+    private var autoImportEnabled: Bool {
+        defaults.bool(forKey: BranchDamKeys.autoImportCameraRoll.rawValue)
+    }
+
+    func refreshPendingImports() {
+        Task { await reloadPendingImports() }
+    }
+
+    /// Reads the assets awaiting a decision and whether the user can be
+    /// told about new ones.
+    func reloadPendingImports() async {
+        let denied = await notificationsDenied()
+        showsNotificationsDeniedHint = denied && !autoImportEnabled
+        let rows: [PendingImportItem]? = await withCheckedContinuation { continuation in
+            pendingImportsQueue.async { [importer] in
+                continuation.resume(returning: importer.listPendingAssets())
+            }
+        }
+        if autoImportEnabled {
+            pendingImports = []
+        } else if let rows {
+            // Unreadable is not "nothing pending": keep what is shown.
+            pendingImports = rows
+        }
+    }
+
+    /// Imports or skips the assets on screen when the user tapped, and no
+    /// others.
+    func applyImportAction(_ action: AppleCameraRollImportNotifier.Action) async {
+        let shown = Set(pendingImports.map(\.localId))
+        guard !shown.isEmpty, !isApplyingImportAction else { return }
+        isApplyingImportAction = true
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            importer.handleAction(action, shownIDs: shown) { _ in
+                continuation.resume()
+            }
+        }
+        await reloadPendingImports()
+        isApplyingImportAction = false
+        await reloadQueueMetrics()
+    }
+
     func refresh() {
         isEngineReady = BranchDamCoreBridge.shared.isInitialized
         reloadLastSyncTime()
@@ -75,6 +140,7 @@ final class SyncStatusViewModel: ObservableObject {
         // Re-pairing can't help a disabled account.
         needsRepair = !accountDisabled && defaults.double(forKey: BranchDamKeys.syncAuthFailedAt.rawValue) > 0
         refreshQueueMetrics()
+        refreshPendingImports()
     }
 
     /// Reads the time `BackgroundSyncManager` recorded for the last
@@ -372,6 +438,14 @@ public struct SyncStatusView: View {
                         .accessibilityIdentifier("serverStorageFullBanner")
                     }
 
+                    if !viewModel.pendingImports.isEmpty {
+                        pendingImportsCard
+                    }
+
+                    if viewModel.showsNotificationsDeniedHint {
+                        notificationsDeniedHint
+                    }
+
                     // Engine / Connection Status Card
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 8) {
@@ -582,7 +656,60 @@ public struct SyncStatusView: View {
             .onAppear {
                 viewModel.refresh()
             }
+            // Back from system settings, or from the background.
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                viewModel.refreshPendingImports()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .branchdamPendingImportsChanged)) { _ in
+                viewModel.refreshPendingImports()
+            }
         }
+    }
+
+    private var pendingImportsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("\(viewModel.pendingImports.count) photos and videos are waiting to be imported", systemImage: "photo.badge.plus")
+                .font(.headline)
+            HStack(spacing: 12) {
+                Button("Import") {
+                    Task { await viewModel.applyImportAction(.importNow) }
+                }
+                .buttonStyle(.borderedProminent)
+                Button("Skip", role: .destructive) {
+                    Task { await viewModel.applyImportAction(.skip) }
+                }
+                .buttonStyle(.bordered)
+                if viewModel.isApplyingImportAction {
+                    ProgressView()
+                }
+            }
+            .disabled(viewModel.isApplyingImportAction)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemBackground))
+        .cornerRadius(12)
+        .accessibilityIdentifier("pendingImportsCard")
+    }
+
+    private var notificationsDeniedHint: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Notifications are off", systemImage: "bell.slash.fill")
+                .font(.headline)
+            Text("You won't be told about new photos. Photos waiting for your decision are listed on this screen.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            Button("Open Settings") {
+                guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return }
+                UIApplication.shared.open(url)
+            }
+            .font(.caption.bold())
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemBackground))
+        .cornerRadius(12)
+        .accessibilityIdentifier("notificationsDeniedHint")
     }
 
     private var lastSyncLabel: String {

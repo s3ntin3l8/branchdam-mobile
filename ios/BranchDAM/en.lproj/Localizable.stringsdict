@@ -48,6 +48,22 @@
 			<string>%lld edited items</string>
 		</dict>
 	</dict>
+	<key>%lld photos and videos are waiting to be imported</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@items@</string>
+		<key>items</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld photo or video is waiting to be imported</string>
+			<key>other</key>
+			<string>%lld photos and videos are waiting to be imported</string>
+		</dict>
+	</dict>
 	<key>%lld new photos ready to import to branchDAM</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
