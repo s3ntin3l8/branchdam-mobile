@@ -678,6 +678,7 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         XCTAssertEqual(
             GalleryViewModel.effectiveBackupStatus(
                 id: "E/L0/001",
+                hasPairedVideo: false,
                 hasAlternatePhoto: false,
                 hasEdit: true,
                 primaryStatus: "COMPLETED",
@@ -688,6 +689,7 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         XCTAssertEqual(
             GalleryViewModel.effectiveBackupStatus(
                 id: "E/L0/001",
+                hasPairedVideo: false,
                 hasAlternatePhoto: false,
                 hasEdit: true,
                 primaryStatus: "COMPLETED",
@@ -698,6 +700,7 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         XCTAssertEqual(
             GalleryViewModel.effectiveBackupStatus(
                 id: "E/L0/001",
+                hasPairedVideo: false,
                 hasAlternatePhoto: true,
                 hasEdit: true,
                 primaryStatus: "OFFLOADED",

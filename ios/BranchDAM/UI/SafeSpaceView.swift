@@ -510,16 +510,12 @@ public struct SafeSpaceView: View {
                     return
                 }
             } else {
-                var primaryStatus = statusOf(id)
-                if asset.hasPairedVideo {
-                    let pvId = AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id)
-                    primaryStatus = GalleryViewModel.combinedBackupStatus(primary: primaryStatus, alternate: statusOf(pvId))
-                }
                 let backupStatus = GalleryViewModel.effectiveBackupStatus(
                     id: id,
+                    hasPairedVideo: asset.hasPairedVideo,
                     hasAlternatePhoto: asset.hasAlternatePhoto,
                     hasEdit: asset.hasEdit,
-                    primaryStatus: primaryStatus,
+                    primaryStatus: statusOf(id),
                     allStatuses: allStatuses
                 )
                 guard isDone(backupStatus) else { return }

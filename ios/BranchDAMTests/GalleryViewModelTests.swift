@@ -172,6 +172,29 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertTrue(GalleryViewModel.uploadTargets([restored], includeTrashed: true).isEmpty)
     }
 
+    func testEffectiveBackupStatus() {
+        func status(hasPairedVideo: Bool = true, still: String, video: String?) -> String {
+            var statuses = ["L/L0/001": still]
+            statuses["L/L0/001/pairedVideo"] = video
+            return GalleryViewModel.effectiveBackupStatus(
+                id: "L/L0/001",
+                hasPairedVideo: hasPairedVideo,
+                hasAlternatePhoto: false,
+                hasEdit: false,
+                primaryStatus: still,
+                allStatuses: statuses
+            )
+        }
+
+        XCTAssertEqual(status(still: "COMPLETED", video: "FAILED"), "FAILED")
+        XCTAssertEqual(status(still: "COMPLETED", video: nil), "NOT_ENQUEUED")
+        XCTAssertEqual(status(still: "COMPLETED", video: "PENDING"), "PENDING")
+        XCTAssertEqual(status(still: "COMPLETED", video: "IN_PROGRESS"), "IN_PROGRESS")
+        XCTAssertEqual(status(still: "COMPLETED", video: "COMPLETED"), "COMPLETED")
+        XCTAssertEqual(status(still: "OFFLOADED", video: "OFFLOADED"), "OFFLOADED")
+        XCTAssertEqual(status(hasPairedVideo: false, still: "COMPLETED", video: nil), "COMPLETED")
+    }
+
     func testEffectiveServerStateReadsCompanionsAndMissingAsUnknown() {
         XCTAssertEqual(GalleryViewModel.effectiveServerState(id: "a", states: ["a": "live"]), "live")
         XCTAssertEqual(GalleryViewModel.effectiveServerState(id: "a", states: ["a": "live", "a/alternatePhoto": "trashed"]), "trashed")

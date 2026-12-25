@@ -612,6 +612,7 @@ public class GalleryViewModel: ObservableObject {
             for item in currentItems {
                 let resources = PHAssetResource.assetResources(for: item.asset)
                 let types = resources.map(\.type)
+                let hasPairedVideo = types.contains(.pairedVideo)
                 let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
                 let hasEdit = AssetResourcePlan.editIndex(of: types) != nil
                 let filename = targetByID[item.id] ?? ""
@@ -621,6 +622,7 @@ public class GalleryViewModel: ObservableObject {
                     ?? "NOT_ENQUEUED"
                 let backupStatus = Self.effectiveBackupStatus(
                     id: item.id,
+                    hasPairedVideo: hasPairedVideo,
                     hasAlternatePhoto: hasAlternatePhoto,
                     hasEdit: hasEdit,
                     primaryStatus: primaryStatus,
@@ -926,7 +928,8 @@ public class GalleryViewModel: ObservableObject {
                 let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
                 let primaryStatus = statuses[meta.id] ?? statuses["ph://\(meta.id)"] ?? statuses[meta.filename] ?? "NOT_ENQUEUED"
                 let backupStatus = effectiveBackupStatus(
-                    id: meta.id, hasAlternatePhoto: hasAlternatePhoto,
+                    id: meta.id, hasPairedVideo: types.contains(.pairedVideo),
+                    hasAlternatePhoto: hasAlternatePhoto,
                     hasEdit: AssetResourcePlan.editIndex(of: types) != nil,
                     primaryStatus: primaryStatus, allStatuses: statuses
                 )
@@ -962,12 +965,20 @@ public class GalleryViewModel: ObservableObject {
 
     nonisolated static func effectiveBackupStatus(
         id: String,
+        hasPairedVideo: Bool,
         hasAlternatePhoto: Bool,
         hasEdit: Bool,
         primaryStatus: String,
         allStatuses: [String: String]
     ) -> String {
         var status = primaryStatus
+        if hasPairedVideo {
+            let videoId = AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id)
+            let videoStatus = allStatuses[videoId]
+                ?? allStatuses["ph://\(videoId)"]
+                ?? "NOT_ENQUEUED"
+            status = combinedBackupStatus(primary: status, alternate: videoStatus)
+        }
         if hasAlternatePhoto {
             let altId = AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: id)
             let altStatus = allStatuses[altId]
