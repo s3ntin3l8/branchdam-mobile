@@ -152,9 +152,13 @@ class InstallationGuardTest {
     private val cardId = "content://com.android.externalstorage.documents/document/1234#10-20"
     private val mediaId = "content://media/external/images/media/7"
 
+    /** SHA-256 of [cardId], lowercase hex, as Go's `hex.EncodeToString` writes it. */
+    private val cardIdHash = "9a5c0a0323d19e630d36ce0862057ddc29f6a77a72d8fe29cc9a7906df4b4bc6"
+
     /** The schema the Go core creates, so these tests follow its changes. */
     private val schema: List<String> by lazy {
-        File("../../core/queue/schema.go").readText()
+        val rel = "core/queue/schema.go"
+        listOf(File("../../$rel"), File("../$rel"), File(rel)).first { it.exists() }.readText()
             .substringAfter('`').substringBeforeLast('`')
             .lines().filterNot { it.trim().startsWith("--") }.joinToString("\n")
             .split(';').map { it.trim() }.filter { it.isNotEmpty() }
@@ -269,7 +273,7 @@ class InstallationGuardTest {
 
         assertTrue(camera.exists())
         assertEquals(listOf(camera.absolutePath), column("SELECT local_path FROM upload_queue"))
-        assertEquals(listOf(sha256(cardId)), column("SELECT source_path_hash FROM upload_queue"))
+        assertEquals(listOf(cardIdHash), column("SELECT source_path_hash FROM upload_queue"))
     }
 
     @Test
