@@ -231,7 +231,7 @@ func TestSyncEvents_NoDeleteEventForServerRemoval(t *testing.T) {
 	if _, err := q.SyncServerRemovals([]queue.RemovalIn{{ID: 9, NodeUUID: parentNodeUUID, FileName: "x.jpg"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := q.RecordRemovalResults(map[int64]string{9: "removed"}); err != nil {
+	if _, err := q.RecordRemovalResults(map[int64]string{1: "removed"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := q.MarkRemovalsAcked([]int64{9}); err != nil {
@@ -270,7 +270,7 @@ func TestSyncEvents_ServerRemovalEchoStaysSuppressedAfterReupload(t *testing.T) 
 		const uri = "content://media/external/images/media/79"
 		recordMedia(t, q, uri, parentNodeUUID)
 		_, _ = q.SyncServerRemovals([]queue.RemovalIn{{ID: 9, NodeUUID: parentNodeUUID}})
-		_, _ = q.RecordRemovalResults(map[int64]string{9: "removed"})
+		_, _ = q.RecordRemovalResults(map[int64]string{1: "removed"})
 		if acked {
 			if err := q.MarkRemovalsAcked([]int64{9}); err != nil {
 				t.Fatal(err)
@@ -312,7 +312,7 @@ func TestSyncEvents_DeclinedRemovalStillReportsLaterDelete(t *testing.T) {
 	const uri = "content://media/external/images/media/78"
 	recordMedia(t, q, uri, parentNodeUUID)
 	_, _ = q.SyncServerRemovals([]queue.RemovalIn{{ID: 9, NodeUUID: parentNodeUUID}})
-	_, _ = q.RecordRemovalResults(map[int64]string{9: "declined"})
+	_, _ = q.RecordRemovalResults(map[int64]string{1: "declined"})
 	_ = q.MarkRemovalsAcked([]int64{9})
 	enqueueDelete(t, q, uri)
 

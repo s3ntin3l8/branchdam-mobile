@@ -766,7 +766,9 @@ func BindingGetServerStates() (string, error) {
 // BindingGetPendingRemovals returns a JSON array of the removals the server
 // queued for this phone after it trashed the photos "everywhere" and the user
 // has not decided on: {id, localId, fileName, trashedAtUnix}. A removal
-// cancelled on the server (restored) drops out on the next sync. The shell
+// cancelled on the server (restored) drops out on the next sync. Identical
+// photos share one removal on the server but get an entry each, with its own
+// id; the server is answered once all of them are. The shell
 // shows "Server trashed N photos. Remove from phone?" while it is not empty.
 func BindingGetPendingRemovals() (string, error) {
 	e, release, err := acquireBindingEngine()
@@ -790,7 +792,7 @@ func BindingIsRemovedByServer(localID string) (bool, error) {
 }
 
 // BindingRecordRemovalResults stores the user's answers and sends them to the
-// server. resultsJSON is an object of removal id -> "removed" (the system
+// server. resultsJSON is an object of pending-entry id -> "removed" (the system
 // delete went through; the removal is then never reported back as a delete
 // event), "declined" (the user kept it), "not_found" (the item is already
 // gone) or "kept_modified". Call it only after the system delete dialog was

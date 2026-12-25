@@ -456,7 +456,7 @@ object EngineHolder {
 
     /**
      * A removal the server queued after it trashed the photo "everywhere":
-     * [id] is the server's, [localId] the camera-roll item's content URI.
+     * [id] names this entry (identical photos get one each), [localId] is the camera-roll item's content URI.
      */
     data class PendingRemoval(
         val id: Long,
