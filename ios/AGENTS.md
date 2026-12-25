@@ -73,7 +73,11 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
   the rendition bytes, and removal includes all recorded versions.
 - **Background sync** is a `BGProcessingTask` (`com.branchdam.mobile.sync`) scheduled on entering the background and
   after pairing, and rescheduled on every exit of `runBackgroundSync` (without the interval delay on `earliestBeginDate`
-  when work remains after expiry, #371); any new exit path must call `scheduleBackgroundSync()`. Both
+  when work remains after expiry, #371); any new exit path must call `scheduleBackgroundSync()`. Before draining it
+  runs a camera-roll scan and, with auto-import on, waits for the pending import to finish (#613); expiry during that
+  wait completes the task and no drain is started for it, neither by the task nor by the import's own sync (unless the
+  app is in the foreground by then). A drain the processing task joins is no longer cancelled by
+  the expiry of the `UIApplication` task it started under. Both
   `triggerImmediateSync` and `runBackgroundSync` share one serialized drain loop that runs batches until zero progress,
   non-progress failure, cancellation, or disallowed mobile data (`pathMonitor` cancels an active drain on switch to
   disallowed mobile data, and turning Sync on Mobile Data off in `SyncSettingsView` in `UI/QrPairingView.swift` calls

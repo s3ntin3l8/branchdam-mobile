@@ -279,15 +279,19 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
     /// Records the original -> edited rendition lineage edge (parent ID,
     /// child ID, parent name, child name).
     private let linkEdit: @Sendable (String, String, String, String) -> Void
+    /// `afterImport` for an auto-import pass, with the number queued.
+    private let afterAutoImport: @Sendable (Int) -> Void
     private let queue = DispatchQueue(label: "com.branchdam.mobile.import", qos: .userInitiated)
     /// Auto-import pass state; `queue` only.
     private var autoImportRunning = false
     private var autoImportRerun = false
+    private var autoImportIdleWaiters: [@Sendable () -> Void] = []
 
     /// - Parameters:
     ///   - afterImport: called with the action and the number of assets
     ///     queued; by default Import now syncs at once and Later schedules
-    ///     the background sync.
+    ///     the background sync. An auto-import pass's default sync starts
+    ///     nothing once the background task it runs for has expired.
     public init(
         engine: PendingImportEngine = BranchDamCoreBridge.shared,
         stager: AssetStager = PhotoKitAssetStager(),
@@ -296,6 +300,13 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
         linkAlternatePhoto: (@Sendable (String, String, String, String) -> Void)? = nil,
         linkEdit: (@Sendable (String, String, String, String) -> Void)? = nil
     ) {
+        if let afterImport {
+            self.afterAutoImport = { afterImport(.importNow, $0) }
+        } else {
+            self.afterAutoImport = { queued in
+                if queued > 0 { BackgroundSyncManager.shared.triggerImmediateSync(yieldsToExpiredScan: true) }
+            }
+        }
         self.engine = engine
         self.stager = stager
         self.linkPairedVideo = linkPairedVideo ?? { stillID, videoID, stillName, videoName in
@@ -488,6 +499,21 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
         }
     }
 
+    /// Calls [completion] once no auto-import pass is running, including
+    /// the follow-up passes of requests made meanwhile. Unlike
+    /// `importAllPending`'s completion, it waits for a pass that was
+    /// already running. An `importAllPending` call made before this one is
+    /// waited for.
+    func whenAutoImportIdle(_ completion: @escaping @Sendable () -> Void) {
+        queue.async {
+            if self.autoImportRunning {
+                self.autoImportIdleWaiters.append(completion)
+            } else {
+                completion()
+            }
+        }
+    }
+
     /// queue only.
     private func runAutoImport(_ completion: (@Sendable (Int) -> Void)?) {
         guard let pending = engine.listPendingImports(), !pending.isEmpty else {
@@ -497,12 +523,18 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
         autoImportRunning = true
         importItems(pending) { queued in
             // On `queue` (importItems notifies there).
-            self.afterImport(.importNow, queued)
+            self.afterAutoImport(queued)
             completion?(queued)
             self.autoImportRunning = false
             if self.autoImportRerun {
                 self.autoImportRerun = false
                 self.runAutoImport(nil)
+            }
+            // The follow-up pass, when it started one, keeps them waiting.
+            if !self.autoImportRunning {
+                let waiters = self.autoImportIdleWaiters
+                self.autoImportIdleWaiters = []
+                waiters.forEach { $0() }
             }
         }
     }

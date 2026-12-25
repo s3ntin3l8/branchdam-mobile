@@ -141,6 +141,19 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         }
     }
 
+    /// Scans, then, with auto-import on, waits until the pending assets
+    /// have been imported (the background task drains the queue after).
+    func scanAndImport(completion: @escaping @Sendable () -> Void) {
+        scanQueue.async {
+            self.scan(sessionRemovals: [])
+            guard self.notifier.autoImportEnabled else {
+                completion()
+                return
+            }
+            self.notifier.whenAutoImportIdle(completion)
+        }
+    }
+
     // MARK: - Scanning (scanQueue only)
 
     /// Finds what changed since the persisted position, records the
