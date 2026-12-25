@@ -12,7 +12,6 @@ public struct ExifMetadata {
     public var exposureTime: String = ""
     public var aperture: String = ""
     public var focalLength: String = ""
-    public var blake3Hash: String = ""
     public var backupStatus: String = ""
     public var lineageStatus: String = ""
 }
@@ -22,9 +21,7 @@ public struct GalleryDetailView: View {
     public let item: GalleryItem
     @Environment(\.dismiss) private var dismiss
 
-    @State private var fullImage: UIImage? = nil
-    @State private var videoUrl: URL? = nil
-    @State private var isVideoLoading = false
+    @StateObject private var viewModel: GalleryDetailViewModel
     @State private var exifMetadata = ExifMetadata()
     @State private var showExifSheet = false
     @State private var showLineageComparison = false
@@ -41,6 +38,11 @@ public struct GalleryDetailView: View {
 
     public init(item: GalleryItem) {
         self.item = item
+        _viewModel = StateObject(wrappedValue: GalleryDetailViewModel(
+            localId: item.id,
+            isVideo: item.asset.mediaType == .video,
+            library: PhotoKitGalleryDetailMediaLibrary(asset: item.asset)
+        ))
     }
 
     public var body: some View {
@@ -49,66 +51,67 @@ public struct GalleryDetailView: View {
             ZStack {
                 Color.black.edgesIgnoringSafeArea(.all)
 
-                if item.asset.mediaType == .video {
-                    if let videoUrl {
-                        VideoPlayer(player: AVPlayer(url: videoUrl))
-                            .edgesIgnoringSafeArea(.all)
-                    } else if isVideoLoading {
-                        ProgressView()
-                            .tint(.white)
-                    } else {
-                        ContentUnavailableView("Unable to load video", systemImage: "video.slash")
-                    }
-                } else {
-                    if let fullImage {
-                        Image(uiImage: fullImage)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .scaleEffect(scale)
-                            .offset(offset)
-                            .gesture(
-                                MagnificationGesture()
-                                    .onChanged { value in
-                                        let delta = value / lastScale
-                                        lastScale = value
-                                        scale = min(max(scale * delta, 1.0), 5.0)
-                                    }
-                                    .onEnded { _ in
-                                        lastScale = 1.0
-                                        if scale == 1.0 {
-                                            withAnimation { offset = .zero }
-                                        }
-                                    }
-                            )
-                            .simultaneousGesture(
-                                DragGesture()
-                                    .onChanged { value in
-                                        if scale > 1.0 {
-                                            offset = CGSize(
-                                                width: lastOffset.width + value.translation.width,
-                                                height: lastOffset.height + value.translation.height
-                                            )
-                                        }
-                                    }
-                                    .onEnded { _ in
-                                        lastOffset = offset
-                                    }
-                            )
-                            .onTapGesture(count: 2) {
-                                withAnimation {
-                                    if scale > 1.0 {
-                                        scale = 1.0
-                                        offset = .zero
-                                        lastOffset = .zero
-                                    } else {
-                                        scale = 2.5
+                switch viewModel.media {
+                case .loading:
+                    ProgressView()
+                        .tint(.white)
+                case .video(let player):
+                    VideoPlayer(player: player)
+                        .edgesIgnoringSafeArea(.all)
+                case .image(let image):
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .scaleEffect(scale)
+                        .offset(offset)
+                        .gesture(
+                            MagnificationGesture()
+                                .onChanged { value in
+                                    let delta = value / lastScale
+                                    lastScale = value
+                                    scale = min(max(scale * delta, 1.0), 5.0)
+                                }
+                                .onEnded { _ in
+                                    lastScale = 1.0
+                                    if scale == 1.0 {
+                                        withAnimation { offset = .zero }
                                     }
                                 }
+                        )
+                        .simultaneousGesture(
+                            DragGesture()
+                                .onChanged { value in
+                                    if scale > 1.0 {
+                                        offset = CGSize(
+                                            width: lastOffset.width + value.translation.width,
+                                            height: lastOffset.height + value.translation.height
+                                        )
+                                    }
+                                }
+                                .onEnded { _ in
+                                    lastOffset = offset
+                                }
+                        )
+                        .onTapGesture(count: 2) {
+                            withAnimation {
+                                if scale > 1.0 {
+                                    scale = 1.0
+                                    offset = .zero
+                                    lastOffset = .zero
+                                } else {
+                                    scale = 2.5
+                                }
                             }
-                    } else {
-                        ProgressView()
-                            .tint(.white)
+                        }
+                case .failed:
+                    Group {
+                        if item.asset.mediaType == .video {
+                            ContentUnavailableView("Unable to load video", systemImage: "video.slash")
+                        } else {
+                            ContentUnavailableView("Unable to load photo", systemImage: "photo")
+                        }
                     }
+                    .environment(\.colorScheme, .dark)
                 }
 
                 if let actionMessage {
@@ -194,12 +197,13 @@ public struct GalleryDetailView: View {
         }
         .navigationTitle(exifMetadata.filename.isEmpty ? "Asset Details" : exifMetadata.filename)
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            await loadFullAsset()
-            await loadExifMetadata()
-        }
+        // Separate tasks: a slow iCloud download must not hold up the metadata.
+        .task { await viewModel.loadMedia() }
+        .task { await viewModel.loadBlake3() }
+        .task { await loadExifMetadata() }
+        .onDisappear { viewModel.pause() }
         .sheet(isPresented: $showExifSheet) {
-            ExifMetadataSheet(metadata: exifMetadata, item: item)
+            ExifMetadataSheet(metadata: exifMetadata, blake3Hash: viewModel.blake3Hash ?? "—", item: item)
         }
         .sheet(isPresented: $showLineageComparison) {
             VisualLineageComparisonView(item: item)
@@ -209,46 +213,13 @@ public struct GalleryDetailView: View {
             Button("Upload again") { enqueueUpload(reupload: true) }
             Button("Cancel", role: .cancel) {}
         }
-        .alert("Delete Photo?", isPresented: $showDeleteConfirmation) {
-            Button("Delete Permanently", role: .destructive) {
+        .alert("Remove from Photo Library?", isPresented: $showDeleteConfirmation) {
+            Button("Delete from Library", role: .destructive) {
                 performDelete()
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This will permanently reclaim or delete this photo from your library and branchDAM.")
-        }
-    }
-
-    private func loadFullAsset() async {
-        if item.asset.mediaType == .video {
-            isVideoLoading = true
-            let options = PHVideoRequestOptions()
-            options.deliveryMode = .highQualityFormat
-            options.isNetworkAccessAllowed = true
-            PHImageManager.default().requestAVAsset(forVideo: item.asset, options: options) { avAsset, _, _ in
-                if let urlAsset = avAsset as? AVURLAsset {
-                    DispatchQueue.main.async {
-                        self.videoUrl = urlAsset.url
-                        self.isVideoLoading = false
-                    }
-                }
-            }
-        } else {
-            let options = PHImageRequestOptions()
-            options.deliveryMode = .highQualityFormat
-            options.isNetworkAccessAllowed = true
-            PHImageManager.default().requestImage(
-                for: item.asset,
-                targetSize: PHImageManagerMaximumSize,
-                contentMode: .aspectFit,
-                options: options
-            ) { image, _ in
-                if let image {
-                    DispatchQueue.main.async {
-                        self.fullImage = image
-                    }
-                }
-            }
+            Text("The original is removed from your library and moved to Recently Deleted. The space is freed once Recently Deleted is emptied. The copy on your branchDAM server is kept. If the server copy is not verified, nothing is deleted.")
         }
     }
 
@@ -268,13 +239,11 @@ public struct GalleryDetailView: View {
         }
 
         let dimensions = "\(item.asset.pixelWidth) × \(item.asset.pixelHeight)"
-        let blake3 = BranchDamCoreBridge.shared.lookupBlake3ForLocalID(localID: item.id)
 
         var meta = ExifMetadata(
             filename: filename,
             creationDate: dateStr,
             dimensions: dimensions,
-            blake3Hash: blake3.isEmpty ? "Not hashed" : blake3,
             backupStatus: item.isTrashedOnServer ? "Trashed on server" : item.backupStatus,
             lineageStatus: item.lineageStatus
         )
@@ -385,6 +354,7 @@ public struct GalleryDetailView: View {
 
 private struct ExifMetadataSheet: View {
     let metadata: ExifMetadata
+    let blake3Hash: String
     let item: GalleryItem
     @Environment(\.dismiss) private var dismiss
 
@@ -413,7 +383,7 @@ private struct ExifMetadataSheet: View {
                         Text("BLAKE3-256")
                             .font(.caption)
                             .foregroundColor(.secondary)
-                        Text(metadata.blake3Hash)
+                        Text(blake3Hash)
                             .font(.system(.caption, design: .monospaced))
                             .textSelection(.enabled)
                     }

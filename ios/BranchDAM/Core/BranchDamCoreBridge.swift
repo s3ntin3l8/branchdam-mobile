@@ -1050,6 +1050,10 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         await offMainActor { self.getAllMediaStatuses() }
     }
 
+    public func lookupBlake3ForLocalIDAsync(localID: String) async -> String {
+        await offMainActor { self.lookupBlake3ForLocalID(localID: localID) }
+    }
+
     public func getServerStatesAsync() async -> [String: String] {
         await offMainActor { self.getServerStates() }
     }
