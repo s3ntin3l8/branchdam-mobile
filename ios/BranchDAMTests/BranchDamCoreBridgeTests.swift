@@ -100,6 +100,23 @@ final class BranchDamCoreBridgeTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testForegroundObservesAndScansWithPhotoAccessAfterOpening() async {
+        for status: PHAuthorizationStatus in [.authorized, .limited] {
+            var calls: [String] = []
+            await EngineLaunch.foreground(
+                status: status,
+                openEngine: {
+                    await Task.yield()
+                    calls.append("open")
+                },
+                startObserving: { calls.append("observe") },
+                scanForChanges: { calls.append("scan") }
+            )
+            XCTAssertEqual(calls, ["open", "observe", "scan"], "status \(status.rawValue)")
+        }
+    }
+
     func testEnqueueMediaMock() {
         let bridge = BranchDamCoreBridge.shared
         _ = bridge.initialize(
