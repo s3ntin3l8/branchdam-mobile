@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import BranchDAM
 
@@ -144,5 +145,28 @@ final class QrPairingViewTests: XCTestCase {
         XCTAssertNotNil(QrPairingView.deleteDefaultText("ask"))
         XCTAssertNil(QrPairingView.deleteDefaultText(""))
         XCTAssertNil(QrPairingView.deleteDefaultText("something-new"))
+    }
+
+    // MARK: - QrScanSheetState
+
+    func testScanSheetStateFollowsCameraAuthorization() {
+        let expected: [(AVAuthorizationStatus, QrScanSheetState)] = [
+            (.authorized, .scanning),
+            (.notDetermined, .requestingAccess),
+            (.denied, .denied),
+            (.restricted, .restricted),
+        ]
+        for (authorization, state) in expected {
+            XCTAssertEqual(QrScanSheetState.resolve(isSupported: true, authorization: authorization), state)
+        }
+    }
+
+    func testScanSheetStateUnsupportedDeviceWinsOverAuthorization() {
+        for authorization: AVAuthorizationStatus in [.authorized, .notDetermined, .denied, .restricted] {
+            XCTAssertEqual(
+                QrScanSheetState.resolve(isSupported: false, authorization: authorization),
+                .unsupported
+            )
+        }
     }
 }

@@ -250,6 +250,7 @@ private struct OnboardingPairPage: View {
     @StateObject private var controller = PairingController()
     @State private var showQrScanner = false
     @State private var showManualEntry = false
+    @State private var enterManuallyAfterScan = false
 
     var body: some View {
         VStack(spacing: 24) {
@@ -275,8 +276,15 @@ private struct OnboardingPairPage: View {
                 .padding(.horizontal, 32)
                 .padding(.bottom, 16)
         }
-        .sheet(isPresented: $showQrScanner) {
-            QrScanSheet { config in
+        .sheet(isPresented: $showQrScanner, onDismiss: {
+            // Two sheets cannot be up at once: open the form once the
+            // scanner has closed.
+            if enterManuallyAfterScan {
+                enterManuallyAfterScan = false
+                showManualEntry = true
+            }
+        }) {
+            QrScanSheet(onEnterManually: { enterManuallyAfterScan = true }) { config in
                 controller.connect(url: config.serverUrl, key: config.apiKey, agentId: config.agentId)
             }
         }
