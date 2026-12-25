@@ -49,6 +49,16 @@ private actor ScanGate {
     }
 }
 
+/// Counts the full scans a test has started.
+private actor ScanCounter {
+    private(set) var count = 0
+
+    func next() -> Int {
+        count += 1
+        return count
+    }
+}
+
 final class LineageViewModelTests: XCTestCase {
 
     private func candidate(_ n: Int, confidence: Double = 0.95) -> AppleAuditCandidate {
@@ -201,6 +211,31 @@ final class LineageViewModelTests: XCTestCase {
         await task2.value
 
         XCTAssertNotNil(vm.loadError, "The newer load result (generation 2) must win")
+    }
+
+    @MainActor
+    func testStaleFullScanDoesNotOverwriteANewerLoad() async {
+        let recent = LineageScan(pairs: [pair(1)])
+        let stale = LineageScan(pairs: [pair(1), pair(2)])
+        let fresh = LineageScan(pairs: [pair(1), pair(3)])
+        let gate = ScanGate()
+        let fullScans = ScanCounter()
+        let vm = LineageViewModel(engine: FakeLineageReviewEngine()) { depth in
+            if depth == .recent { return recent }
+            if await fullScans.next() > 1 { return fresh }
+            await gate.wait()
+            return stale
+        }
+
+        let older = Task { await vm.loadCandidates() }
+        while await fullScans.count == 0 { await Task.yield() }
+        await vm.loadCandidates()
+        await gate.open()
+        await older.value
+
+        XCTAssertEqual(vm.candidates.map(\.masterLocalId), ["m1", "m3"])
+        XCTAssertNil(vm.loadError)
+        XCTAssertFalse(vm.isScanningOlder)
     }
 
     func testPendingReviewOffersOnlyUndecidedGuesses() {

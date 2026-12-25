@@ -394,6 +394,13 @@ public struct AuditTriageView: View {
                                 .foregroundColor(.red)
                         }
 
+                        // A failed scan leaves the earlier candidates on screen.
+                        if let loadError = viewModel.loadError {
+                            Text(loadError)
+                                .font(.subheadline)
+                                .foregroundColor(.red)
+                        }
+
                         HStack(spacing: 16) {
                             Button(action: {
                                 viewModel.rejectCandidate(current)
