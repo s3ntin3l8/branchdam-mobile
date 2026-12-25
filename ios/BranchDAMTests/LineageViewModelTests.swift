@@ -32,6 +32,23 @@ final class FakeLineageReviewEngine: LineageReviewEngine, @unchecked Sendable {
     func decidedPairKeys() -> Set<String>? { decided }
 }
 
+/// Holds a scan back until the test lets it finish.
+private actor ScanGate {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        waiters.forEach { $0.resume() }
+        waiters = []
+    }
+}
+
 final class LineageViewModelTests: XCTestCase {
 
     private func candidate(_ n: Int, confidence: Double = 0.95) -> AppleAuditCandidate {
@@ -85,10 +102,75 @@ final class LineageViewModelTests: XCTestCase {
 
         vm.rejectCandidate(vm.candidates[0])
         XCTAssertEqual(vm.currentIndex, 0, "an unsaved rejection must not drop the candidate")
-        XCTAssertNotNil(vm.loadError)
+        XCTAssertEqual(vm.actionError, String(localized: "Failed to reject lineage pair (engine unavailable)"))
 
         vm.confirmCandidate(vm.candidates[0])
         XCTAssertEqual(vm.currentIndex, 0)
+        XCTAssertEqual(vm.actionError, String(localized: "Failed to confirm lineage pair (engine unavailable)"))
+        XCTAssertNil(vm.loadError, "a failed save is not a failed load")
+
+        engine.failWrites = false
+        vm.confirmCandidate(vm.candidates[0])
+        XCTAssertEqual(vm.currentIndex, 1)
+        XCTAssertNil(vm.actionError)
+    }
+
+    private func pair(_ n: Int) -> AppleLineagePair {
+        AppleLineagePair(masterLocalId: "m\(n)", derivativeLocalId: "d\(n)",
+                         masterFilename: "IMG_\(n).DNG", derivativeFilename: "IMG_\(n).JPG", confidence: 0.95)
+    }
+
+    @MainActor
+    func testFullScanAddsOlderCandidates() async {
+        let recent = LineageScan(pairs: [pair(1)])
+        let full = LineageScan(pairs: [pair(1), pair(2)])
+        let vm = LineageViewModel(engine: FakeLineageReviewEngine()) { $0 == .recent ? recent : full }
+
+        await vm.loadCandidates()
+
+        XCTAssertEqual(vm.candidates.map(\.masterLocalId), ["m1", "m2"])
+        XCTAssertFalse(vm.isLoading)
+        XCTAssertFalse(vm.isScanningOlder)
+    }
+
+    @MainActor
+    func testFullScanKeepsTheUsersPlace() async {
+        let engine = FakeLineageReviewEngine()
+        let recent = LineageScan(pairs: [pair(1), pair(2)])
+        // A newer asset sorts before the card on screen.
+        let full = LineageScan(pairs: [pair(0), pair(1), pair(2), pair(3)])
+        let gate = ScanGate()
+        let vm = LineageViewModel(engine: engine) { depth in
+            if depth == .recent { return recent }
+            await gate.wait()
+            return full
+        }
+
+        let load = Task { await vm.loadCandidates() }
+        while !vm.isScanningOlder { await Task.yield() }
+        vm.confirmCandidate(vm.candidates[0])
+        // The core now reports the decided pair.
+        engine.decided = [LineageReviewPolicy.pairKey(parent: "m1", child: "d1")]
+        await gate.open()
+        await load.value
+
+        XCTAssertEqual(vm.currentIndex, 1)
+        XCTAssertEqual(vm.candidates.map(\.masterLocalId), ["m1", "m2", "m0", "m3"])
+    }
+
+    @MainActor
+    func testFailedFullScanKeepsTheFirstPageAndRecordsTheError() async {
+        let recent = LineageScan(pairs: [pair(1)])
+        let vm = LineageViewModel(engine: FakeLineageReviewEngine()) { depth in
+            if depth == .full { throw LineageReviewError.decisionsUnavailable }
+            return recent
+        }
+
+        await vm.loadCandidates()
+
+        XCTAssertEqual(vm.candidates.map(\.masterLocalId), ["m1"])
+        XCTAssertNotNil(vm.loadError, "the screen must not claim the triage is complete")
+        XCTAssertFalse(vm.isScanningOlder)
     }
 
     @MainActor
