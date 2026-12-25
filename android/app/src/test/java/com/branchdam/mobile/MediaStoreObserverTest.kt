@@ -1,5 +1,6 @@
 package com.branchdam.mobile
 
+import android.Manifest
 import android.app.Application
 import android.content.ContentResolver
 import android.content.Context
@@ -31,6 +32,7 @@ import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -122,6 +124,8 @@ class MediaStoreObserverBackupFoldersTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         WorkManagerTestInitHelper.initializeTestWorkManager(app, Configuration.Builder().build())
         EngineHolder.mockPendingImports.clear()
+        EngineHolder.mockMediaStatusMap.clear()
+        shadowOf(app).grantPermissions(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
 
         val resolver: ContentResolver = mock()
         context = object : ContextWrapper(app) {
@@ -136,7 +140,8 @@ class MediaStoreObserverBackupFoldersTest {
                 val minimum = invocation.getArgument<Bundle>(2)
                     .getStringArray("android:query-arg-sql-selection-args")!!.single().toLong()
                 MatrixCursor(invocation.getArgument<Array<String>>(1)).apply {
-                    for (row in rows.filter { it.uri == uri && it.addedUnix >= minimum }) {
+                    val matching = rows.filter { it.uri == uri && it.addedUnix >= minimum }
+                    for (row in matching.sortedWith(compareBy<Row>({ it.addedUnix }, { it.id }))) {
                         val values = listOf(
                             row.id, "IMG_${row.id}", "/storage/${row.folder}/IMG_${row.id}",
                             row.mimeType, 100L, row.takenMillis, row.addedUnix, row.folder,
@@ -152,6 +157,7 @@ class MediaStoreObserverBackupFoldersTest {
     fun tearDown() {
         observer.unregister()
         EngineHolder.mockPendingImports.clear()
+        EngineHolder.mockMediaStatusMap.clear()
     }
 
     @Test
@@ -164,7 +170,7 @@ class MediaStoreObserverBackupFoldersTest {
         assertTrue(enqueued.isEmpty())
         assertTrue(ImportConfirmationNotifier.getPendingItems().isEmpty())
         assertFalse(ImportConfirmationNotifier.isItemSuppressed(excluded.localId))
-        assertEquals(1L, prefs.getLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 0))
+        assertEquals(1L, prefs.getLong(BranchDamKeys.OBSERVER_IMAGES_ADDED_CURSOR, 0))
 
         val camera = Row(2, "Camera", 2000)
         rows += camera
@@ -211,14 +217,88 @@ class MediaStoreObserverBackupFoldersTest {
 
         assertTrue(enqueued.isEmpty())
         assertTrue(ImportConfirmationNotifier.getPendingItems().isEmpty())
-        assertEquals(1L, prefs.getLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 0))
+        assertEquals(1L, prefs.getLong(BranchDamKeys.OBSERVER_IMAGES_ADDED_CURSOR, 0))
     }
+
+    @Test
+    fun selectPhotosAccessKeepsTheCursorsUntilFullAccessReturns() {
+        ImportConfirmationNotifier.setAutoImportEnabled(context, true)
+        val known = Row(1, "Camera", 0, addedUnix = 100 * DAY)
+        rows += known
+        scan()
+
+        // "Select photos": one recent and one old item are visible.
+        setAccess(images = false, videos = false, selected = true)
+        val recent = Row(2, "Camera", 0, addedUnix = 110 * DAY)
+        val old = Row(3, "Camera", 0, addedUnix = 50 * DAY)
+        rows.clear()
+        // The already-queued item stays visible and must not be queued again.
+        rows += listOf(known, recent, old)
+        enqueued.clear()
+        scan()
+
+        assertEquals(listOf(old.localId, recent.localId), enqueued)
+        assertEquals(100 * DAY, imagesCursor())
+        assertEquals(100 * DAY, videosCursor())
+
+        setAccess(images = true, videos = true, selected = true)
+        val hidden = (101L..108L).map { Row(it, "Camera", 0, isVideo = it % 2 == 0L, addedUnix = it * DAY) }
+        rows += hidden
+        enqueued.clear()
+        scan()
+
+        assertEquals(hidden.map { it.localId }, enqueued)
+        assertEquals(110 * DAY, imagesCursor())
+        assertEquals(110 * DAY, videosCursor())
+    }
+
+    @Test
+    fun missingVideoPermissionKeepsOnlyTheVideoCursor() {
+        ImportConfirmationNotifier.setAutoImportEnabled(context, true)
+        prefs.edit().putLong(BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR, 100 * DAY).commit()
+
+        setAccess(images = true, videos = false)
+        rows += Row(1, "Camera", 0, addedUnix = 110 * DAY)
+        scan()
+
+        assertEquals(110 * DAY, imagesCursor())
+        assertEquals(100 * DAY, videosCursor())
+
+        setAccess(images = true, videos = true)
+        val video = Row(2, "Camera", 0, isVideo = true, addedUnix = 101 * DAY)
+        rows += video
+        enqueued.clear()
+        scan()
+
+        assertEquals(listOf(video.localId), enqueued)
+        assertEquals(110 * DAY, videosCursor())
+    }
+
+    private fun setAccess(images: Boolean, videos: Boolean, selected: Boolean = false) {
+        val shadow = shadowOf(ApplicationProvider.getApplicationContext<Application>())
+        mapOf(
+            Manifest.permission.READ_MEDIA_IMAGES to images,
+            Manifest.permission.READ_MEDIA_VIDEO to videos,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED to selected,
+        ).forEach { (permission, granted) ->
+            if (granted) shadow.grantPermissions(permission) else shadow.denyPermissions(permission)
+        }
+    }
+
+    private fun imagesCursor() = prefs.getLong(BranchDamKeys.OBSERVER_IMAGES_ADDED_CURSOR, -1)
+
+    private fun videosCursor() = prefs.getLong(BranchDamKeys.OBSERVER_VIDEOS_ADDED_CURSOR, -1)
 
     private fun scan() = runBlocking {
         observer.scanAndEnqueueNewMedia { item ->
             enqueued += item.contentUri
+            EngineHolder.mockMediaStatusMap[item.contentUri] = "PENDING"
             1L
         }
+    }
+
+    private companion object {
+        const val DAY = 86_400L
     }
 
     private data class Row(
