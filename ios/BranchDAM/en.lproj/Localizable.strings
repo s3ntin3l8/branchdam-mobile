@@ -468,3 +468,16 @@
 "Account disabled" = "Account disabled";
 "Ask your branchDAM admin to re-enable it. Re-pairing will not help; syncing resumes once the account is enabled." = "Ask your branchDAM admin to re-enable it. Re-pairing will not help; syncing resumes once the account is enabled.";
 "Account disabled — ask your branchDAM admin to re-enable it" = "Account disabled — ask your branchDAM admin to re-enable it";
+
+/* Delete banners: photos deleted outside the app, and server removals */
+"Review" = "Review";
+"Keep on server" = "Keep on server";
+"Trash on server" = "Trash on server";
+"Remove" = "Remove";
+"Choose what to also trash on the server. Items you leave undecided stay in the list." = "Choose what to also trash on the server. Items you leave undecided stay in the list.";
+"Deleted photo" = "Deleted photo";
+"Server copy" = "Server copy";
+"Deleted on phone" = "Deleted on phone";
+"Apply" = "Apply";
+"Choose what to remove from this phone. Items you keep stay here." = "Choose what to remove from this phone. Items you keep stay here.";
+"Keep all" = "Keep all";

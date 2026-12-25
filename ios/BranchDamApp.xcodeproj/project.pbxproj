@@ -30,6 +30,8 @@
 		E3000003 /* ServerGalleryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4000003 /* ServerGalleryTests.swift */; };
 		E1000002 /* ServerGalleryViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2000002 /* ServerGalleryViewModelTests.swift */; };
 		11ADCA413051CD3A00D4BB7D /* GalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11ADCA403051CD3A00D4BB7D /* GalleryView.swift */; };
+		DE1E7E5C00000000000005A1 /* DeleteSyncBanners.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1E7E5C00000000000005F1 /* DeleteSyncBanners.swift */; };
+		DE1E7E5C00000000000004A1 /* DeleteSyncViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1E7E5C00000000000004F1 /* DeleteSyncViewModel.swift */; };
 		11ADCA433051CD4700D4BB7D /* SyncStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11ADCA423051CD4700D4BB7D /* SyncStatusView.swift */; };
 		11ADCA993051CD4700D4BB7D /* PairingPromptCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11ADCA983051CD4700D4BB7D /* PairingPromptCard.swift */; };
 		11ADCA453051CF0100D4BB7D /* QrScanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11ADCA443051CF0100D4BB7D /* QrScanView.swift */; };
@@ -46,6 +48,9 @@
 		A1000201 /* SafeSpaceGroups.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000201 /* SafeSpaceGroups.swift */; };
 		A1000202 /* SafeSpaceGroupsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000202 /* SafeSpaceGroupsTests.swift */; };
 		A100000A /* AppleTrashSyncObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000A /* AppleTrashSyncObserver.swift */; };
+		DE1E7E5C00000000000003A1 /* AppleServerRemovals.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1E7E5C00000000000003F1 /* AppleServerRemovals.swift */; };
+		DE1E7E5C00000000000002A1 /* PendingServerTrashStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1E7E5C00000000000002F1 /* PendingServerTrashStore.swift */; };
+		DE1E7E5C00000000000001A1 /* DeleteSyncEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1E7E5C00000000000001F1 /* DeleteSyncEngine.swift */; };
 		A100000B /* AuditTriageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000B /* AuditTriageView.swift */; };
 		A100000C /* BrandMonogramView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000C /* BrandMonogramView.swift */; };
 		A100000D /* QrPairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000D /* QrPairingView.swift */; };
@@ -73,6 +78,7 @@
 		A1000101 /* ApplePairDetectorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000101 /* ApplePairDetectorTests.swift */; };
 		A1000102 /* AppleSafeSpaceManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000102 /* AppleSafeSpaceManagerTests.swift */; };
 		A1000103 /* AppleTrashSyncObserverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000103 /* AppleTrashSyncObserverTests.swift */; };
+		DE1E7E5C00000000000006A1 /* AppleDeleteSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1E7E5C00000000000006F1 /* AppleDeleteSyncTests.swift */; };
 		A1000104 /* AppleUiStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000104 /* AppleUiStateTests.swift */; };
 		A1000105 /* BackgroundSyncManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000105 /* BackgroundSyncManagerTests.swift */; };
 		A1000106 /* BranchDamCoreBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000106 /* BranchDamCoreBridgeTests.swift */; };
@@ -149,6 +155,8 @@
 		B2000101 /* GalleryViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryViewModelTests.swift; sourceTree = "<group>"; };
 		A6202002 /* GalleryDetailViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryDetailViewModelTests.swift; sourceTree = "<group>"; };
 		11ADCA403051CD3A00D4BB7D /* GalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryView.swift; sourceTree = "<group>"; };
+		DE1E7E5C00000000000005F1 /* DeleteSyncBanners.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeleteSyncBanners.swift; sourceTree = "<group>"; };
+		DE1E7E5C00000000000004F1 /* DeleteSyncViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeleteSyncViewModel.swift; sourceTree = "<group>"; };
 		11ADCA423051CD4700D4BB7D /* SyncStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncStatusView.swift; sourceTree = "<group>"; };
 		11ADCA983051CD4700D4BB7D /* PairingPromptCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingPromptCard.swift; sourceTree = "<group>"; };
 		11ADCA443051CF0100D4BB7D /* QrScanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrScanView.swift; sourceTree = "<group>"; };
@@ -166,6 +174,9 @@
 		A2000201 /* SafeSpaceGroups.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafeSpaceGroups.swift; sourceTree = "<group>"; };
 		A2000202 /* SafeSpaceGroupsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafeSpaceGroupsTests.swift; sourceTree = "<group>"; };
 		A200000A /* AppleTrashSyncObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleTrashSyncObserver.swift; sourceTree = "<group>"; };
+		DE1E7E5C00000000000003F1 /* AppleServerRemovals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleServerRemovals.swift; sourceTree = "<group>"; };
+		DE1E7E5C00000000000002F1 /* PendingServerTrashStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PendingServerTrashStore.swift; sourceTree = "<group>"; };
+		DE1E7E5C00000000000001F1 /* DeleteSyncEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeleteSyncEngine.swift; sourceTree = "<group>"; };
 		A200000B /* AuditTriageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditTriageView.swift; sourceTree = "<group>"; };
 		A200000C /* BrandMonogramView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandMonogramView.swift; sourceTree = "<group>"; };
 		A200000D /* QrPairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrPairingView.swift; sourceTree = "<group>"; };
@@ -194,6 +205,7 @@
 		A2000101 /* ApplePairDetectorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplePairDetectorTests.swift; sourceTree = "<group>"; };
 		A2000102 /* AppleSafeSpaceManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSafeSpaceManagerTests.swift; sourceTree = "<group>"; };
 		A2000103 /* AppleTrashSyncObserverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleTrashSyncObserverTests.swift; sourceTree = "<group>"; };
+		DE1E7E5C00000000000006F1 /* AppleDeleteSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleDeleteSyncTests.swift; sourceTree = "<group>"; };
 		A2000104 /* AppleUiStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleUiStateTests.swift; sourceTree = "<group>"; };
 		A2000105 /* BackgroundSyncManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundSyncManagerTests.swift; sourceTree = "<group>"; };
 		A2000106 /* BranchDamCoreBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BranchDamCoreBridgeTests.swift; sourceTree = "<group>"; };
@@ -316,6 +328,9 @@
 				A2000009 /* AppleSafeSpaceManager.swift */,
 				A2000201 /* SafeSpaceGroups.swift */,
 				A200000A /* AppleTrashSyncObserver.swift */,
+				DE1E7E5C00000000000003F1 /* AppleServerRemovals.swift */,
+				DE1E7E5C00000000000002F1 /* PendingServerTrashStore.swift */,
+				DE1E7E5C00000000000001F1 /* DeleteSyncEngine.swift */,
 			);
 			path = Triage;
 			sourceTree = "<group>";
@@ -347,6 +362,8 @@
 				A2000016 /* WelcomeView.swift */,
 				A2000018 /* PhotoAuthorizationBanner.swift */,
 				11ADCA403051CD3A00D4BB7D /* GalleryView.swift */,
+				DE1E7E5C00000000000005F1 /* DeleteSyncBanners.swift */,
+				DE1E7E5C00000000000004F1 /* DeleteSyncViewModel.swift */,
 				B2000001 /* GalleryDetailView.swift */,
 				B2000002 /* VisualLineageComparisonView.swift */,
 				A9462001 /* LineageMedia.swift */,
@@ -374,6 +391,7 @@
 				A2000101 /* ApplePairDetectorTests.swift */,
 				A2000102 /* AppleSafeSpaceManagerTests.swift */,
 				A2000103 /* AppleTrashSyncObserverTests.swift */,
+				DE1E7E5C00000000000006F1 /* AppleDeleteSyncTests.swift */,
 				A2000104 /* AppleUiStateTests.swift */,
 				A2000105 /* BackgroundSyncManagerTests.swift */,
 				A2000106 /* BranchDamCoreBridgeTests.swift */,
@@ -531,12 +549,17 @@
 				A1000009 /* AppleSafeSpaceManager.swift in Sources */,
 				A1000201 /* SafeSpaceGroups.swift in Sources */,
 				A100000A /* AppleTrashSyncObserver.swift in Sources */,
+				DE1E7E5C00000000000003A1 /* AppleServerRemovals.swift in Sources */,
+				DE1E7E5C00000000000002A1 /* PendingServerTrashStore.swift in Sources */,
+				DE1E7E5C00000000000001A1 /* DeleteSyncEngine.swift in Sources */,
 				A100000B /* AuditTriageView.swift in Sources */,
 				A100000C /* BrandMonogramView.swift in Sources */,
 				A100000D /* QrPairingView.swift in Sources */,
 				A1000024 /* ConnectionForm.swift in Sources */,
 				A100000E /* SafeSpaceView.swift in Sources */,
 				11ADCA413051CD3A00D4BB7D /* GalleryView.swift in Sources */,
+				DE1E7E5C00000000000005A1 /* DeleteSyncBanners.swift in Sources */,
+				DE1E7E5C00000000000004A1 /* DeleteSyncViewModel.swift in Sources */,
 				B1000001 /* GalleryDetailView.swift in Sources */,
 				B1000002 /* VisualLineageComparisonView.swift in Sources */,
 				A9461001 /* LineageMedia.swift in Sources */,
@@ -566,6 +589,7 @@
 				A1000101 /* ApplePairDetectorTests.swift in Sources */,
 				A1000102 /* AppleSafeSpaceManagerTests.swift in Sources */,
 				A1000103 /* AppleTrashSyncObserverTests.swift in Sources */,
+				DE1E7E5C00000000000006A1 /* AppleDeleteSyncTests.swift in Sources */,
 				A1000104 /* AppleUiStateTests.swift in Sources */,
 				A1000105 /* BackgroundSyncManagerTests.swift in Sources */,
 				A1000106 /* BranchDamCoreBridgeTests.swift in Sources */,

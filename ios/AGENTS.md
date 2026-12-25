@@ -34,6 +34,13 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
   as 0; the timestamp is `PHAsset.modificationDate`, or `creationDate` when that is nil (#232), read from the parent
   asset for a companion. Read the baseline before staging bytes for enqueue, or drop it if the asset changed after
   staging.
+- **Deletes outside the app** (`PhotoKitObserver.recordRemovals` → `Triage/AppleTrashSyncObserver.processRemoval`)
+  follow the pairing's `deleteDefault`, remembered across launches: `trash` → `everywhere`, `ignore` → `here`, `ask` →
+  `PendingServerTrashStore` and the Gallery banner. **Server removals** (`Triage/AppleServerRemovals`) are deleted with
+  one system prompt, offered only when the asset's own ID is named (a companion-only removal stays pending), and
+  answered under `AppleSafeSpaceManager.deletionLock` so the scan never reports them back (`ServerRemovalDeletes` covers a
+  lost answer). `not_found` needs full
+  photo access.
 - **Rotated keys:** `KeychainRotatedKeyStore` (`Core/BranchDamCoreBridge.swift`) → `PairingCredentialStore.saveRotatedAPIKey`
   (`Core/AppleKeychain.swift`) must throw unless the Keychain write really happened. It runs on a Go thread; never
   block on the engine's own queue. `QrPairingView` shows the "Re-pair this device before <date>" deadline.

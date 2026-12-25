@@ -477,6 +477,8 @@ public struct GalleryView: View {
     public var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                DeleteSyncBanners { Task { await viewModel.load() } }
+
                 if let collection = viewModel.filters.selectedCollection {
                     collectionChip(collection)
                     if let banner = viewModel.collectionBanner {

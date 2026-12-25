@@ -139,6 +139,18 @@ public enum BranchDamKeys: String {
     /// Deleted", with their removal time. iOS only.
     case cameraRollRemovedAssets = "branchdam_photokit_removed_assets"
 
+    /// Photos deleted outside the app that wait for "Also trash on
+    /// server?" (`PendingServerTrashStore`), JSON. iOS only.
+    case pendingServerTrash = "branchdam_pending_server_trash"
+
+    /// Assets deleted for a server removal that the library scan has not
+    /// seen yet (`ServerRemovalDeletes`). iOS only.
+    case serverRemovalDeletes = "branchdam_server_removal_deletes"
+
+    /// The last known pairing `deleteDefault`, for a delete seen before this
+    /// process has handshaken.
+    case deleteDefaultLast = "branchdam_delete_default_last"
+
     /// User-selected color-scheme mode. Stored as "system", "light", or
     /// "dark" to match the Android `ThemeMode` enum name convention so a
     /// cross-platform inspection tool can target one key string.
