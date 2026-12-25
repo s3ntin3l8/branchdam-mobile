@@ -93,6 +93,7 @@ class SyncStatusViewModelTest {
         SyncStatusViewModel.serverStorageFn = { com.branchdam.mobile.EngineHolder.serverStorage() }
         SyncStatusViewModel.failedUploadsCountFn = { com.branchdam.mobile.EngineHolder.countFailedUploads() }
         SyncStatusViewModel.resetFailedUploadsFn = { com.branchdam.mobile.EngineHolder.resetFailedUploads() }
+        SyncStatusViewModel.requiredClientVersionFn = { com.branchdam.mobile.EngineHolder.requiredClientVersion() }
     }
 
     @Test
@@ -131,6 +132,17 @@ class SyncStatusViewModelTest {
         advanceUntilIdle()
 
         assertEquals(storage, viewModel.uiState.value.serverStorage)
+    }
+
+    @Test
+    fun testRequiredClientVersion_reachesUiState() = runTest(testDispatcher) {
+        SyncStatusViewModel.testConnectionFn = { true }
+        SyncStatusViewModel.requiredClientVersionFn = { "9.0.0" }
+
+        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+
+        assertEquals("9.0.0", viewModel.uiState.value.requiredClientVersion)
     }
 
     @Test

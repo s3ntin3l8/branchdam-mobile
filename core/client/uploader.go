@@ -147,11 +147,17 @@ func (c *Client) UploadStream(ctx context.Context, r io.Reader, sizeBytes int64,
 			}
 			slog.Warn("client: upload rejected by server", "status", resp.StatusCode, "response", logMsg)
 		}
+		serverCode := parseServerCode(respBody)
+		if serverCode == serverCodeReadOnlyTarget {
+			// Not a rejected credential: re-pairing would not help.
+			code = CodeNetworkError
+		}
 		return nil, &ClientError{
 			Code:       code,
 			Message:    fmt.Sprintf("upload rejected with status %d", resp.StatusCode),
 			StatusCode: resp.StatusCode,
 			Body:       bodyMsg,
+			ServerCode: serverCode,
 		}
 	}
 

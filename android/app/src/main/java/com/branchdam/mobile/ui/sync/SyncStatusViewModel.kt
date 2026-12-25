@@ -48,6 +48,8 @@ data class SyncStatusUiState(
     val isApplyingImportAction: Boolean = false,
     val workerAccountDisabled: Boolean = false,
     val connectionAccountDisabled: Boolean = false,
+    /** The server's minimum app version while this app is older, else "". */
+    val requiredClientVersion: String = "",
 ) {
     /**
      * The server refuses this device because the account that paired it is
@@ -141,6 +143,7 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
         pollJob = viewModelScope.launch {
             while (isActive) {
                 val storage = withContext(ioDispatcher) { serverStorageFn() }
+                val required = withContext(ioDispatcher) { requiredClientVersionFn() }
                 val activeProgress = withContext(ioDispatcher) {
                     EngineHolder.getActiveUploadProgress()
                 }
@@ -157,6 +160,7 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                         pendingUploadsCount = pendingCount,
                         failedUploadsCount = failedCount,
                         serverStorage = storage,
+                        requiredClientVersion = required,
                     )
                 }
 
@@ -205,10 +209,12 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                 val pendingUploads = withContext(ioDispatcher) { EngineHolder.countPendingUploads() }
                 val storage = withContext(ioDispatcher) { serverStorageFn() }
                 val failedUploads = withContext(ioDispatcher) { failedUploadsCountFn() }
+                val required = withContext(ioDispatcher) { requiredClientVersionFn() }
                 _uiState.update { current ->
                     current.copy(
                         serverStorage = storage,
                         failedUploadsCount = failedUploads,
+                        requiredClientVersion = required,
                         isConnected = engineReady,
                         isSyncing = isSyncing,
                         lastSyncTime = snapshot.lastSyncTime,
@@ -273,11 +279,15 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
                 formattedError == app.getString(R.string.sync_error_http_403)
             )
 
+            // The check above handshakes, so the answer is current now.
+            val required = withContext(ioDispatcher) { requiredClientVersionFn() }
+
             // The server accepts this device again.
             if (isReachable) prefs.edit().remove(BranchDamKeys.SYNC_ACCOUNT_DISABLED_AT).apply()
 
             _uiState.update { current ->
                 current.copy(
+                    requiredClientVersion = required,
                     connectionAccountDisabled = isAccountDisabled,
                     workerAccountDisabled = current.workerAccountDisabled && !isReachable,
                     isServerReachable = isReachable,
@@ -428,6 +438,10 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
 
         @androidx.annotation.VisibleForTesting
         var testConnectionDetailedFn: TestConnectionDetailedFn = { EngineHolder.testConnectionDetailed() }
+
+        /** Test seam: the server's minimum app version while an update is required. */
+        @androidx.annotation.VisibleForTesting
+        var requiredClientVersionFn: () -> String = { EngineHolder.requiredClientVersion() }
 
         /** Test seam: the server's free space and upload pause. */
         @androidx.annotation.VisibleForTesting

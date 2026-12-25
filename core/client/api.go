@@ -33,6 +33,7 @@ func (c *Client) Handshake(ctx context.Context, lastProcessedEventUUID string) (
 		return nil, wrapCallError("handshake failed", err)
 	}
 	c.markHandshake()
+	c.recordMinClientVersion(resp.MinClientVersion)
 	c.recordDeleteDefault(resp.DeleteDefault)
 	c.recordPendingRemovals(resp.PendingRemovalsCount)
 	c.recordIngestTarget(resp.IngestTarget)
@@ -297,6 +298,7 @@ func (c *Client) sendOnce(ctx context.Context, method, path, apiKey string, body
 			Message:    fmt.Sprintf("http error %d", resp.StatusCode),
 			StatusCode: resp.StatusCode,
 			Body:       strings.TrimSpace(strings.ToValidUTF8(string(body), "")),
+			ServerCode: parseServerCode(respBody),
 		}
 	}
 
