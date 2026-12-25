@@ -40,6 +40,8 @@ object InstallationGuard {
     private val MEDIA_KEYED_PREFS = listOf(
         BranchDamKeys.OBSERVER_LAST_SCANNED_TIMESTAMP,
         BranchDamKeys.OBSERVER_LAST_ADDED_CURSOR,
+        BranchDamKeys.OBSERVER_IMAGES_ADDED_CURSOR,
+        BranchDamKeys.OBSERVER_VIDEOS_ADDED_CURSOR,
         BranchDamKeys.BACKFILL_STATE,
         BranchDamKeys.BACKFILL_WAIT_REASON,
         BranchDamKeys.BACKFILL_FROM_DATE_UNIX,
