@@ -713,8 +713,10 @@ type SyncResult struct {
 // removals and telemetry do not check the flag. So a flag set during the
 // upload phase is still set when the event phase starts, and no events are
 // sent in that run; a flag set before the upload phase makes that phase a
-// no-op, and events are still sent. A flag set during the event phase or
-// later does not stop the rest of the cycle and stays set for the next sync.
+// no-op, and events are still sent. A flag set during the event phase stops
+// that batch before its next event but not the later phases (server state
+// refresh, removals, telemetry). A flag set during the event phase or later
+// stays set for the next sync.
 //
 // Whatever stops a batch early -- the cancel flag, the timeout, or the server
 // rejecting the device's credentials (AUTH_FAILED) or giving no response at
