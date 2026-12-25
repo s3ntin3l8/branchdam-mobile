@@ -85,6 +85,11 @@ func Open(dbPath string) (*Queue, error) {
 		}
 	}
 
+	if err := recoverTransportFailures(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+
 	// A row is IN_PROGRESS only while a sync in this process holds it. Any
 	// IN_PROGRESS row seen at open time was claimed by a session that
 	// crashed or was killed, so both queues hand it back as PENDING (a

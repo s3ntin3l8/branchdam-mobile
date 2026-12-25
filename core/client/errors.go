@@ -3,6 +3,7 @@ package client
 import (
 	"errors"
 	"net/http"
+	"net/url"
 )
 
 // ClientError is a structured error type for the core client. The Code
@@ -104,6 +105,19 @@ func IsAuthStatus(status int) bool {
 func IsAuthError(err error) bool {
 	var ce *ClientError
 	return errors.As(err, &ce) && ce.Code == CodeAuthFailed
+}
+
+// IsNoResponseError reports whether err is (or wraps) a ClientError for a
+// request the server never answered: dial, DNS, TLS, a dropped connection or
+// a timeout.
+func IsNoResponseError(err error) bool {
+	var ce *ClientError
+	if !errors.As(err, &ce) || ce.Code != CodeNetworkError || ce.StatusCode != 0 {
+		return false
+	}
+	// http.Client.Do reports every transport failure as a *url.Error.
+	var ue *url.Error
+	return errors.As(ce.Cause, &ue)
 }
 
 // MaxErrorBodyBytes caps how much of a non-2xx response body is kept on

@@ -697,7 +697,8 @@ func (e *Engine) SyncUploads(ctx context.Context, batchSize int) (int, error) {
 // budget, see UploadBudget). A 401/403 from the server stops the batch the
 // same way and is returned as a client.ClientError with CodeAuthFailed:
 // the device must be re-paired, and no row should exhaust its retries in
-// the meantime.
+// the meantime. A server that cannot be reached at all stops it the same way,
+// as a NETWORK_ERROR wrapping ErrServerUnreachable (see checkReachable).
 func (e *Engine) SyncUploadsWithPolicy(ctx context.Context, batchSize int, policy SyncPolicy) (_ int, retErr error) {
 	if batchSize <= 0 {
 		batchSize = 5
@@ -749,7 +750,7 @@ func (e *Engine) SyncUploadsWithPolicy(ctx context.Context, batchSize int, polic
 	// never changes the batch's result.
 	run := e.startImportRun(items)
 	defer func() {
-		run.finish(client.IsAuthError(retErr) || (run != nil && run.allFailed()))
+		run.finish(client.IsAuthError(retErr) || errors.Is(retErr, ErrServerUnreachable) || (run != nil && run.allFailed()))
 	}()
 
 	completedCount := 0
@@ -774,7 +775,7 @@ func (e *Engine) SyncUploadsWithPolicy(ctx context.Context, batchSize int, polic
 		case uploadReleased:
 			e.releaseUploads(items[i+1:])
 			return completedCount, ctx.Err()
-		case uploadAuthFailed:
+		case uploadAuthFailed, uploadUnreachable:
 			e.releaseUploads(items[i+1:])
 			return completedCount, upErr
 		case uploadServerFull:
@@ -805,6 +806,9 @@ const (
 	// back to PENDING with no retry used, uploads are paused, and the
 	// batch stops.
 	uploadServerFull
+	// uploadUnreachable: the server gave no HTTP response; the row is back
+	// to PENDING with no retry used and the batch stops.
+	uploadUnreachable
 )
 
 // fileChangedSinceEnqueue reports whether the file at an upload's path no
@@ -1129,6 +1133,9 @@ func (e *Engine) handleUploadError(ctx context.Context, item *queue.UploadItem, 
 			"existingUUID", dedupResp.NodeUUID, "localPath", item.LocalPath)
 		return e.finishUpload(item, dedupResp.NodeUUID)
 	}
+	if outcome, err, stop := e.stopUnreachable(ctx, item, uploadErr); stop {
+		return outcome, err
+	}
 	// Anything else, including the upload running past its own
 	// budget, is a failed attempt.
 	e.failUpload(ctx, item, uploadErr.Error(), p)
@@ -1365,6 +1372,9 @@ func (e *Engine) resolveTusResult(ctx, uploadCtx context.Context, item *queue.Up
 		e.releaseUploads([]*queue.UploadItem{item})
 		return uploadAuthFailed, err
 	}
+	if outcome, uerr, stop := e.stopUnreachable(ctx, item, err); stop {
+		return outcome, uerr
+	}
 	if err == nil {
 		err = fmt.Errorf("tus upload %d is complete but the server has not ingested it yet", item.ID)
 	}
@@ -1436,7 +1446,9 @@ func (e *Engine) SyncEvents(ctx context.Context, batchSize int) (int, error) {
 // event (FAILED with the status and response body), so one bad payload
 // cannot jam the queue; transport errors, 5xx, 408 and 429 are retried.
 // A 401/403 stops the batch and is returned as a client.ClientError with
-// CodeAuthFailed, and cancellation or the batch deadline stops it too: in
+// CodeAuthFailed; a server that cannot be reached at all stops it with a
+// NETWORK_ERROR wrapping ErrServerUnreachable (see checkReachable); and
+// cancellation or the batch deadline stops it too: in
 // those cases the event in flight and every event not yet reached go back
 // to PENDING without using a retry.
 func (e *Engine) SyncEventsWithPolicy(ctx context.Context, batchSize int, policy SyncPolicy) (int, error) {
@@ -1490,6 +1502,7 @@ func (e *Engine) SyncEventsWithPolicy(ctx context.Context, batchSize int, policy
 
 		_, err := e.c.SubmitEvent(ctx, evt.EventUUID, evt.EventType, plan.payload)
 		if err != nil {
+			reachErr := e.checkReachable(ctx, err)
 			// Cancelled, or out of batch time, mid-request: not the
 			// event's fault.
 			if e.cancelRequested.Load() || ctx.Err() != nil {
@@ -1500,6 +1513,10 @@ func (e *Engine) SyncEventsWithPolicy(ctx context.Context, batchSize int, policy
 				slog.Warn("engine: server rejected device credentials; stopping event batch", "eventUUID", evt.EventUUID)
 				e.releaseEvents(events[i:])
 				return sentCount, err
+			}
+			if reachErr != nil {
+				e.releaseEvents(events[i:])
+				return sentCount, reachErr
 			}
 			var ce *client.ClientError
 			if errors.As(err, &ce) && ce.StatusCode != 0 && !client.IsRetryableStatus(ce.StatusCode) {

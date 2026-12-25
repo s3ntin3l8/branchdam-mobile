@@ -875,6 +875,28 @@ func BindingServerStorage() (string, error) {
 	return e.ServerStorageJSON()
 }
 
+// BindingCountFailedUploads returns the number of uploads that used up their
+// retries (not part of BindingCountPendingUploads).
+func BindingCountFailedUploads() (int64, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	return e.CountFailedUploads()
+}
+
+// BindingCountFailedEvents returns the number of FAILED events: out of
+// retries, or refused by the server for good.
+func BindingCountFailedEvents() (int64, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	return e.CountFailedEvents()
+}
+
 // BindingResetFailedUploads resets all FAILED upload items back to PENDING
 // and lifts a pause for a full server disk (the manual retry).
 func BindingResetFailedUploads() (int64, error) {
