@@ -6,8 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+# One group per run outside pull requests: every push to main gets its results.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -128,37 +129,9 @@ jobs:
             echo "::endgroup::"
           done
 
-  # Decides whether a PR can affect the iOS app. macOS runners are slow to be
-  # assigned, so the iOS job is skipped when none of these paths changed.
-  changes:
-    name: Detect changed paths
-    # PRs only: other events always run iOS, so there is nothing to detect.
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    permissions:
-      pull-requests: read
-    outputs:
-      ios: ${{ steps.filter.outputs.ios }}
-    steps:
-      # On a PR this lists files through the API, so no checkout is needed.
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        id: filter
-        with:
-          filters: |
-            ios:
-              - 'ios/**'
-              - 'core/**'
-              - '*.go'
-              - 'go.mod'
-              - 'go.sum'
-              - 'third_party/**'
-              - 'scripts/build-mobile.sh'
-              - '.github/workflows/ci.yml'
-
-  # Android and iOS are separate callers so that Android results (and the ELF
-  # check) do not wait for a macOS runner. A platform is skipped through the
-  # reusable workflow's run-* inputs, never with `if:` on the caller: the
-  # required check is the nested job, and it must exist (as "skipped") to pass.
+  # iOS lives in ci-ios.yml. A platform is skipped through the reusable
+  # workflow's run-* inputs, never with `if:` on the caller: the required check
+  # is the nested job, and it must exist (as "skipped") to pass.
   test-android:
     name: Mobile CI (Android)
     uses: s3ntin3l8/.github/.github/workflows/ci-mobile.yml@main
@@ -172,46 +145,6 @@ jobs:
       # default (android-35 + android-37.0) is not enough.
       android-sdk-packages: 'platform-tools platforms;android-35 platforms;android-37.1 build-tools;35.0.0 build-tools;36.0.0'
       upload-aar: true
-
-  test-ios:
-    name: Mobile CI (iOS)
-    needs: [changes]
-    # Run even if `changes` failed: an unknown answer must mean "test iOS".
-    if: ${{ !cancelled() }}
-    uses: s3ntin3l8/.github/.github/workflows/ci-mobile.yml@main
-    with:
-      run-android: false
-      # Empty on pushes (`changes` is skipped) and on a failed detection: both run iOS.
-      # Off on release pull requests.
-      run-ios: ${{ needs.changes.outputs.ios != 'false' && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
-      xcode-version: '/Applications/Xcode_16.4.app/Contents/Developer'
-      ios-scheme: 'BranchDamApp'
-      ios-project: 'ios/BranchDamApp.xcodeproj'
-
-  compile-ios-mock:
-    name: Mobile CI (iOS mock compile)
-    needs: [changes]
-    if: ${{ !cancelled() && needs.changes.outputs.ios != 'false' && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
-    runs-on: macos-15
-    env:
-      GOTOOLCHAIN: auto
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: core/go.mod
-          cache-dependency-path: core/go.sum
-
-      - name: Select Xcode 16.4
-        run: sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
-
-      - name: Build simulator xcframework
-        run: ./scripts/build-mobile.sh --ios-sim-only
-
-      - name: Compile app and tests with BRANCHDAM_ALLOW_MOCK_CORE
-        run: make ios-compile-mock
 
   verify-elf-alignment:
     name: Verify 16KB ELF Alignment
