@@ -1138,6 +1138,48 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertEqual(vm.items.first(where: { $0.id == "b" })?.backupStatus, "PENDING")
     }
 
+    @MainActor
+    func testSameFilenameDoesNotShareBackupStatus() async {
+        final class Recorder: @unchecked Sendable {
+            var names: [String] = []
+        }
+        let recorder = Recorder()
+        // The ids share their first 8 characters, so both resolve to the same
+        // fallback filename, "IMG_SAMENAME.JPG".
+        let vm = GalleryViewModel(
+            defaults: makeDefaults(),
+            importAssets: { items, _, _, _ in
+                recorder.names = items.map(\.filename)
+                return 1
+            },
+            triggerSync: {},
+            loadMediaStatuses: { ["SAMENAME-1": "COMPLETED", "IMG_SAMENAME.JPG": "COMPLETED"] },
+            loadServerStates: { nil }
+        )
+        vm.items = [item("SAMENAME-1"), item("SAMENAME-2")]
+        vm.selectedIds = ["SAMENAME-1", "SAMENAME-2"]
+
+        let task = vm.batchUpload()
+        let deadline = Date().addingTimeInterval(5)
+        while vm.batchStatusMessage != "1 queued, 1 failed" && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        task?.cancel()
+
+        XCTAssertEqual(recorder.names, ["IMG_SAMENAME.JPG", "IMG_SAMENAME.JPG"])
+        XCTAssertEqual(vm.items.map(\.backupStatus), ["COMPLETED", "NOT_ENQUEUED"])
+        XCTAssertEqual(GalleryViewModel.applyFilters(vm.items, GalleryFilters(statuses: [.notBackedUp])).map(\.id),
+                       ["SAMENAME-2"])
+        XCTAssertEqual(GalleryViewModel.uploadTargets(vm.items, includeTrashed: false).map(\.id), ["SAMENAME-2"])
+    }
+
+    func testPrimaryBackupStatusIgnoresFilenames() {
+        let statuses = ["a": "COMPLETED", "ph://b": "PENDING", "IMG_0001.JPG": "COMPLETED"]
+        XCTAssertEqual(GalleryViewModel.primaryBackupStatus(id: "a", allStatuses: statuses), "COMPLETED")
+        XCTAssertEqual(GalleryViewModel.primaryBackupStatus(id: "b", allStatuses: statuses), "PENDING")
+        XCTAssertEqual(GalleryViewModel.primaryBackupStatus(id: "c", allStatuses: statuses), "NOT_ENQUEUED")
+    }
+
     func testUploadFinishedMessageCounts() {
         XCTAssertEqual(GalleryViewModel.uploadFinishedMessage(queued: 62, total: 62), "62 queued for upload")
         XCTAssertEqual(GalleryViewModel.uploadFinishedMessage(queued: 60, total: 62), "60 queued, 2 failed")
