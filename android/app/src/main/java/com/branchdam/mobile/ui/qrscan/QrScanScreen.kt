@@ -48,8 +48,10 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
+import kotlinx.coroutines.delay
 
 private const val TAG = "QrScanScreen"
+private const val FOREIGN_CODE_MESSAGE_MILLIS = 3_000L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,6 +64,7 @@ fun QrScanScreen(
     val parsedConfig by viewModel.parsedConfig.collectAsStateWithLifecycle()
     val showConfirm by viewModel.showConfirm.collectAsStateWithLifecycle()
     val applyResult by viewModel.applyResult.collectAsStateWithLifecycle()
+    val foreignCode by viewModel.foreignCode.collectAsStateWithLifecycle()
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -92,6 +95,13 @@ fun QrScanScreen(
         }
     }
 
+    LaunchedEffect(foreignCode) {
+        if (foreignCode) {
+            delay(FOREIGN_CODE_MESSAGE_MILLIS)
+            viewModel.clearForeignCode()
+        }
+    }
+
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
@@ -117,7 +127,7 @@ fun QrScanScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                QrScanOverlay()
+                QrScanOverlay(foreignCode = foreignCode)
             }
         } else {
             PermissionDeniedPanel(
@@ -140,7 +150,7 @@ fun QrScanScreen(
 }
 
 @Composable
-private fun QrScanOverlay() {
+private fun QrScanOverlay(foreignCode: Boolean) {
     val infiniteTransition = rememberInfiniteTransition(label = "laser")
     val laserY by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -208,7 +218,7 @@ private fun QrScanOverlay() {
         }
 
         Text(
-            stringResource(R.string.qrscan_hint),
+            stringResource(if (foreignCode) R.string.qrscan_not_branchdam else R.string.qrscan_hint),
             color = Color.White,
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.Medium,

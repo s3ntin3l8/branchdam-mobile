@@ -46,6 +46,28 @@ class QrScanViewModelTest {
     }
 
     @Test
+    fun testForeignCodeThenValidCode_showsConfirm() {
+        val vm = viewModel()
+        assertTrue(vm.tryConsumeScanGate())
+        vm.onQrCodeScanned("https://example.com")
+        assertTrue(vm.foreignCode.value)
+
+        // The next frame must get through the gate again.
+        assertTrue(vm.tryConsumeScanGate())
+        vm.onQrCodeScanned("branchdam://server=http://x:8080&key=k&agent=a")
+        assertTrue(vm.showConfirm.value)
+        assertFalse(vm.foreignCode.value)
+    }
+
+    @Test
+    fun testClearForeignCode_hidesMessage() {
+        val vm = viewModel()
+        vm.onQrCodeScanned("https://example.com")
+        vm.clearForeignCode()
+        assertFalse(vm.foreignCode.value)
+    }
+
+    @Test
     fun testOnQrCodeScanned_encodedPayloadDecodesToValidConfig() {
         // Server emits percent-encoded values (server=https%3A%2F%2F…).
         // ViewModel must decode them before showing the confirm dialog,

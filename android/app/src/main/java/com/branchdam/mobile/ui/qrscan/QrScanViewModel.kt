@@ -34,6 +34,19 @@ class QrScanViewModel : ViewModel() {
     private val _scanGate = MutableStateFlow(false)
     val scanGate: StateFlow<Boolean> = _scanGate.asStateFlow()
 
+    private val _foreignCode = MutableStateFlow(false)
+
+    /**
+     * True while the "Not a branchDAM code" message is up. The same
+     * code is read again on every frame; a state flag (rather than a
+     * one-shot event) keeps that from stacking or restarting messages.
+     */
+    val foreignCode: StateFlow<Boolean> = _foreignCode.asStateFlow()
+
+    fun clearForeignCode() {
+        _foreignCode.value = false
+    }
+
     /**
      * Atomic compare-and-set on [scanGate]. The camera analyzer
      * calls this on every successful frame and only proceeds with
@@ -52,7 +65,13 @@ class QrScanViewModel : ViewModel() {
     }
 
     fun onQrCodeScanned(payload: String) {
-        val config = QrParser.parseQrPayload(payload) ?: return
+        val config = QrParser.parseQrPayload(payload)
+        if (config == null) {
+            _foreignCode.value = true
+            resetScan()
+            return
+        }
+        _foreignCode.value = false
         _parsedConfig.value = config
         _showConfirm.value = true
         _applyResult.value = null
