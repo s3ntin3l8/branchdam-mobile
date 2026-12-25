@@ -162,6 +162,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         // failed read is nil, not "nothing queued": persistIntent then
         // asks per asset rather than re-staging the whole library.
         queuedStatuses = BranchDamCoreBridge.shared.loadAllMediaStatuses()
+        // Kept for a delete made while no handshake has happened yet.
+        AppleTrashSyncObserver.rememberDeleteDefault(BranchDamCoreBridge.shared.deleteDefault())
         // After the new assets, whichever way they are found.
         defer { scheduleUpdateRetries() }
         // Runs before the retries, after this scan's removals are recorded.
@@ -492,40 +494,58 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         }
     }
 
-    /// Enqueues delete events for assets removed from the library, keyed
-    /// by the IDs they were uploaded under, including companions and
+    /// Passes on the local IDs owed a delete for assets removed from the
+    /// library: the IDs they were uploaded under, including companions and
     /// historical edits. Reclaimed assets keep all their server copies.
     func processRemovals(
         _ localIdentifiers: [String],
         statuses: [String: String]? = nil,
-        enqueueDelete: (String) -> Void = { _ = AppleTrashSyncObserver.processRemovedAsset(localId: $0) }
+        enqueueDelete: (String) -> Void
     ) {
-        for id in removalIDs(localIdentifiers, statuses: statuses) {
-            enqueueDelete(id)
+        for group in removalGroups(localIdentifiers, statuses: statuses, single: notifier.uploadStatus(localID:)) {
+            group.localIDs.forEach(enqueueDelete)
         }
     }
 
-    func recordRemovals(_ localIdentifiers: [String]) -> Bool {
+    /// Records removals from the library: each becomes delete events, or a
+    /// question for the user, per the pairing's delete default (see
+    /// `AppleTrashSyncObserver.processRemoval`).
+    func recordRemovals(
+        _ localIdentifiers: [String],
+        engine: DeleteSyncEngine = BranchDamCoreBridge.shared,
+        pending: PendingServerTrashStore = .shared,
+        defaults: UserDefaults = .standard,
+        serverDeletes: ServerRemovalDeletes = .shared
+    ) -> Bool {
         guard !localIdentifiers.isEmpty else { return true }
         return AppleSafeSpaceManager.deletionLock.withLock {
-            let bridge = BranchDamCoreBridge.shared
-            guard let statuses = bridge.loadAllMediaStatuses() else { return false }
+            guard let statuses = engine.allMediaStatuses() else { return false }
             var removed = [String]()
             for id in localIdentifiers {
                 // A failed bulk-state row can look absent. Read the parent
                 // directly before releasing deletes for its older versions.
-                guard let status = bridge.loadMediaStatus(localID: id) else { return false }
+                guard let status = engine.loadMediaStatus(localID: id) else { return false }
                 if status != "OFFLOADED" { removed.append(id) }
             }
             // Before the deletes: one already queued must be undone if
             // the asset comes back, even when a later one fails.
             cursor.addRemovedAssets(removed)
-            var recorded = true
-            processRemovals(removed, statuses: statuses) { id in
-                if recorded { recorded = !bridge.enqueueDeleteEvent(localID: id).isEmpty }
+            let deleteDefault = AppleTrashSyncObserver.rememberDeleteDefault(
+                engine.deleteDefault(), defaults: defaults
+            )
+            let groups = removalGroups(removed, statuses: statuses, single: engine.loadMediaStatus(localID:))
+            let forServer = serverDeletes.assetIDs()
+            let recorded = groups.filter { !forServer.contains($0.assetID) }.allSatisfy {
+                AppleTrashSyncObserver.processRemoval(
+                    assetID: $0.assetID, localIDs: $0.localIDs,
+                    deleteDefault: deleteDefault, engine: engine, pending: pending
+                )
             }
             // A deleted asset has no edit left to back up.
-            if recorded { cursor.removeUpdateRetries(localIdentifiers) }
+            if recorded {
+                serverDeletes.remove(localIdentifiers)
+                cursor.removeUpdateRetries(localIdentifiers)
+            }
             return recorded
         }
     }
@@ -536,12 +556,18 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     func recordRestorations(
         statuses: [String: String]?,
         present: ([String]) -> [String] = PhotoKitObserver.presentAssetIDs,
-        markRestored: (String) -> Bool = { BranchDamCoreBridge.shared.markMediaRestored(localID: $0) }
+        markRestored: (String) -> Bool = { BranchDamCoreBridge.shared.markMediaRestored(localID: $0) },
+        pending: PendingServerTrashStore = .shared,
+        serverDeletes: ServerRemovalDeletes = .shared
     ) {
         let removed = cursor.removedAssetIDs
         // Without the statuses the historical edit IDs are unknown.
         guard !removed.isEmpty, let statuses else { return }
-        for id in present(removed) {
+        let restored = present(removed)
+        // Back on the phone: there is nothing left to ask about.
+        pending.remove(assetIDs: restored)
+        serverDeletes.remove(restored)
+        for id in restored {
             let versionPrefix = AssetResourcePlan.editVersionPrefix(assetID: id)
             let ids = [
                 id,
@@ -566,30 +592,32 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         return present
     }
 
-    private func removalIDs(_ localIdentifiers: [String], statuses: [String: String]?) -> [String] {
+    private func removalGroups(
+        _ localIdentifiers: [String],
+        statuses: [String: String]?,
+        single: (String) -> String?
+    ) -> [(assetID: String, localIDs: [String])] {
         let versionIDs = (statuses ?? [:]).keys.filter { id in
             AssetResourcePlan.parentAssetID(of: id) != id && id.contains(AssetResourcePlan.editSuffix + "/")
         }
-        return localIdentifiers.flatMap { id -> [String] in
+        return localIdentifiers.compactMap { id in
             // Reclaim marks the primary before removing the asset. This
             // also protects historical edits no longer present on device.
             guard CameraRollIntake.uploadStatus(
-                localID: id, bulk: statuses, single: notifier.uploadStatus(localID:)
-            ) != "OFFLOADED" else { return [] }
+                localID: id, bulk: statuses, single: single
+            ) != "OFFLOADED" else { return nil }
             let companionIDs = [
                 AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id),
                 AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: id),
                 AppleCameraRollImportNotifier.editLocalID(stillLocalID: id)
             ].filter {
-                let status = CameraRollIntake.uploadStatus(
-                    localID: $0, bulk: statuses, single: notifier.uploadStatus(localID:)
-                )
+                let status = CameraRollIntake.uploadStatus(localID: $0, bulk: statuses, single: single)
                 return status != "NOT_ENQUEUED" && status != "OFFLOADED"
             }
             let versions = versionIDs.filter {
                 $0.hasPrefix(AssetResourcePlan.editVersionPrefix(assetID: id)) && statuses?[$0] != "OFFLOADED"
             }
-            return [id] + companionIDs + versions
+            return (id, [id] + companionIDs + versions)
         }
     }
 

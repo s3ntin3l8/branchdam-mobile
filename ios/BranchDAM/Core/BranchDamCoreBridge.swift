@@ -442,29 +442,6 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         #endif
     }
 
-    /// Enqueues EVENT_NODE_DELETED for a local media item, identified by the
-    /// local ID it was enqueued for upload under (not a node UUID). The core
-    /// sends it as the uploaded node's UUID and drops it for media that was
-    /// never uploaded or was reclaimed.
-    public func enqueueDeleteEvent(localID: String) -> String {
-        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
-        guard isInitialized else { return "" }
-        var eventUuid: String = ""
-        queryQueue.sync {
-            do {
-                eventUuid = try Self.callBindingString {
-                    BranchdamBindingEnqueueDeleteEvent(localID, $0)
-                }
-            } catch {
-                NSLog("enqueueDeleteEvent failed: %@", String(describing: error))
-            }
-        }
-        return eventUuid
-        #else
-        return UUID().uuidString
-        #endif
-    }
-
     /// Tells the engine a deleted item is back in the library. False means
     /// nothing was recorded, so the caller tries again.
     public func markMediaRestored(localID: String) -> Bool {
