@@ -104,10 +104,6 @@ public struct VisualLineageComparisonView: View {
     @State private var playing: LineageVideoSource? = nil
     @State private var viewMode: Int = 0 // 0: Side-by-Side, 1: Master, 2: Derivative
 
-    // Synchronized Zoom & Offset
-    @State private var syncScale: CGFloat = 1.0
-    @State private var syncOffset: CGSize = .zero
-
     public init(item: GalleryItem) {
         self.item = item
     }
@@ -171,7 +167,7 @@ public struct VisualLineageComparisonView: View {
                 .background(color.opacity(0.85))
                 .foregroundColor(.white)
 
-            ImageContainerView(state: side.state, scale: syncScale, offset: syncOffset)
+            ImageContainerView(state: side.state)
                 .overlay {
                     if let video = side.video {
                         Button {
@@ -187,8 +183,6 @@ public struct VisualLineageComparisonView: View {
 
 private struct ImageContainerView: View {
     let state: LineageSide.State
-    let scale: CGFloat
-    let offset: CGSize
 
     var body: some View {
         Group {
@@ -197,8 +191,6 @@ private struct ImageContainerView: View {
                 Image(uiImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
-                    .scaleEffect(scale)
-                    .offset(offset)
             case .failed:
                 VStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle")

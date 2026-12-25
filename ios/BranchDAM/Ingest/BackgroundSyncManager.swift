@@ -205,6 +205,12 @@ public class BackgroundSyncManager: @unchecked Sendable {
         }
     }
 
+    /// Hands a request to the system scheduler. Injectable so tests can
+    /// make it refuse.
+    var submitTaskRequest: @Sendable (BGTaskRequest) throws -> Void = { request in
+        try BGTaskScheduler.shared.submit(request)
+    }
+
     private let sessionLock = NSLock()
     private var activeSession: DrainSession?
 
@@ -417,9 +423,12 @@ public class BackgroundSyncManager: @unchecked Sendable {
         )
 
         do {
-            try BGTaskScheduler.shared.submit(request)
+            try submitTaskRequest(request)
         } catch {
-            // Task scheduling logging
+            let refusal = error as NSError
+            AppleSyncLogger.shared.logError(
+                "Background sync not scheduled: \(refusal.domain) code \(refusal.code)"
+            )
         }
     }
 
