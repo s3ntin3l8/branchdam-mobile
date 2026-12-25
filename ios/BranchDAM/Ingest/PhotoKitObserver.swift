@@ -74,7 +74,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
 
     /// Serialises scans: PhotoKit delivers change callbacks on arbitrary
     /// queues, and two overlapping scans would race on the cursor.
-    private let scanQueue = DispatchQueue(label: "com.branchdam.mobile.photokit-scan", qos: .utility)
+    let scanQueue = DispatchQueue(label: "com.branchdam.mobile.photokit-scan", qos: .utility)
 
     /// Every asset, kept current from each PHChange so assets removed
     /// during this session can be read from `changeDetails(for:)` when
@@ -84,6 +84,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     /// nil when that read failed (persistIntent then asks per asset);
     /// scanQueue only.
     private var queuedStatuses: [String: String]?
+    /// True while a chain of edit retries is running; scanQueue only.
+    private var retryingUpdates = false
 
     public init(
         cursor: CameraRollCursorStore = CameraRollCursorStore(),
@@ -160,6 +162,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         // failed read is nil, not "nothing queued": persistIntent then
         // asks per asset rather than re-staging the whole library.
         queuedStatuses = BranchDamCoreBridge.shared.loadAllMediaStatuses()
+        // After the new assets, whichever way they are found.
+        defer { scheduleUpdateRetries() }
 
         let includeHidden = PhotoKitAssetFetch.includesHiddenPhotos()
         if let token = loadToken() {
@@ -198,10 +202,46 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         finishScan(persisted: result.persisted)
     }
 
+    /// Retries the listed edits whose backoff is over, one block at a
+    /// time. The next one is queued only when the last has finished, so a
+    /// scan that arrived meanwhile runs between them.
+    func scheduleUpdateRetries(
+        canRun: @escaping @Sendable () -> Bool = {
+            PhotoKitObserver.libraryReadable && BranchDamCoreBridge.shared.isInitialized
+        },
+        record: (@Sendable (String) -> Bool)? = nil
+    ) {
+        guard !retryingUpdates else { return }
+        retryingUpdates = true
+        retryUpdates(
+            cursor.dueUpdateRetryIDs[...], canRun: canRun,
+            record: record ?? { [self] in recordUpdatedAsset($0) }
+        )
+    }
+
+    private func retryUpdates(
+        _ ids: ArraySlice<String>,
+        canRun: @escaping @Sendable () -> Bool,
+        record: @escaping @Sendable (String) -> Bool
+    ) {
+        scanQueue.async {
+            guard let id = ids.first, canRun() else {
+                self.retryingUpdates = false
+                return
+            }
+            // A scan in between may have attempted or removed this entry.
+            if self.cursor.dueUpdateRetryIDs.contains(id) {
+                self.cursor.attemptUpdate(id, record: record)
+            }
+            self.retryUpdates(ids.dropFirst(), canRun: canRun, record: record)
+        }
+    }
+
     /// Walks the persistent change history one change at a time. A
-    /// change's token is saved only after its insertions, updated renditions
-    /// and deletions were recorded; the walk stops at the
-    /// first change that could not be recorded, so it is retried.
+    /// change's token is saved only after its insertions and deletions were
+    /// recorded, and each updated rendition was recorded or listed for retry;
+    /// the walk stops at the first insertion or deletion that could not be
+    /// recorded, so it is retried.
     private func scanPersistentChanges(
         since token: PHPersistentChangeToken,
         includeHidden: Bool
@@ -223,6 +263,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             guard Self.commitChange(
                 insertionsRecorded: result.complete,
                 updatedIDs: details.updatedLocalIdentifiers.subtracting(details.deletedLocalIdentifiers),
+                retries: cursor,
                 recordUpdate: recordUpdatedAsset,
                 recordRemovals: { recordRemovals(Array(details.deletedLocalIdentifiers)) },
                 advance: {
@@ -239,11 +280,17 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     static func commitChange(
         insertionsRecorded: Bool,
         updatedIDs: Set<String>,
+        retries: CameraRollCursorStore,
         recordUpdate: (String) -> Bool,
         recordRemovals: () -> Bool,
         advance: () -> Void
     ) -> Bool {
-        guard insertionsRecorded, updatedIDs.allSatisfy(recordUpdate), recordRemovals() else { return false }
+        guard insertionsRecorded else { return false }
+        // A failed update is listed in [retries] before the token can move.
+        for id in updatedIDs.sorted() {
+            retries.attemptUpdate(id, record: recordUpdate)
+        }
+        guard recordRemovals() else { return false }
         advance()
         return true
     }
@@ -456,7 +503,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         }
     }
 
-    private func recordRemovals(_ localIdentifiers: [String]) -> Bool {
+    func recordRemovals(_ localIdentifiers: [String]) -> Bool {
         guard !localIdentifiers.isEmpty else { return true }
         return AppleSafeSpaceManager.deletionLock.withLock {
             let bridge = BranchDamCoreBridge.shared
@@ -472,6 +519,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             processRemovals(removed, statuses: statuses) { id in
                 if recorded { recorded = !bridge.enqueueDeleteEvent(localID: id).isEmpty }
             }
+            // A deleted asset has no edit left to back up.
+            if recorded { cursor.removeUpdateRetries(localIdentifiers) }
             return recorded
         }
     }
@@ -503,7 +552,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         }
     }
 
-    private static var libraryReadable: Bool {
+    static var libraryReadable: Bool {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         return status == .authorized || status == .limited
     }

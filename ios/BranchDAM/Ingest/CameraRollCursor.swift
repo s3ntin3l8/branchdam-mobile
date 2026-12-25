@@ -14,9 +14,9 @@ import Foundation
 /// The token is stored as opaque archived data so this type has no
 /// PhotoKit dependency and can be unit-tested with any `UserDefaults`.
 public final class CameraRollCursorStore: @unchecked Sendable {
-    private let defaults: UserDefaults
-    private let now: () -> Date
-    private let lock = NSLock()
+    let defaults: UserDefaults
+    fileprivate let now: () -> Date
+    fileprivate let lock = NSLock()
 
     /// How far back the very first scan looks: a day, the same window as
     /// Android's MediaStoreObserver fallback.
@@ -75,6 +75,92 @@ public final class CameraRollCursorStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         defaults.removeObject(forKey: BranchDamKeys.cameraRollChangeToken.rawValue)
+    }
+}
+
+/// Updated assets (edits) that could not be recorded yet, so one of them
+/// cannot hold the change token, and every photo after it, back. Persisted
+/// as asset ID -> attempt count and earliest next attempt.
+extension CameraRollCursorStore {
+    static let firstRetryDelay: TimeInterval = 5 * 60
+    static let maxRetryDelay: TimeInterval = 24 * 3600
+
+    private static let attemptsField = "attempts"
+    private static let notBeforeField = "notBefore"
+
+    public var updateRetryCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return updateRetriesLocked().count
+    }
+
+    /// The listed assets whose backoff is over.
+    public var dueUpdateRetryIDs: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        let time = now().timeIntervalSince1970
+        return updateRetriesLocked()
+            .filter { ($0.value[Self.notBeforeField] ?? 0) <= time }
+            .keys.sorted()
+    }
+
+    /// Runs [record] for [id] unless the asset is waiting out a backoff.
+    /// The asset is listed before [record] runs and unlisted only if it
+    /// succeeds: staging can take minutes, and a process killed meanwhile
+    /// must neither forget the asset nor block on it again at once.
+    public func attemptUpdate(_ id: String, record: (String) -> Bool) {
+        guard beginUpdateAttempt(id) else { return }
+        if record(id) {
+            removeUpdateRetries([id])
+        } else {
+            // The delay runs from the failure, not from the start.
+            rescheduleUpdateRetry(id)
+        }
+    }
+
+    public func removeUpdateRetries(_ ids: [String]) {
+        lock.lock()
+        defer { lock.unlock() }
+        var retries = updateRetriesLocked()
+        let before = retries.count
+        for id in ids { retries[id] = nil }
+        if retries.count != before { saveUpdateRetriesLocked(retries) }
+    }
+
+    private func beginUpdateAttempt(_ id: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        var retries = updateRetriesLocked()
+        let time = now().timeIntervalSince1970
+        if let entry = retries[id], (entry[Self.notBeforeField] ?? 0) > time { return false }
+        let attempts = (retries[id]?[Self.attemptsField] ?? 0) + 1
+        retries[id] = [Self.attemptsField: attempts, Self.notBeforeField: time + Self.retryDelay(attempts: attempts)]
+        saveUpdateRetriesLocked(retries)
+        return true
+    }
+
+    private func rescheduleUpdateRetry(_ id: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        var retries = updateRetriesLocked()
+        guard let attempts = retries[id]?[Self.attemptsField] else { return }
+        retries[id]?[Self.notBeforeField] = now().timeIntervalSince1970 + Self.retryDelay(attempts: attempts)
+        saveUpdateRetriesLocked(retries)
+    }
+
+    private static func retryDelay(attempts: Double) -> TimeInterval {
+        min(firstRetryDelay * pow(2, attempts - 1), maxRetryDelay)
+    }
+
+    /// lock held.
+    private func updateRetriesLocked() -> [String: [String: Double]] {
+        let key = BranchDamKeys.cameraRollUpdateRetries.rawValue
+        return defaults.dictionary(forKey: key) as? [String: [String: Double]] ?? [:]
+    }
+
+    /// lock held.
+    private func saveUpdateRetriesLocked(_ retries: [String: [String: Double]]) {
+        defaults.set(retries, forKey: BranchDamKeys.cameraRollUpdateRetries.rawValue)
     }
 }
 

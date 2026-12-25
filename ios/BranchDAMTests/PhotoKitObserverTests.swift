@@ -13,11 +13,13 @@ final class PhotoKitObserverTests: XCTestCase {
         var uploads = [String]()
         var links = [String]()
         var tokens = 0
+        let retries = makeStore()
 
         for _ in 0..<2 {
             XCTAssertTrue(PhotoKitObserver.commitChange(
                 insertionsRecorded: true,
                 updatedIDs: [localID],
+                retries: retries,
                 recordUpdate: { id in
                     PhotoKitObserver.recordEdit(
                         assetID: id, hash: hash, originalHash: original,
@@ -63,21 +65,162 @@ final class PhotoKitObserverTests: XCTestCase {
         XCTAssertEqual(refreshedIDs, ["P/L0/001/edit"])
     }
 
-    func testFailedUpdateDoesNotAdvanceToken() {
-        var advanced = false
+    func testFailedUpdateDoesNotStopLaterInsertionsAndIsRetried() {
+        var time = Date(timeIntervalSince1970: 1_000_000)
+        let store = makeStore { time }
+        let changes: [(inserted: [String], updated: Set<String>)] = [([], ["edited"]), (["new"], [])]
+        var inserted = [String]()
+        var attempts = [String]()
+        var tokens = 0
+        var editRecordable = false
+        let record: (String) -> Bool = { attempts.append($0); return editRecordable }
+
+        for change in changes {
+            let assets = change.inserted.map {
+                DiscoveredAsset(localIdentifier: $0, filename: "IMG.JPG", creationDateUnix: 1)
+            }
+            let result = CameraRollIntake.commit(assets: assets, startCursor: .distantPast) {
+                inserted.append($0.localIdentifier)
+                return .persisted
+            }
+            XCTAssertTrue(PhotoKitObserver.commitChange(
+                insertionsRecorded: result.complete,
+                updatedIDs: change.updated,
+                retries: store,
+                recordUpdate: record,
+                recordRemovals: { true },
+                advance: {
+                    // The retry entry is persisted before the token moves.
+                    XCTAssertEqual(store.updateRetryCount, 1)
+                    tokens += 1
+                }
+            ))
+        }
+        XCTAssertEqual(inserted, ["new"])
+        XCTAssertEqual(tokens, 2)
+        XCTAssertEqual(store.dueUpdateRetryIDs, [])
+
+        time += CameraRollCursorStore.firstRetryDelay
+        editRecordable = true
+        XCTAssertEqual(store.dueUpdateRetryIDs, ["edited"])
+        store.attemptUpdate("edited", record: record)
+        XCTAssertEqual(attempts, ["edited", "edited"])
+        XCTAssertEqual(store.updateRetryCount, 0)
+    }
+
+    func testUpdateRetryBacksOffUpToTheCap() {
+        var time = Date(timeIntervalSince1970: 1_000_000)
+        let store = makeStore { time }
+        var attempts = 0
+        let fail: (String) -> Bool = { _ in attempts += 1; return false }
+
+        var delay = CameraRollCursorStore.firstRetryDelay
+        for expected in 1...12 {
+            store.attemptUpdate("edited", record: fail)
+            XCTAssertEqual(attempts, expected)
+            time += delay - 1
+            store.attemptUpdate("edited", record: fail)
+            XCTAssertEqual(attempts, expected, "Not due yet")
+            time += 1
+            delay = min(delay * 2, CameraRollCursorStore.maxRetryDelay)
+        }
+
+        store.removeUpdateRetries(["edited"])
+        XCTAssertEqual(store.updateRetryCount, 0)
+    }
+
+    func testUpdateIsListedWhileItIsBeingRecorded() {
+        let store = makeStore { Date(timeIntervalSince1970: 1_000_000) }
+        store.attemptUpdate("edited") { _ in
+            XCTAssertEqual(store.updateRetryCount, 1)
+            XCTAssertEqual(store.dueUpdateRetryIDs, [])
+            return true
+        }
+        XCTAssertEqual(store.updateRetryCount, 0)
+    }
+
+    func testFailedRemovalDoesNotAdvanceToken() {
         XCTAssertFalse(PhotoKitObserver.commitChange(
             insertionsRecorded: true,
-            updatedIDs: ["failed"],
-            recordUpdate: { id in
-                PhotoKitObserver.recordEdit(
-                    assetID: id, hash: String(repeating: "b", count: 64), originalHash: "original",
-                    lookup: { _ in "" }, record: { _, _ in false }, link: { _ in true }
-                )
-            },
-            recordRemovals: { XCTFail("Stop at the failed update"); return true },
-            advance: { advanced = true }
+            updatedIDs: [],
+            retries: makeStore(),
+            recordUpdate: { _ in true },
+            recordRemovals: { false },
+            advance: { XCTFail("A database error must not advance the token") }
         ))
-        XCTAssertFalse(advanced)
+    }
+
+    func testFailedInsertionDoesNotAdvanceToken() {
+        XCTAssertFalse(PhotoKitObserver.commitChange(
+            insertionsRecorded: false,
+            updatedIDs: ["edited"],
+            retries: makeStore(),
+            recordUpdate: { _ in XCTFail("Stop at the failed insertion"); return true },
+            recordRemovals: { XCTFail("Stop at the failed insertion"); return true },
+            advance: { XCTFail("A database error must not advance the token") }
+        ))
+    }
+
+    func testRetriesLetAWaitingScanRunBetweenThem() {
+        let store = makeStore { Date(timeIntervalSince1970: 1_000_000) }
+        // Listed and due: an attempt that failed long ago.
+        let past = CameraRollCursorStore(defaults: store.defaults, now: { .distantPast })
+        for id in ["a", "b", "removed"] { past.attemptUpdate(id) { _ in false } }
+        let observer = PhotoKitObserver(cursor: store)
+        let order = RetryOrder()
+        let done = expectation(description: "retries finished")
+
+        observer.scanQueue.sync {
+            observer.scheduleUpdateRetries(canRun: { true }, record: { id in
+                order.ids.append(id)
+                if id == "a" {
+                    observer.scanQueue.async {
+                        order.ids.append("scan")
+                        store.removeUpdateRetries(["removed"])
+                        // A scan during the chain must not start a second one.
+                        observer.scheduleUpdateRetries(canRun: { true }, record: { _ in
+                            XCTFail("A chain is already running")
+                            return true
+                        })
+                    }
+                } else {
+                    done.fulfill()
+                }
+                return true
+            })
+        }
+        wait(for: [done], timeout: 5)
+        observer.scanQueue.sync {}
+        observer.scanQueue.sync {
+            XCTAssertEqual(order.ids, ["a", "scan", "b"])
+            XCTAssertEqual(store.updateRetryCount, 0)
+        }
+    }
+
+    func testRecordedRemovalClearsThePendingRetry() {
+        let dbPath = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(UUID().uuidString).db").path
+        XCTAssertTrue(BranchDamCoreBridge.shared.initialize(
+            dbPath: dbPath, baseURL: "http://localhost:8080", devCleartextHosts: "localhost"
+        ))
+        addTeardownBlock {
+            BranchDamCoreBridge.shared.shutdown()
+            try? FileManager.default.removeItem(atPath: dbPath)
+        }
+        let store = makeStore()
+        let id = "removed-\(UUID().uuidString)/L0/001"
+        store.attemptUpdate(id) { _ in false }
+        XCTAssertEqual(store.updateRetryCount, 1)
+
+        XCTAssertTrue(PhotoKitObserver(cursor: store).recordRemovals([id]))
+        XCTAssertEqual(store.updateRetryCount, 0)
+    }
+
+    private func makeStore(now: @escaping () -> Date = Date.init) -> CameraRollCursorStore {
+        let suite = "PhotoKitObserverTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        return CameraRollCursorStore(defaults: defaults, now: now)
     }
 
     func testLookupAndTrackingAlwaysIncludeHiddenPhotosAndAllBurstFrames() {
@@ -286,4 +429,9 @@ final class PhotoKitObserverTests: XCTestCase {
         XCTAssertEqual(newOutcome, .persisted)
         XCTAssertTrue(staged)
     }
+}
+
+/// Written and read on the observer's scanQueue only.
+private final class RetryOrder: @unchecked Sendable {
+    var ids = [String]()
 }

@@ -22,6 +22,8 @@ final class SyncStatusViewModel: ObservableObject {
     @Published var isTestingConnection = false
     @Published var needsRepair = false
     @Published var serverStorage = ServerSpaceStatus.unknown
+    /// Edits `PhotoKitObserver` could not record yet and will retry.
+    @Published var retryingEditCount = 0
 
     private static let lastSyncTimeKey = BranchDamKeys.lastSyncTime.rawValue
     private let defaults: UserDefaults
@@ -38,6 +40,7 @@ final class SyncStatusViewModel: ObservableObject {
         let ts = defaults.double(forKey: Self.lastSyncTimeKey)
         lastSyncTime = ts > 0 ? Date(timeIntervalSince1970: ts) : nil
         needsRepair = defaults.double(forKey: BranchDamKeys.syncAuthFailedAt.rawValue) > 0
+        retryingEditCount = CameraRollCursorStore(defaults: defaults).updateRetryCount
         refreshQueueMetrics()
     }
 
@@ -352,6 +355,20 @@ public struct SyncStatusView: View {
                             Spacer()
                             Text(lastSyncLabel)
                                 .font(.subheadline)
+                        }
+
+                        if viewModel.retryingEditCount > 0 {
+                            Divider()
+                            VStack(alignment: .leading, spacing: 4) {
+                                Label("\(viewModel.retryingEditCount) edited items not backed up yet", systemImage: "exclamationmark.arrow.circlepath")
+                                    .font(.caption.bold())
+                                    .foregroundColor(.orange)
+                                Text("The app tries again on its own. Check the free space on this device and the connection to iCloud.")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("editRetryNotice")
                         }
 
                         if viewModel.failedCount > 0 {

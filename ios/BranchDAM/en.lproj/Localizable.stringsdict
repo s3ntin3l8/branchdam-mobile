@@ -12,7 +12,7 @@
   and whatever else a translation's language needs).
 
   Used by: AppleCameraRollImportNotifier (import confirmation notification),
-  ServerGalleryView (summary).
+  ServerGalleryView (summary), SyncStatusView (edit retries).
 -->
 <dict>
 	<key>%lld assets • %@ stored on server</key>
@@ -29,6 +29,22 @@
 			<string>%lld asset</string>
 			<key>other</key>
 			<string>%lld assets</string>
+		</dict>
+	</dict>
+	<key>%lld edited items not backed up yet</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@items@ not backed up yet</string>
+		<key>items</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld edited item</string>
+			<key>other</key>
+			<string>%lld edited items</string>
 		</dict>
 	</dict>
 	<key>%lld new photos ready to import to branchDAM</key>
