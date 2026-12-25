@@ -708,11 +708,13 @@ type SyncResult struct {
 // The in-process cancel flag (B.2.2, SetCancelFlag) ends one sync phase and
 // aborts an upload in flight. It is not an error: SyncBatch goes on to the
 // rest of the cycle (events, server state refresh, removals, telemetry) and
-// returns success. Each phase consumes a flag it finds set when it starts
-// and then does nothing. So a flag set during the upload phase is still set
-// when the event phase starts, and no events are sent in that run; a flag
-// set before the upload phase makes that phase a no-op, and events are
-// still sent.
+// returns success. The upload and event sync phases each consume a flag they
+// find set when they start and then do nothing; server state refresh,
+// removals and telemetry do not check the flag. So a flag set during the
+// upload phase is still set when the event phase starts, and no events are
+// sent in that run; a flag set before the upload phase makes that phase a
+// no-op, and events are still sent. A flag set during the event phase or
+// later does not stop the rest of the cycle and stays set for the next sync.
 //
 // Whatever stops a batch early -- the cancel flag, the timeout, or the server
 // rejecting the device's credentials (AUTH_FAILED) or giving no response at
