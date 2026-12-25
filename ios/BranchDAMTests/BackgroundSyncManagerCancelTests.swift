@@ -55,7 +55,7 @@ final class BackgroundSyncManagerCancelTests: XCTestCase {
     }
 
     /// A refused submit must reach the exported log with its error code.
-    func testRefusedSubmitLogsErrorCode() {
+    func testRefusedSubmitLogsErrorCode() throws {
         let manager = BackgroundSyncManager.shared
         let original = manager.submitTaskRequest
         defer { manager.submitTaskRequest = original }
@@ -67,15 +67,9 @@ final class BackgroundSyncManagerCancelTests: XCTestCase {
 
         manager.scheduleBackgroundSync()
 
-        // The logger writes on its own queue.
-        let written = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
-                let log = try? String(contentsOf: AppleSyncLogger.shared.logFileURL, encoding: .utf8)
-                return log?.contains("BranchDAMTests.scheduler code \(code)") == true
-            },
-            object: nil
-        )
-        wait(for: [written], timeout: 10)
+        AppleSyncLogger.shared.flush()
+        let log = try String(contentsOf: AppleSyncLogger.shared.logFileURL, encoding: .utf8)
+        XCTAssertTrue(log.contains("BranchDAMTests.scheduler code \(code)"))
     }
 
     /// The scheduleBackgroundSync method with a non-default
