@@ -115,6 +115,22 @@ public struct CoreLineageReviewEngine: LineageReviewEngine {
     }
 }
 
+/// How far back a lineage scan reads the library.
+enum LineageScanDepth: Sendable, Equatable {
+    /// The newest assets only, so the first candidates show up quickly.
+    case recent
+    /// The same reach as the Android review screen.
+    case full
+}
+
+/// What a lineage scan found, before the stored decisions are applied.
+struct LineageScan: Sendable {
+    var pairs: [AppleLineagePair] = []
+    var edits: [AppleInPhoneEdit] = []
+    var filenames: [String: String] = [:]
+    var videoIds: Set<String> = []
+}
+
 /// The lineage review screen: pairs the device found below confidence 1.00.
 /// They are never sent on their own; the user confirms or rejects each one
 /// here. Both decisions are stored in the core database, so a decided pair
@@ -124,44 +140,74 @@ public struct CoreLineageReviewEngine: LineageReviewEngine {
 public class LineageViewModel: ObservableObject {
     @Published public var candidates: [AppleAuditCandidate] = []
     @Published public var isLoading = false
+    /// True while older assets are still being scanned after the first page.
+    @Published public var isScanningOlder = false
     @Published public var loadError: String? = nil
+    /// The last confirm or reject that could not be saved, shown on the card.
+    @Published public var actionError: String? = nil
     @Published public var currentIndex: Int = 0
 
     private let engine: LineageReviewEngine
+    private let scan: @Sendable (LineageScanDepth) async throws -> LineageScan
 
     private var loadGeneration: UInt64 = 0
 
-    public init(engine: LineageReviewEngine = CoreLineageReviewEngine()) {
+    init(
+        engine: LineageReviewEngine = CoreLineageReviewEngine(),
+        scan: @escaping @Sendable (LineageScanDepth) async throws -> LineageScan = {
+            LineageViewModel.fetchCandidates(depth: $0)
+        }
+    ) {
         self.engine = engine
+        self.scan = scan
     }
 
+    /// Scans the newest assets first, then the rest of the library, so the
+    /// first candidates show up without waiting for the full scan.
     public func loadCandidates() async {
         isLoading = true
+        isScanningOlder = false
         loadError = nil
+        actionError = nil
         loadGeneration += 1
         let currentGeneration = loadGeneration
-        let engine = self.engine
         do {
-            let result = try await Task.detached(priority: .userInitiated) {
-                let found = try await LineageViewModel.fetchCandidates()
-                // Without the stored decisions a rejected pair would be
-                // offered again, so a failed read is an error.
-                guard let decided = engine.decidedPairKeys() else {
-                    throw LineageReviewError.decisionsUnavailable
-                }
-                return LineageViewModel.pendingReview(
-                    pairs: found.pairs, edits: found.edits, filenames: found.filenames,
-                    videoIds: found.videoIds, decided: decided)
-            }.value
+            let recent = try await reviewCandidates(depth: .recent)
             guard loadGeneration == currentGeneration else { return }
-            candidates = result
+            candidates = recent
             currentIndex = 0
+            isLoading = false
+            isScanningOlder = true
+
+            let all = try await reviewCandidates(depth: .full)
+            guard loadGeneration == currentGeneration else { return }
+            // The user may already be deciding: what was decided and the
+            // card on screen stay where they are.
+            let kept = Array(candidates.prefix(currentIndex + 1))
+            let keptIds = Set(kept.map(\.id))
+            candidates = kept + all.filter { !keptIds.contains($0.id) }
         } catch {
             guard loadGeneration == currentGeneration else { return }
             loadError = error.localizedDescription
         }
-        guard loadGeneration == currentGeneration else { return }
         isLoading = false
+        isScanningOlder = false
+    }
+
+    private func reviewCandidates(depth: LineageScanDepth) async throws -> [AppleAuditCandidate] {
+        let engine = self.engine
+        let scan = self.scan
+        return try await Task.detached(priority: .userInitiated) {
+            let found = try await scan(depth)
+            // Without the stored decisions a rejected pair would be
+            // offered again, so a failed read is an error.
+            guard let decided = engine.decidedPairKeys() else {
+                throw LineageReviewError.decisionsUnavailable
+            }
+            return LineageViewModel.pendingReview(
+                pairs: found.pairs, edits: found.edits, filenames: found.filenames,
+                videoIds: found.videoIds, decided: decided)
+        }.value
     }
 
     public func confirmCandidate(_ candidate: AppleAuditCandidate) {
@@ -173,10 +219,10 @@ public class LineageViewModel: ObservableObject {
             confidence: candidate.confidence
         )
         if eventUuid != nil {
-            loadError = nil
+            actionError = nil
             advanceQueue()
         } else {
-            loadError = String(localized: "Failed to confirm lineage pair (engine unavailable)")
+            actionError = String(localized: "Failed to confirm lineage pair (engine unavailable)")
         }
     }
 
@@ -189,10 +235,10 @@ public class LineageViewModel: ObservableObject {
             confidence: candidate.confidence
         )
         if saved {
-            loadError = nil
+            actionError = nil
             advanceQueue()
         } else {
-            loadError = String(localized: "Failed to reject lineage pair (engine unavailable)")
+            actionError = String(localized: "Failed to reject lineage pair (engine unavailable)")
         }
     }
 
@@ -251,28 +297,40 @@ public class LineageViewModel: ObservableObject {
         }
     }
 
-    nonisolated private static func fetchCandidates() async throws
-        -> (pairs: [AppleLineagePair], edits: [AppleInPhoneEdit], filenames: [String: String],
-            videoIds: Set<String>) {
+    nonisolated private static func fetchCandidates(depth: LineageScanDepth) -> LineageScan {
         let options = PhotoKitAssetFetch.options(for: .discovery)
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        options.fetchLimit = 200
 
-        let assets = PHAsset.fetchAssets(with: options)
-        var assetMetas: [(id: String, filename: String, dateUnix: Int64, isRaw: Bool, hasAlternatePhoto: Bool)] = []
-
-        var videoIds = Set<String>()
-        assets.enumerateObjects { asset, _, _ in
-            if asset.mediaType == .video { videoIds.insert(asset.localIdentifier) }
-            let resources = PHAssetResource.assetResources(for: asset)
-            let types = resources.map(\.type)
-            let primary = AssetResourcePlan.primaryIndex(of: types).map { resources[$0] } ?? resources.first
-            let filename = primary?.originalFilename ?? "IMG_\(asset.localIdentifier.prefix(8)).JPG"
-            let dateUnix = Int64(asset.creationDate?.timeIntervalSince1970 ?? 0)
-            let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
-            let isRaw = filename.uppercased().hasSuffix(".DNG") || resources.contains(where: { $0.originalFilename.uppercased().hasSuffix(".DNG") })
-            assetMetas.append((id: asset.localIdentifier, filename: filename, dateUnix: dateUnix, isRaw: isRaw, hasAlternatePhoto: hasAlternatePhoto))
+        var fetches: [PHFetchResult<PHAsset>] = []
+        switch depth {
+        case .recent:
+            options.fetchLimit = 200
+            fetches.append(PHAsset.fetchAssets(with: options))
+        case .full:
+            options.fetchLimit = 5000
+            fetches.append(PHAsset.fetchAssets(with: .image, options: options))
+            options.fetchLimit = 1000
+            fetches.append(PHAsset.fetchAssets(with: .video, options: options))
         }
+
+        var assetMetas: [(id: String, filename: String, dateUnix: Int64, isRaw: Bool, hasAlternatePhoto: Bool)] = []
+        var videoIds = Set<String>()
+        for assets in fetches {
+            assets.enumerateObjects { asset, _, _ in
+                if asset.mediaType == .video { videoIds.insert(asset.localIdentifier) }
+                let resources = PHAssetResource.assetResources(for: asset)
+                let types = resources.map(\.type)
+                let primary = AssetResourcePlan.primaryIndex(of: types).map { resources[$0] } ?? resources.first
+                let filename = primary?.originalFilename ?? "IMG_\(asset.localIdentifier.prefix(8)).JPG"
+                let dateUnix = Int64(asset.creationDate?.timeIntervalSince1970 ?? 0)
+                let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
+                let isRaw = filename.uppercased().hasSuffix(".DNG") || resources.contains(where: { $0.originalFilename.uppercased().hasSuffix(".DNG") })
+                assetMetas.append((id: asset.localIdentifier, filename: filename, dateUnix: dateUnix, isRaw: isRaw, hasAlternatePhoto: hasAlternatePhoto))
+            }
+        }
+        // Matching takes the first candidate, so keep photos and videos
+        // interleaved newest first.
+        assetMetas.sort { $0.dateUnix > $1.dateUnix }
 
         let raws = assetMetas.filter { $0.isRaw && !$0.hasAlternatePhoto }.map { (id: $0.id, filename: $0.filename, dateUnix: $0.dateUnix) }
         let jpegs = assetMetas.filter { !$0.isRaw && !$0.hasAlternatePhoto }.map { (id: $0.id, filename: $0.filename, dateUnix: $0.dateUnix) }
@@ -284,7 +342,7 @@ public class LineageViewModel: ObservableObject {
         let edits = AppleEditCorrelator.findEdits(in: assetMetas.map { (id: $0.id, filename: $0.filename) })
         var filenames = [String: String]()
         for meta in assetMetas { filenames[meta.id] = meta.filename }
-        return (pairs: pairs, edits: edits, filenames: filenames, videoIds: videoIds)
+        return LineageScan(pairs: pairs, edits: edits, filenames: filenames, videoIds: videoIds)
     }
 }
 
@@ -329,6 +387,19 @@ public struct AuditTriageView: View {
                         candidateCard(current)
                             // Fresh thumbnail state for every candidate.
                             .id(current.id)
+
+                        if let actionError = viewModel.actionError {
+                            Text(actionError)
+                                .font(.subheadline)
+                                .foregroundColor(.red)
+                        }
+
+                        // A failed scan leaves the earlier candidates on screen.
+                        if let loadError = viewModel.loadError {
+                            Text(loadError)
+                                .font(.subheadline)
+                                .foregroundColor(.red)
+                        }
 
                         HStack(spacing: 16) {
                             Button(action: {
@@ -379,6 +450,10 @@ public struct AuditTriageView: View {
                         }
                         .buttonStyle(.borderedProminent)
                     }
+                } else if viewModel.isScanningOlder {
+                    // Not "complete" until the older assets are scanned too.
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ContentUnavailableView(
                         "Lineage Triage Complete",

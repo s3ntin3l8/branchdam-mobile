@@ -1,6 +1,6 @@
 import Foundation
 
-public struct AppleLineagePair: Equatable {
+public struct AppleLineagePair: Equatable, Sendable {
     public let masterLocalId: String
     public let derivativeLocalId: String
     public let masterFilename: String
@@ -77,13 +77,17 @@ public class ApplePairDetector {
         var pairs = [AppleLineagePair]()
         var matchedDerivatives = Set<String>()
 
+        // Once per file: this is a regex, and the loop below compares every
+        // master with every derivative of a whole library.
+        let derivativeStems = derivatives.map { extractStem($0.filename) }
+
         for master in masters {
             let masterStem = extractStem(master.filename)
 
             // Exact stem match
-            if let exactMatch = derivatives.first(where: {
-                !matchedDerivatives.contains($0.id) && extractStem($0.filename) == masterStem
-            }) {
+            if let exactMatch = zip(derivatives, derivativeStems).first(where: {
+                !matchedDerivatives.contains($0.0.id) && $0.1 == masterStem
+            })?.0 {
                 pairs.append(
                     AppleLineagePair(
                         masterLocalId: master.id,

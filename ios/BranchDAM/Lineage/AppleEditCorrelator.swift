@@ -1,6 +1,6 @@
 import Foundation
 
-public struct AppleInPhoneEdit: Equatable {
+public struct AppleInPhoneEdit: Equatable, Sendable {
     public let originalMasterId: String
     public let editedDerivativeId: String
     public let editorApp: String
