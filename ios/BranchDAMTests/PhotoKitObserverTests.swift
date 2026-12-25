@@ -167,15 +167,15 @@ final class PhotoKitObserverTests: XCTestCase {
         let past = CameraRollCursorStore(defaults: store.defaults, now: { .distantPast })
         for id in ["a", "b", "removed"] { past.attemptUpdate(id) { _ in false } }
         let observer = PhotoKitObserver(cursor: store)
-        var order = [String]()
+        let order = RetryOrder()
         let done = expectation(description: "retries finished")
 
         observer.scanQueue.sync {
             observer.scheduleUpdateRetries(canRun: { true }, record: { id in
-                order.append(id)
+                order.ids.append(id)
                 if id == "a" {
                     observer.scanQueue.async {
-                        order.append("scan")
+                        order.ids.append("scan")
                         store.removeUpdateRetries(["removed"])
                         // A scan during the chain must not start a second one.
                         observer.scheduleUpdateRetries(canRun: { true }, record: { _ in
@@ -192,7 +192,7 @@ final class PhotoKitObserverTests: XCTestCase {
         wait(for: [done], timeout: 5)
         observer.scanQueue.sync {}
         observer.scanQueue.sync {
-            XCTAssertEqual(order, ["a", "scan", "b"])
+            XCTAssertEqual(order.ids, ["a", "scan", "b"])
             XCTAssertEqual(store.updateRetryCount, 0)
         }
     }
@@ -429,4 +429,9 @@ final class PhotoKitObserverTests: XCTestCase {
         XCTAssertEqual(newOutcome, .persisted)
         XCTAssertTrue(staged)
     }
+}
+
+/// Written and read on the observer's scanQueue only.
+private final class RetryOrder: @unchecked Sendable {
+    var ids = [String]()
 }

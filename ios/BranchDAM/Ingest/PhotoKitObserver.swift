@@ -206,18 +206,23 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     /// time. The next one is queued only when the last has finished, so a
     /// scan that arrived meanwhile runs between them.
     func scheduleUpdateRetries(
-        canRun: @escaping () -> Bool = { PhotoKitObserver.libraryReadable && BranchDamCoreBridge.shared.isInitialized },
-        record: ((String) -> Bool)? = nil
+        canRun: @escaping @Sendable () -> Bool = {
+            PhotoKitObserver.libraryReadable && BranchDamCoreBridge.shared.isInitialized
+        },
+        record: (@Sendable (String) -> Bool)? = nil
     ) {
         guard !retryingUpdates else { return }
         retryingUpdates = true
-        retryUpdates(cursor.dueUpdateRetryIDs[...], canRun: canRun, record: record ?? recordUpdatedAsset)
+        retryUpdates(
+            cursor.dueUpdateRetryIDs[...], canRun: canRun,
+            record: record ?? { [self] in recordUpdatedAsset($0) }
+        )
     }
 
     private func retryUpdates(
         _ ids: ArraySlice<String>,
-        canRun: @escaping () -> Bool,
-        record: @escaping (String) -> Bool
+        canRun: @escaping @Sendable () -> Bool,
+        record: @escaping @Sendable (String) -> Bool
     ) {
         scanQueue.async {
             guard let id = ids.first, canRun() else {
