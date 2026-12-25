@@ -1,7 +1,9 @@
 package queue
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"math"
 )
@@ -317,12 +319,19 @@ func (q *Queue) IsForcedReupload(id int64) bool {
 
 // UpdateUploadContent records fresh hashes, size and modification time for
 // a queued upload whose file changed after it was enqueued, so it is sent
-// with hashes that match its current bytes. Local media rows that recorded
-// the old hash and are not yet linked to a server node (and not offloaded)
-// move to the new hash with it, so the upload's node UUID still reaches
-// them once it completes. A saved tus upload URL is cleared in the same
-// transaction when the BLAKE3 changed (it holds the old bytes); a file
-// that was only touched keeps it, so its upload still resumes.
+// with hashes that match its current bytes. A saved tus upload URL is
+// cleared in the same transaction when the BLAKE3 changed (it holds the old
+// bytes); a file that was only touched keeps it, so its upload still resumes.
+//
+// Of the local media rows that recorded the old hash, only the item the
+// upload row belongs to (source_path_hash is the SHA-256 of its local ID)
+// moves to the new hash, if it is not yet linked to a server node and not
+// offloaded. Other items with the same old content have files of their own
+// that did not change: they stay on the old hash, read as NOT_ENQUEUED once
+// no upload row carries it, and are enqueued again. A row with a
+// caller-supplied source_path_hash has no identifiable owner, so nothing
+// moves. A moved item loses its reclaim baseline, which described the old
+// bytes, so reclaim keeps the file.
 func (q *Queue) UpdateUploadContent(id int64, fastHash, blake3Hash string, sizeBytes, mtimeUnixNano int64) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -333,8 +342,8 @@ func (q *Queue) UpdateUploadContent(id int64, fastHash, blake3Hash string, sizeB
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var oldHash string
-	if err := tx.QueryRow(`SELECT blake3_hash FROM upload_queue WHERE id = ?`, id).Scan(&oldHash); err != nil {
+	var oldHash, sourcePathHash string
+	if err := tx.QueryRow(`SELECT blake3_hash, source_path_hash FROM upload_queue WHERE id = ?`, id).Scan(&oldHash, &sourcePathHash); err != nil {
 		return fmt.Errorf("read upload %d: %w", id, err)
 	}
 	now := nowUnix()
@@ -344,10 +353,43 @@ func (q *Queue) UpdateUploadContent(id int64, fastHash, blake3Hash string, sizeB
 		return fmt.Errorf("update upload %d content: %w", id, err)
 	}
 	if oldHash != "" && oldHash != blake3Hash {
-		if _, err := tx.Exec(`UPDATE local_media_state SET blake3_hash = ?, updated_at_unix = ?
-			WHERE blake3_hash = ? AND node_uuid = '' AND is_offloaded = 0`, blake3Hash, now, oldHash); err != nil {
+		if err := moveOwnerToHash(tx, sourcePathHash, oldHash, blake3Hash, now); err != nil {
 			return fmt.Errorf("move local media to new hash: %w", err)
 		}
 	}
 	return tx.Commit()
+}
+
+// moveOwnerToHash moves the un-uploaded local media row on oldHash whose
+// local ID hashes to sourcePathHash over to newHash, clearing its reclaim
+// baseline.
+func moveOwnerToHash(tx *sql.Tx, sourcePathHash, oldHash, newHash string, now int64) error {
+	rows, err := tx.Query(`SELECT local_id FROM local_media_state
+		WHERE blake3_hash = ? AND node_uuid = '' AND is_offloaded = 0`, oldHash)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	owner := ""
+	for rows.Next() {
+		var localID string
+		if err := rows.Scan(&localID); err != nil {
+			return err
+		}
+		if h := sha256.Sum256([]byte(localID)); hex.EncodeToString(h[:]) == sourcePathHash {
+			owner = localID
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if owner == "" {
+		return nil
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE local_media_state SET blake3_hash = ?, size_bytes = 0, modified_unix = 0, updated_at_unix = ?
+		WHERE local_id = ?`, newHash, now, owner)
+	return err
 }
