@@ -79,5 +79,46 @@
 			<string>%lld videos</string>
 		</dict>
 	</dict>
+	<key>Import interrupted: %lld of %lld files copied</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>Import interrupted: %#@copied@ of %#@files@ copied</string>
+		<key>copied</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>other</key>
+			<string>%lld</string>
+		</dict>
+		<key>files</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld file</string>
+			<key>other</key>
+			<string>%lld files</string>
+		</dict>
+	</dict>
+	<key>%lld files could not be copied</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@files@</string>
+		<key>files</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld file could not be copied</string>
+			<key>other</key>
+			<string>%lld files could not be copied</string>
+		</dict>
+	</dict>
 </dict>
 </plist>

@@ -155,6 +155,16 @@ public struct ContentView: View {
                     onDismiss: { otgManager.reset() },
                     failures: failures
                 )
+            } else if case .interrupted(let importedCount, let totalFiles, let failedCount) = otgManager.state {
+                Color.black.opacity(0.4)
+                    .edgesIgnoringSafeArea(.all)
+
+                AppleOtgInterruptedView(
+                    importedCount: importedCount,
+                    totalFiles: totalFiles,
+                    failedCount: failedCount,
+                    onDismiss: { otgManager.reset() }
+                )
             } else if case .error(let message) = otgManager.state {
                 Color.black.opacity(0.4)
                     .edgesIgnoringSafeArea(.all)

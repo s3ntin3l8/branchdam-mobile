@@ -181,6 +181,11 @@ public enum BranchDamKeys: String {
     /// the version that added it.
     case pairedConfirmedMigrated = "branchdam_paired_confirmed_migrated"
 
+    /// The card import in progress (`AppleOtgImportSession` as JSON);
+    /// present at launch only if that import was interrupted. Written by
+    /// `AppleOtgIngestManager` through `DefaultsOtgSessionStore`. iOS only.
+    case otgImportSession = "branchdam_otg_import_session"
+
     // "Back up everything" (iOS). Written by `ImportSettingsView` (start,
     // cancel) and `CameraRollBackfill` through `BackfillJobStore`, read by
     // both.

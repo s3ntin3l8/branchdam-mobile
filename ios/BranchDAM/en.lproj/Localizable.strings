@@ -310,6 +310,8 @@
 "Import from SD Card" = "Import from SD Card";
 "Choose a camera card or its DCIM folder in Files" = "Choose a camera card or its DCIM folder in Files";
 "Import Finished With Errors" = "Import Finished With Errors";
+"Do not erase the card yet. Reconnect it and import again." = "Do not erase the card yet. Reconnect it and import again.";
+/* "Import interrupted: %lld of %lld files copied" and "%lld files could not be copied" have plural forms: Localizable.stringsdict */
 "%lld item(s) skipped:" = "%lld item(s) skipped:";
 
 /* SD card import: per-file and scan errors (AppleOtgIngestManager) */

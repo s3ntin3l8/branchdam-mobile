@@ -240,6 +240,57 @@ public struct AppleOtgCompletedView: View {
     }
 }
 
+public struct AppleOtgInterruptedView: View {
+    public let importedCount: Int
+    public let totalFiles: Int
+    public let failedCount: Int
+    public let onDismiss: () -> Void
+
+    public var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 44))
+                .foregroundColor(.orange)
+                .accessibilityHidden(true)
+
+            Text("Import interrupted: \(importedCount) of \(totalFiles) files copied")
+                .font(.title3)
+                .fontWeight(.bold)
+                .multilineTextAlignment(.center)
+
+            if failedCount > 0 {
+                Text("\(failedCount) files could not be copied")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            }
+
+            Text("Do not erase the card yet. Reconnect it and import again.")
+                .font(.body)
+                .multilineTextAlignment(.center)
+                .foregroundColor(.secondary)
+                .padding(.horizontal)
+
+            Button(action: onDismiss) {
+                Text("OK")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding()
+                    .background(Color.accentColor)
+                    .foregroundColor(.white)
+                    .cornerRadius(12)
+            }
+            .padding(.horizontal)
+            .padding(.top, 8)
+        }
+        .padding()
+        .frame(maxWidth: .infinity)
+        .background(Color(UIColor.systemBackground))
+        .cornerRadius(16)
+        .shadow(radius: 10)
+        .padding()
+    }
+}
+
 public struct AppleOtgErrorView: View {
     public let errorMessage: String
     public let onDismiss: () -> Void
