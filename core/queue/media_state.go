@@ -36,6 +36,9 @@ func (q *Queue) RecordLocalMedia(localID, nodeUUID, blake3Hash, lifecycleState s
 // server copy and is now enqueued from a real local file is an uploaded
 // item again, so IsDownloadedCopy must read false (otherwise the system
 // trash path would keep skipping its delete event).
+//
+// For the same reason it forgets an accepted server removal of localID (see
+// forgetRemoval), so a later delete of the item is reported again.
 func (q *Queue) RecordLocalMediaWithBaseline(localID, nodeUUID, blake3Hash, lifecycleState string, sizeBytes, modifiedUnix int64) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -58,8 +61,18 @@ func (q *Queue) RecordLocalMediaWithBaseline(localID, nodeUUID, blake3Hash, life
 		size_bytes = excluded.size_bytes,
 		modified_unix = excluded.modified_unix
 	`
-	_, err := q.db.Exec(query, localID, nodeUUID, blake3Hash, lifecycleState, now, now, sizeBytes, modifiedUnix)
-	return err
+	tx, err := q.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin record local media failed: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(query, localID, nodeUUID, blake3Hash, lifecycleState, now, now, sizeBytes, modifiedUnix); err != nil {
+		return err
+	}
+	if err := forgetRemoval(tx, localID, now); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // SetMediaOffloaded flags a local media asset as offloaded (safe local delete).

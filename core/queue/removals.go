@@ -219,8 +219,9 @@ func (q *Queue) RecordRemovalResults(results map[int64]string) (int, error) {
 }
 
 // MarkRemovalsAcked records that the server has the results of ids. A
-// 'removed' row stays (it blocks the delete echo, see IsRemovedByServer); any
-// other acked row is done with and deleted.
+// 'removed' row stays (it blocks the delete echo, see IsRemovedByServer)
+// unless forgetRemoval detached it from its item; any other acked row is done
+// with and deleted.
 func (q *Queue) MarkRemovalsAcked(ids []int64) error {
 	if len(ids) == 0 {
 		return nil
@@ -238,11 +239,42 @@ func (q *Queue) MarkRemovalsAcked(ids []int64) error {
 			return fmt.Errorf("mark removal acked failed: %w", err)
 		}
 	}
-	if _, err := tx.Exec(`DELETE FROM server_removal WHERE acked = 1 AND result != ?`, RemovalRemoved); err != nil {
+	if _, err := tx.Exec(`DELETE FROM server_removal WHERE acked = 1 AND (result != ? OR local_id = '')`, RemovalRemoved); err != nil {
 		return fmt.Errorf("prune acked removals failed: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit removal ack failed: %w", err)
+	}
+	return nil
+}
+
+// forgetRemoval ends the delete-echo suppression of localID, whose file is on
+// the phone again: an acked 'removed' row is deleted, an unacked one is
+// detached from the item so its ack is still sent. Delete events still queued
+// from before are skipped first: without the row they would be sent and trash
+// the server copy.
+func forgetRemoval(tx *sql.Tx, localID string, now int64) error {
+	var removed bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM server_removal WHERE local_id = ? AND result = ?)`,
+		localID, RemovalRemoved).Scan(&removed); err != nil {
+		return fmt.Errorf("query removed-by-server failed: %w", err)
+	}
+	if !removed {
+		return nil
+	}
+	// Older iOS builds queued events under "ph://<id>".
+	if _, err := tx.Exec(`UPDATE event_queue SET status = ?, error_msg = ?, updated_at_unix = ?
+		WHERE event_type = 'EVENT_NODE_DELETED' AND status IN ('PENDING', 'IN_PROGRESS')
+		AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.localId') END IN (?, 'ph://' || ?)`,
+		string(EventSkipped), "delete not sent: removed because the server asked", now, localID, localID); err != nil {
+		return fmt.Errorf("skip removal's queued delete failed: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM server_removal WHERE local_id = ? AND result = ? AND acked = 1`, localID, RemovalRemoved); err != nil {
+		return fmt.Errorf("forget removal failed: %w", err)
+	}
+	if _, err := tx.Exec(`UPDATE server_removal SET local_id = '', updated_at_unix = ? WHERE local_id = ? AND result = ?`,
+		now, localID, RemovalRemoved); err != nil {
+		return fmt.Errorf("detach removal failed: %w", err)
 	}
 	return nil
 }
