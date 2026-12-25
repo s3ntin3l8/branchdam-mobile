@@ -10,9 +10,12 @@ import com.branchdam.mobile.ActiveUploadProgress
 import com.branchdam.mobile.BranchDamKeys
 import com.branchdam.mobile.CoreErrorCodes
 import com.branchdam.mobile.EngineHolder
+import com.branchdam.mobile.PendingImport
 import com.branchdam.mobile.R
 import com.branchdam.mobile.ServerStorage
 import com.branchdam.mobile.coreErrorCode
+import com.branchdam.mobile.service.ImportConfirmationNotifier
+import com.branchdam.mobile.service.ImportConfirmationWorker
 import com.branchdam.mobile.service.SyncScheduler
 import com.branchdam.mobile.service.SyncWorker
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +40,9 @@ data class SyncStatusUiState(
     val workerNeedsRepair: Boolean = false,
     val connectionAuthFailed: Boolean = false,
     val serverStorage: ServerStorage = ServerStorage.UNKNOWN,
+    /** Photos waiting for an import decision. */
+    val pendingImports: List<PendingImport> = emptyList(),
+    val isApplyingImportAction: Boolean = false,
 ) {
     /**
      * The last sync was refused because the server rejected this
@@ -61,10 +67,60 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
 
     private var pollJob: kotlinx.coroutines.Job? = null
 
+    private var pendingImportsJob: kotlinx.coroutines.Job? = null
+
+    // The scanner records the announced IDs whenever it stages new photos,
+    // which keeps the card current while the screen is open.
+    private val announcedListener =
+        android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == BranchDamKeys.IMPORT_ANNOUNCED_IDS) loadPendingImports()
+        }
+
     init {
+        prefs.registerOnSharedPreferenceChangeListener(announcedListener)
+        observeImportWork()
         observeWorker()
         checkConnection()
         pollActiveUploadProgress()
+    }
+
+    override fun onCleared() {
+        prefs.unregisterOnSharedPreferenceChangeListener(announcedListener)
+    }
+
+    /** Re-reads the photos waiting for an import decision. */
+    fun loadPendingImports() {
+        pendingImportsJob?.cancel()
+        pendingImportsJob = viewModelScope.launch {
+            val rows = withContext(ioDispatcher) {
+                EngineHolder.awaitInitialized(ImportConfirmationWorker.ENGINE_WAIT_MS)
+                EngineHolder.listPendingImports()
+            } ?: return@launch // unreadable is not "nothing pending"
+            _uiState.update { it.copy(pendingImports = rows) }
+        }
+    }
+
+    /**
+     * Applies [action] (one of [ImportConfirmationNotifier.ACTIONS]) to
+     * [shown], the rows on screen when the user tapped, and no others.
+     */
+    fun applyImportAction(action: String, shown: List<PendingImport>) {
+        if (shown.isEmpty() || _uiState.value.isApplyingImportAction) return
+        _uiState.update { it.copy(isApplyingImportAction = true) }
+        val app = getApplication<Application>()
+        val shownKey = ImportConfirmationNotifier.saveShownIds(app, shown.map { it.localId })
+        ImportConfirmationWorker.enqueue(app, action, shown.maxOf { it.createdAtUnix }, shownKey)
+    }
+
+    private fun observeImportWork() {
+        viewModelScope.launch {
+            workManager.getWorkInfosForUniqueWorkFlow(ImportConfirmationWorker.UNIQUE_WORK_NAME).collect { infos ->
+                _uiState.update { current ->
+                    current.copy(isApplyingImportAction = infos.any { !it.state.isFinished })
+                }
+                loadPendingImports()
+            }
+        }
     }
 
     fun pollActiveUploadProgress() {
@@ -195,6 +251,7 @@ class SyncStatusViewModel(application: Application) : AndroidViewModel(applicati
     fun refresh() {
         checkConnection()
         pollActiveUploadProgress()
+        loadPendingImports()
         viewModelScope.launch {
             val pendingUploads = withContext(ioDispatcher) { EngineHolder.countPendingUploads() }
             val storage = withContext(ioDispatcher) { serverStorageFn() }

@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.branchdam.mobile.R
@@ -48,6 +49,10 @@ fun SyncStatusScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val paired by rememberIsPaired()
     OnPaired(paired, stale = uiState.connectionError != null) { viewModel.refresh() }
+    LifecycleResumeEffect(viewModel) {
+        viewModel.loadPendingImports()
+        onPauseOrDispose {}
+    }
 
     Scaffold(
         topBar = { CenterAlignedTopAppBar(title = { Text(stringResource(R.string.sync_title)) }) },
@@ -147,6 +152,12 @@ fun SyncStatusScreen(
                         ) { Text(stringResource(R.string.repair_notification_title)) }
                     }
                 }
+
+                PendingImportsCard(
+                    pending = uiState.pendingImports,
+                    busy = uiState.isApplyingImportAction,
+                    onAction = viewModel::applyImportAction,
+                )
 
                 ServerStorageBanner(uiState.serverStorage)
 

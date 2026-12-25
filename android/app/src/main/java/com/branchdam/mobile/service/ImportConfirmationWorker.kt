@@ -18,8 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Applies an import-confirmation notification action ("Import now",
- * "Later", "Skip") via [ImportConfirmationNotifier.handleAction].
+ * Applies an import-confirmation action ("Import now", "Later", "Skip",
+ * from the notification or the Sync screen) via
+ * [ImportConfirmationNotifier.handleAction].
  *
  * The work used to run inside the broadcast receiver's goAsync() window
  * (about 10 s): an engine wait on a cold start plus, for the import
@@ -41,12 +42,15 @@ class ImportConfirmationWorker(
         }
         val stagedBefore = inputData.getLong(KEY_STAGED_BEFORE_UNIX, Long.MAX_VALUE)
 
+        val shownKey = inputData.getString(KEY_SHOWN_IDS_KEY)
+
         val handled = try {
             // A tap that cold-starts the process finds the engine still
             // opening on its init thread: wait for it before reading
             // pending_import.
             EngineHolder.awaitInitialized(ENGINE_WAIT_MS)
-            ImportConfirmationNotifier.handleAction(applicationContext, action, stagedBefore)
+            val shownIds = shownKey?.let { ImportConfirmationNotifier.shownIds(applicationContext, it) }
+            ImportConfirmationNotifier.handleAction(applicationContext, action, stagedBefore, shownIds)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -54,7 +58,11 @@ class ImportConfirmationWorker(
             false
         }
 
-        when (decide(handled, runAttemptCount)) {
+        val decision = decide(handled, runAttemptCount)
+        if (decision != Decision.RETRY && shownKey != null) {
+            ImportConfirmationNotifier.clearShownIds(applicationContext, shownKey)
+        }
+        when (decision) {
             Decision.DONE -> Result.success()
             Decision.RETRY -> {
                 SyncLogger.log(
@@ -96,6 +104,7 @@ class ImportConfirmationWorker(
         const val UNIQUE_WORK_NAME = "branchdam_import_confirmation"
         const val KEY_ACTION = "action"
         const val KEY_STAGED_BEFORE_UNIX = "staged_before_unix"
+        const val KEY_SHOWN_IDS_KEY = "shown_ids_key"
 
         /**
          * How long one attempt waits for the engine to open on a cold
@@ -118,15 +127,20 @@ class ImportConfirmationWorker(
             else -> Decision.GIVE_UP
         }
 
-        internal fun inputFor(action: String, stagedBeforeUnix: Long): Data =
+        internal fun inputFor(action: String, stagedBeforeUnix: Long, shownIdsKey: String? = null): Data =
             workDataOf(
                 KEY_ACTION to action,
                 KEY_STAGED_BEFORE_UNIX to stagedBeforeUnix,
+                KEY_SHOWN_IDS_KEY to shownIdsKey,
             )
 
-        internal fun buildRequest(action: String, stagedBeforeUnix: Long): OneTimeWorkRequest =
+        internal fun buildRequest(
+            action: String,
+            stagedBeforeUnix: Long,
+            shownIdsKey: String? = null,
+        ): OneTimeWorkRequest =
             OneTimeWorkRequestBuilder<ImportConfirmationWorker>()
-                .setInputData(inputFor(action, stagedBeforeUnix))
+                .setInputData(inputFor(action, stagedBeforeUnix, shownIdsKey))
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .build()
 
@@ -140,11 +154,11 @@ class ImportConfirmationWorker(
          * is a cheap no-op because the first one already cleared the rows.
          * A failed earlier attempt does not block the chain.
          */
-        fun enqueue(context: Context, action: String, stagedBeforeUnix: Long) {
+        fun enqueue(context: Context, action: String, stagedBeforeUnix: Long, shownIdsKey: String? = null) {
             WorkManager.getInstance(context).enqueueUniqueWork(
                 UNIQUE_WORK_NAME,
                 ExistingWorkPolicy.APPEND_OR_REPLACE,
-                buildRequest(action, stagedBeforeUnix),
+                buildRequest(action, stagedBeforeUnix, shownIdsKey),
             )
         }
     }
