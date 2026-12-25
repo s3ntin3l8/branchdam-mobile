@@ -87,15 +87,20 @@ func TestSyncEvents_PermanentServerCodeOnRetryableStatus(t *testing.T) {
 	defer server.Close()
 	eng := New(q, client.New(client.Config{BaseURL: server.URL, APIKey: "k", AgentID: "a"}))
 
-	if _, err := q.EnqueueEvent("EVENT_NODE_MODIFIED", `{}`); err != nil {
+	eventUUID, err := q.EnqueueEvent("EVENT_NODE_MODIFIED", `{}`)
+	if err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
-		if _, err := eng.SyncEvents(context.Background(), 10); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := eng.SyncEvents(context.Background(), 10); err != nil {
+		t.Fatal(err)
 	}
-	if calls != 1 {
-		t.Errorf("event sent %d times, want 1", calls)
+	// The row is what tells a terminal failure from a retry: a PENDING
+	// event inside its backoff would not be sent again either.
+	got, err := q.GetEvent(1) // the only row in a fresh queue
+	if err != nil || got.EventUUID != eventUUID {
+		t.Fatalf("read row: %+v, %v", got, err)
+	}
+	if calls != 1 || got.Status != queue.EventFailed || got.RetryCount != 0 {
+		t.Errorf("calls = %d status = %s retries = %d, want 1 %s 0", calls, got.Status, got.RetryCount, queue.EventFailed)
 	}
 }
