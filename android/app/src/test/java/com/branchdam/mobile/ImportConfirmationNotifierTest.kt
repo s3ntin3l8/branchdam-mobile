@@ -1,14 +1,23 @@
 package com.branchdam.mobile
 
+import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import androidx.test.core.app.ApplicationProvider
 import com.branchdam.mobile.observer.CaptureTime
 import com.branchdam.mobile.observer.MediaItem
 import com.branchdam.mobile.service.ImportConfirmationNotifier
 import com.branchdam.mobile.service.toMediaItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 
 /**
  * The confirmation flow's pending and skipped items live in the core's
@@ -16,6 +25,8 @@ import org.junit.Test
  * the same contract from [MockPendingImportStore], which these tests
  * drive.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class ImportConfirmationNotifierTest {
 
     @Before
@@ -161,6 +172,50 @@ class ImportConfirmationNotifierTest {
             ImportConfirmationNotifier.isItemSuppressed(item(31).contentUri)
         )
         assertEquals(listOf(item(31).contentUri), ImportConfirmationNotifier.getPendingItems().map { it.localId })
+    }
+
+    @Test
+    fun testInAppActionAppliesOnlyToTheShownRows() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        ImportConfirmationNotifier.stagePendingItem(item(50))
+        ImportConfirmationNotifier.stagePendingItem(item(51))
+        // The notification announced both; the screen showed only one.
+        ImportConfirmationNotifier.recordAnnounced(app, listOf(item(50).contentUri, item(51).contentUri))
+
+        ImportConfirmationNotifier.handleAction(
+            context = app,
+            action = ImportConfirmationNotifier.ACTION_SKIP,
+            shownIds = setOf(item(50).contentUri),
+        )
+
+        assertTrue(ImportConfirmationNotifier.isItemSuppressed(item(50).contentUri))
+        assertEquals(listOf(item(51).contentUri), ImportConfirmationNotifier.getPendingItems().map { it.localId })
+    }
+
+    @Test
+    fun testShownIdsRoundTripAndReadNullOnceCleared() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val key = ImportConfirmationNotifier.saveShownIds(app, listOf("a", "b"))
+        assertEquals(setOf("a", "b"), ImportConfirmationNotifier.shownIds(app, key))
+        ImportConfirmationNotifier.clearShownIds(app, key)
+        assertNull(ImportConfirmationNotifier.shownIds(app, key))
+    }
+
+    @Test
+    fun testNotificationsBlockedByTheAppSettingOrTheImportChannel() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val manager = app.getSystemService(NotificationManager::class.java)
+        shadowOf(manager).setNotificationsEnabled(true)
+        assertFalse(ImportConfirmationNotifier.areNotificationsBlocked(app))
+
+        shadowOf(manager).setNotificationsEnabled(false)
+        assertTrue(ImportConfirmationNotifier.areNotificationsBlocked(app))
+
+        shadowOf(manager).setNotificationsEnabled(true)
+        manager.createNotificationChannel(
+            NotificationChannel(ImportConfirmationNotifier.CHANNEL_ID, "Import", NotificationManager.IMPORTANCE_NONE),
+        )
+        assertTrue(ImportConfirmationNotifier.areNotificationsBlocked(app))
     }
 
     @Test

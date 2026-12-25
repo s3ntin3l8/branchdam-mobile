@@ -5,6 +5,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.testing.WorkManagerTestInitHelper
+import androidx.work.WorkManager
+import com.branchdam.mobile.service.ImportConfirmationNotifier
+import com.branchdam.mobile.service.ImportConfirmationWorker
 import com.branchdam.mobile.ui.sync.SyncStatusViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -71,8 +74,15 @@ class SyncStatusViewModelTest {
         WorkManagerTestInitHelper.initializeTestWorkManager(context, config)
     }
 
+    private val viewModels = mutableListOf<SyncStatusViewModel>()
+
+    private fun newViewModel(app: android.app.Application) = SyncStatusViewModel(app).also { viewModels += it }
+
     @After
     fun tearDown() {
+        // A live ViewModel keeps collecting WorkManager flows and would
+        // touch Dispatchers.Main while a later test class replaces it.
+        viewModels.forEach { it.viewModelScope.cancel() }
         Dispatchers.resetMain()
         // Reset the static test seams to their production defaults so
         // cross-test contamination can't leak a stub into a later
@@ -115,7 +125,7 @@ class SyncStatusViewModelTest {
         val storage = ServerStorage(known = true, freeBytes = 1L shl 40, totalBytes = 2L shl 40, lowSpace = false, paused = true)
         SyncStatusViewModel.serverStorageFn = { storage }
 
-        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        val viewModel = newViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
         viewModel.refresh()
         advanceUntilIdle()
@@ -127,7 +137,7 @@ class SyncStatusViewModelTest {
     fun testCheckConnection_successSetsIsServerReachableTrue() = runTest(testDispatcher) {
         SyncStatusViewModel.testConnectionFn = { true }
 
-        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        val viewModel = newViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
 
         assertTrue(
@@ -140,7 +150,7 @@ class SyncStatusViewModelTest {
     fun testCheckConnection_failureSetsIsServerReachableFalse() = runTest(testDispatcher) {
         SyncStatusViewModel.testConnectionFn = { false }
 
-        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        val viewModel = newViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
 
         assertFalse(
@@ -154,7 +164,7 @@ class SyncStatusViewModelTest {
         SyncStatusViewModel.testConnectionFn = { false }
         SyncStatusViewModel.testConnectionDetailedFn = { "HTTP 401 Unauthorized" }
 
-        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        val viewModel = newViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
 
         assertTrue(
@@ -168,7 +178,7 @@ class SyncStatusViewModelTest {
         SyncStatusViewModel.testConnectionFn = { false }
         SyncStatusViewModel.testConnectionDetailedFn = { "HTTP 403 Forbidden" }
 
-        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        val viewModel = newViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
 
         assertTrue(
@@ -182,7 +192,7 @@ class SyncStatusViewModelTest {
         SyncStatusViewModel.testConnectionFn = { false }
         SyncStatusViewModel.testConnectionDetailedFn = { "Connection timed out" }
 
-        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        val viewModel = newViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
 
         assertFalse(
@@ -209,7 +219,7 @@ class SyncStatusViewModelTest {
             true
         }
 
-        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        val viewModel = newViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
 
         assertFalse(
@@ -227,7 +237,7 @@ class SyncStatusViewModelTest {
             true
         }
 
-        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        val viewModel = newViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
         val initialCalls = callCount
 
@@ -250,7 +260,7 @@ class SyncStatusViewModelTest {
         EngineHolder.mockPendingUploadsCount = 3L
         SyncStatusViewModel.testConnectionFn = { true }
 
-        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        val viewModel = newViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
 
         assertEquals(3L, viewModel.uiState.value.pendingUploadsCount)
@@ -314,7 +324,7 @@ class SyncStatusViewModelTest {
         prefs().edit().clear().putLong(BranchDamKeys.LAST_SYNC_TIME, 12_345L).commit()
         SyncStatusViewModel.testConnectionFn = { true }
 
-        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        val viewModel = newViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
         viewModel.refresh()
         advanceUntilIdle()
@@ -376,7 +386,7 @@ class SyncStatusViewModelTest {
     private fun kotlinx.coroutines.test.TestScope.triggerSyncAndReadNetworkType(): androidx.work.NetworkType {
         SyncStatusViewModel.testConnectionFn = { true }
         val app = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        val viewModel = newViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
 
         viewModel.triggerSync()
@@ -415,5 +425,51 @@ class SyncStatusViewModelTest {
         assertEquals(running, SyncStatusViewModel.selectDisplayWorkInfo(listOf(succeeded, enqueued, blocked, running)))
         assertEquals(succeeded, SyncStatusViewModel.selectDisplayWorkInfo(listOf(succeeded)))
         assertEquals(null, SyncStatusViewModel.selectDisplayWorkInfo(emptyList()))
+    }
+
+    private fun stagePending(id: String, stagedAt: Long) {
+        EngineHolder.mockPendingImports.clock = { stagedAt }
+        EngineHolder.stagePendingImport(id, "/DCIM/$id.jpg", "$id.jpg", "image/jpeg", 1L, stagedAt)
+    }
+
+    @Test
+    fun testPendingImports_reachUiStateAndActionTargetsOnlyTheShownRows() = runTest(testDispatcher) {
+        SyncStatusViewModel.testConnectionFn = { true }
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        EngineHolder.mockPendingImports.clear()
+        try {
+            stagePending("shown", 100L)
+            val viewModel = newViewModel(app)
+            viewModel.loadPendingImports()
+            advanceUntilIdle()
+            val shown = viewModel.uiState.value.pendingImports
+            assertEquals(listOf("shown"), shown.map { it.localId })
+
+            // Staged after the card was drawn, within the same second.
+            stagePending("later-arrival", 100L)
+            viewModel.applyImportAction(ImportConfirmationNotifier.ACTION_SKIP, shown)
+            assertTrue(viewModel.uiState.value.isApplyingImportAction)
+
+            val info = WorkManager.getInstance(app)
+                .getWorkInfosForUniqueWork(ImportConfirmationWorker.UNIQUE_WORK_NAME).get().single()
+            WorkManagerTestInitHelper.getTestDriver(app)!!.setAllConstraintsMet(info.id)
+            val prefs = app.getSharedPreferences(BranchDamKeys.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            // The worker runs on WorkManager's own threads.
+            val deadline = System.currentTimeMillis() + 10_000L
+            while (System.currentTimeMillis() < deadline &&
+                prefs.all.keys.any { it.startsWith("branchdam_import_shown_") }
+            ) {
+                Thread.sleep(20L)
+            }
+            viewModel.loadPendingImports()
+            advanceUntilIdle()
+
+            assertTrue(EngineHolder.isImportSuppressed("shown"))
+            assertEquals(listOf("later-arrival"), viewModel.uiState.value.pendingImports.map { it.localId })
+            viewModel.viewModelScope.cancel()
+        } finally {
+            EngineHolder.mockPendingImports.clear()
+            EngineHolder.mockPendingImports.clock = { System.currentTimeMillis() / 1000L }
+        }
     }
 }

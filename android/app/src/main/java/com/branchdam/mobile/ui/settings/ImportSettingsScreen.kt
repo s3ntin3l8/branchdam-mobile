@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.branchdam.mobile.MediaAccessLevel
 import com.branchdam.mobile.R
@@ -39,6 +40,7 @@ import com.branchdam.mobile.observer.UploadStaging
 import com.branchdam.mobile.otg.OtgIngestManager
 import com.branchdam.mobile.service.BackfillState
 import com.branchdam.mobile.service.BackfillWaitReason
+import com.branchdam.mobile.service.ImportConfirmationNotifier
 import com.branchdam.mobile.ui.rememberOtgCardFolderPicker
 import java.time.Instant
 import java.time.ZoneId
@@ -59,6 +61,15 @@ fun ImportSettingsScreen(
     val includedFolders by viewModel.includedFolders.collectAsStateWithLifecycle()
     val noFoldersSelected by viewModel.noFoldersSelected.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
+    // Re-checked on resume: the user changes this in system settings.
+    var notificationsBlocked by remember {
+        mutableStateOf(ImportConfirmationNotifier.areNotificationsBlocked(context))
+    }
+    LifecycleResumeEffect(context) {
+        notificationsBlocked = ImportConfirmationNotifier.areNotificationsBlocked(context)
+        onPauseOrDispose {}
+    }
 
     var selectedFromDateUtcMillis by remember { mutableStateOf<Long?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -146,6 +157,14 @@ fun ImportSettingsScreen(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent)
                 ) {
                     Text(stringResource(R.string.import_auto_import))
+                }
+                if (!autoImportEnabled && notificationsBlocked) {
+                    Text(
+                        text = stringResource(R.string.import_notifications_blocked),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    )
                 }
             }
 

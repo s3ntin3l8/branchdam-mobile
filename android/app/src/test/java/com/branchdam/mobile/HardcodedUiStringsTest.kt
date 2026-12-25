@@ -42,6 +42,7 @@ class HardcodedUiStringsTest {
         "ui/settings/ImportSettingsScreen.kt",
         "ui/settings/SettingsScreen.kt",
         "ui/settings/SyncSettingsScreen.kt",
+        "ui/sync/PendingImportsCard.kt",
         "ui/sync/SyncStatusScreen.kt",
     )
 

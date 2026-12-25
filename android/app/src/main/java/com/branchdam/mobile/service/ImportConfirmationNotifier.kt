@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.branchdam.mobile.BranchDamKeys
 import com.branchdam.mobile.EngineHolder
 import com.branchdam.mobile.MainActivity
@@ -19,6 +20,7 @@ import com.branchdam.mobile.observer.UploadEnqueuer
 import com.branchdam.mobile.observer.UploadStaging
 import com.branchdam.mobile.receiver.ImportConfirmationReceiver
 import com.branchdam.mobile.ui.navigation.Screen
+import java.util.UUID
 
 /**
  * The "new photos detected" confirmation flow for when auto-import is off.
@@ -101,6 +103,16 @@ object ImportConfirmationNotifier {
             val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             notificationManager?.createNotificationChannel(channel)
         }
+    }
+
+    /**
+     * Whether the confirmation notification cannot be shown: the app's
+     * notifications are off, or the user blocked the import channel.
+     */
+    fun areNotificationsBlocked(context: Context): Boolean {
+        val manager = NotificationManagerCompat.from(context)
+        return !manager.areNotificationsEnabled() ||
+            manager.getNotificationChannelCompat(CHANNEL_ID)?.importance == NotificationManagerCompat.IMPORTANCE_NONE
     }
 
     /**
@@ -198,8 +210,38 @@ object ImportConfirmationNotifier {
             ?.getStringSet(BranchDamKeys.IMPORT_ANNOUNCED_IDS, null)
 
     /**
-     * Applies a notification action to the pending items staged at or
-     * before [stagedBeforeUnix]. Blocking engine calls and, for the
+     * Stores the local IDs of the rows an in-app action was tapped on and
+     * returns the key to read them back with. They go to prefs, not into
+     * the work's input Data, which is limited to 10 KB.
+     */
+    fun saveShownIds(context: Context, localIds: Collection<String>): String {
+        val key = SHOWN_IDS_PREFIX + UUID.randomUUID()
+        context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet(key, localIds.toSet())
+            .apply()
+        return key
+    }
+
+    /** The IDs saved under [key]; null when they are gone. */
+    fun shownIds(context: Context, key: String): Set<String>? =
+        context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+            .getStringSet(key, null)
+
+    fun clearShownIds(context: Context, key: String) {
+        context.getSharedPreferences(BranchDamKeys.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(key)
+            .apply()
+    }
+
+    private const val SHOWN_IDS_PREFIX = "branchdam_import_shown_"
+
+    /**
+     * Applies an import action to the pending items staged at or
+     * before [stagedBeforeUnix]. [shownIds] are the rows an in-app action
+     * was tapped on; a notification action leaves it null and applies to
+     * the rows the notification announced. Blocking engine calls and, for the
      * import actions, a copy of each item's original bytes: it runs in
      * [ImportConfirmationWorker], never in the broadcast receiver.
      *
@@ -216,11 +258,12 @@ object ImportConfirmationNotifier {
         context: Context?,
         action: String?,
         stagedBeforeUnix: Long = Long.MAX_VALUE,
+        shownIds: Set<String>? = null,
     ): Boolean {
         val pending = EngineHolder.listPendingImports() ?: return false
-        // The rows the notification announced, when they were recorded;
-        // the stagedBefore cutoff alone is second-resolution.
-        val announced = announcedIds(context)
+        // The rows the user was shown, when they were recorded; the
+        // stagedBefore cutoff alone is second-resolution.
+        val announced = shownIds ?: announcedIds(context)
         val targets = pending.filter {
             it.createdAtUnix <= stagedBeforeUnix && (announced == null || it.localId in announced)
         }

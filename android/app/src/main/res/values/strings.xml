@@ -381,6 +381,7 @@
     <!-- Settings: import -->
     <string name="import_auto_import">Auto-import Camera Roll</string>
     <string name="import_auto_import_summary">Queue new photos and videos from your backup folders without asking.</string>
+    <string name="import_notifications_blocked">Notifications are blocked, so you won\'t be told about new photos. Photos waiting for your decision are listed on the Sync screen.</string>
     <string name="import_backup_folders">Folders to back up</string>
     <string name="import_backup_folders_summary">Choose which folders to watch for new photos and videos.</string>
     <string name="import_backup_folders_empty">No folders selected. Select a folder to include new items in backup.</string>
@@ -606,6 +607,11 @@
     <string name="import_notification_skip">Skip</string>
     <string name="import_notification_importing_title">Importing photos</string>
     <string name="import_notification_importing_text">Queuing photos for upload to branchDAM</string>
+    <string name="sync_pending_imports_hint">Import now uploads them right away. Later leaves them for the next scheduled sync.</string>
+    <plurals name="sync_pending_imports">
+        <item quantity="one">%1$d photo or video is waiting to be imported</item>
+        <item quantity="other">%1$d photos and videos are waiting to be imported</item>
+    </plurals>
     <plurals name="import_notification_text">
         <item quantity="one">%1$d new photo ready to import to branchDAM</item>
         <item quantity="other">%1$d new photos ready to import to branchDAM</item>

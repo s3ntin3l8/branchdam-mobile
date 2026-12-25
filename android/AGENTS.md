@@ -55,7 +55,7 @@ Android shell (Kotlin, Jetpack Compose, WorkManager) over the gomobile-bound Go 
   recording intent or marking them skipped; stop at the first persistence failure or when auto-import staging hits the
   2 GiB / 1 GiB-free budget (leaving the cursor below the first unstaged item, without looping until uploads free room
   or falling back to the redacted DATA path). Import-notification actions apply only to rows staged before
-  `stagedBeforeUnix` and announced, and run as a unique WorkManager chain, not inside the broadcast receiver.
+  `stagedBeforeUnix` and announced (the Sync screen's pending-imports card passes the rows it shows instead), and run as a unique WorkManager chain, not inside the broadcast receiver.
 - **Sync scheduling:** every sync goes through `service/SyncScheduler` (periodic syncs are always UNMETERED; immediate
   ones follow the mobile-data setting; "Sync now" once bypassed this). `triggerImmediateSync` uses `KEEP` so automatic
   and import triggers don't abort a running drain; explicit restarts ("Sync now", connect/re-pair, and toggling mobile
