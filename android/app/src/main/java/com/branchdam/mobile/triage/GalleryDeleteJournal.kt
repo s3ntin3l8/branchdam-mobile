@@ -3,6 +3,7 @@ package com.branchdam.mobile.triage
 import android.Manifest
 import android.content.Context
 import android.content.SharedPreferences
+import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -15,7 +16,8 @@ private const val TAG = "GalleryDeleteJournal"
 /**
  * The MediaStore a delete was recorded against: its [version] (changes when
  * the database is rebuilt, which renumbers every row) and the mounted
- * [volumes]. A missing row only proves a deletion against the same library.
+ * [volumes]; in a journal entry, only the volume its file is on. A missing row
+ * only proves a deletion against the same library.
  */
 data class MediaStoreStamp(val version: String, val volumes: Set<String>)
 
@@ -32,14 +34,29 @@ data class JournaledDelete(val contentUri: String, val scope: String, val stamp:
  */
 class GalleryDeleteJournal(private val prefs: SharedPreferences) {
 
-    /** Persists (synchronously) [uris] with their event [scope] and marks them in flight. */
-    fun record(uris: Collection<String>, scope: String, stamp: MediaStoreStamp?) = synchronized(LOCK) {
-        inFlight += uris
-        val map = load()
+    /**
+     * Persists (synchronously) [uris] with their event [scope] and marks them
+     * in flight. [volumeOf] names the volume a URI's file is on; where it cannot
+     * say, the entry waits for every volume of [stamp].
+     */
+    fun record(
+        uris: Collection<String>,
+        scope: String,
+        stamp: MediaStoreStamp?,
+        volumeOf: (String) -> String? = { null },
+    ) {
         // An unreadable stamp matches nothing later, which keeps the master.
-        val recorded = stamp ?: MediaStoreStamp("", emptySet())
-        for (uri in uris) map[uri] = JournaledDelete(uri, scope, recorded)
-        save(map)
+        val current = stamp ?: MediaStoreStamp("", emptySet())
+        val entries = uris.map { uri ->
+            val volumes = volumeOf(uri)?.let(::setOf) ?: current.volumes
+            JournaledDelete(uri, scope, current.copy(volumes = volumes))
+        }
+        synchronized(LOCK) {
+            inFlight += uris
+            val map = load()
+            for (entry in entries) map[entry.contentUri] = entry
+            save(map)
+        }
     }
 
     /** Entries no running operation of this process owns. */
@@ -135,10 +152,10 @@ internal fun reportDeletedMedia(
 /**
  * Settles the deletes an earlier run left in [journal]: each URI that is gone
  * is [report]ed, one that still exists is dropped (nothing was deleted). A URI
- * that only looks gone, because access is partial ([hasFullAccess]) or its
- * volume is not mounted, stays for a later pass; so does an unreported one.
- * A rebuilt MediaStore drops the entry: its URI no longer says anything.
- * Returns how many were reported.
+ * whose volume is not mounted, that [mayExist] cannot answer for (it throws),
+ * or that only looks gone because access is partial ([hasFullAccess]) stays for
+ * a later pass; so does an unreported one. A rebuilt MediaStore drops the
+ * entry: its URI no longer says anything. Returns how many were reported.
  */
 internal fun recoverDeletes(
     journal: GalleryDeleteJournal,
@@ -151,10 +168,21 @@ internal fun recoverDeletes(
     var reported = 0
     for (entry in journal.interrupted()) {
         val uri = entry.contentUri
+        if (entry.stamp.version != current.version) {
+            journal.removeInterrupted(uri)
+            continue
+        }
+        // Asked only while the volume is there: without it the answer means nothing.
+        if (!current.volumes.containsAll(entry.stamp.volumes)) continue
+        val exists = try {
+            mayExist(uri)
+        } catch (e: Exception) {
+            Log.w(TAG, "existence check failed for $uri", e)
+            continue
+        }
         when {
-            entry.stamp.version != current.version || mayExist(uri) -> journal.removeInterrupted(uri)
-            !hasFullAccess || !current.volumes.containsAll(entry.stamp.volumes) -> Unit
-            report(uri, entry.scope) -> {
+            exists -> journal.removeInterrupted(uri)
+            hasFullAccess && report(uri, entry.scope) -> {
                 journal.removeInterrupted(uri)
                 reported++
             }
@@ -191,10 +219,28 @@ internal fun canProveDeletion(sdkInt: Int, hasPermission: (String) -> Boolean): 
 
 /**
  * False only when MediaStore answered that [uri] has no row. Trashed and
- * pending rows count as existing; so does a query that failed.
+ * pending rows count as existing. Throws when MediaStore cannot say.
  */
-internal fun mediaMayExist(context: Context, uri: String): Boolean = try {
-    val projection = arrayOf(MediaStore.MediaColumns._ID)
+internal fun mediaMayExist(context: Context, uri: String): Boolean =
+    queryMediaRow(context, uri, MediaStore.MediaColumns._ID).use { it.moveToFirst() }
+
+/** The volume [uri]'s file is on, or null when MediaStore does not say. */
+internal fun mediaVolumeName(context: Context, uri: String): String? =
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        null
+    } else {
+        try {
+            queryMediaRow(context, uri, MediaStore.MediaColumns.VOLUME_NAME).use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "reading the volume failed for $uri", e)
+            null
+        }
+    }
+
+private fun queryMediaRow(context: Context, uri: String, column: String): Cursor {
+    val projection = arrayOf(column)
     val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         val args = Bundle().apply {
             putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
@@ -204,8 +250,5 @@ internal fun mediaMayExist(context: Context, uri: String): Boolean = try {
     } else {
         context.contentResolver.query(Uri.parse(uri), projection, null, null, null)
     }
-    cursor?.use { it.moveToFirst() } ?: true
-} catch (e: Exception) {
-    Log.w(TAG, "existence check failed for $uri", e)
-    true
+    return checkNotNull(cursor) { "MediaStore returned no cursor" }
 }

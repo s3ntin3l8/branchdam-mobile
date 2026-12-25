@@ -28,6 +28,7 @@ import com.branchdam.mobile.triage.GalleryDeleteJournal
 import com.branchdam.mobile.triage.canProveDeletion
 import com.branchdam.mobile.triage.mediaMayExist
 import com.branchdam.mobile.triage.mediaStoreStamp
+import com.branchdam.mobile.triage.mediaVolumeName
 import com.branchdam.mobile.triage.recoverDeletes
 import com.branchdam.mobile.triage.reportDeletedMedia
 import com.branchdam.mobile.service.SyncScheduler
@@ -1360,7 +1361,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             // On record before the system dialog: see [recoverInterruptedDeletes].
             beforeStart = {
                 journaledUris = uris
-                deleteJournal.record(uris, scope, currentMediaStoreStamp(getApplication()))
+                val app = getApplication<Application>()
+                deleteJournal.record(uris, scope, currentMediaStoreStamp(app)) { deletedMediaVolume(app, it) }
             },
         ) { done ->
             try {
@@ -1455,6 +1457,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
         @androidx.annotation.VisibleForTesting
         internal var deletedMediaMayExist: (Context, String) -> Boolean = ::mediaMayExist
+
+        @androidx.annotation.VisibleForTesting
+        internal var deletedMediaVolume: (Context, String) -> String? = ::mediaVolumeName
 
         @androidx.annotation.VisibleForTesting
         internal var ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO

@@ -55,6 +55,7 @@ internal class GalleryDeleteRecoveryTest : GalleryViewModelTestSupport() {
         GalleryViewModel.isDownloadedCopy = { false }
         GalleryViewModel.enqueueDeleteEvent = { uri, scope -> sent += uri to scope; "event-id" }
         GalleryViewModel.currentMediaStoreStamp = { stamp }
+        GalleryViewModel.deletedMediaVolume = { _, _ -> "external_primary" }
         GalleryViewModel.deletedMediaMayExist = { _, uri -> uri !in gone }
         GalleryViewModel.triggerImmediateSync = { syncs++ }
         grantFullAccess()
@@ -150,6 +151,57 @@ internal class GalleryDeleteRecoveryTest : GalleryViewModelTestSupport() {
         stamp = stamp.copy(volumes = emptySet())
         recover()
         assertTrue("its volume is not mounted", sent.isEmpty())
+        assertEquals(2, journal().interrupted().size)
+    }
+
+    @Test
+    fun anAbsentVolumeHoldsBackOnlyItsOwnPhotos() = runTest(testDispatcher) {
+        stamp = stamp.copy(volumes = setOf("external_primary", "1234-abcd"))
+        GalleryViewModel.deletedMediaVolume = { _, uri -> if (uri == first) "external_primary" else "1234-abcd" }
+        // An ejected volume makes MediaStore throw rather than answer.
+        GalleryViewModel.deletedMediaMayExist = { _, uri ->
+            require(uri == first || "1234-abcd" in stamp.volumes) { "Volume not found" }
+            uri !in gone
+        }
+        deleteUpToTheDialog()
+        processDeath()
+        gone += listOf(first, second)
+        stamp = stamp.copy(volumes = setOf("external_primary"))
+
+        recover()
+        assertEquals(listOf(first to "everywhere"), sent)
+        assertEquals(listOf(second), journal().interrupted().map { it.contentUri })
+
+        stamp = stamp.copy(volumes = setOf("external_primary", "1234-abcd"))
+        recover()
+        assertEquals(listOf(first to "everywhere", second to "everywhere"), sent)
+        assertTrue(journal().interrupted().isEmpty())
+    }
+
+    @Test
+    fun aPhotoOfUnknownVolumeWaitsForAllOfThem() = runTest(testDispatcher) {
+        stamp = stamp.copy(volumes = setOf("external_primary", "1234-abcd"))
+        GalleryViewModel.deletedMediaVolume = { _, _ -> null }
+        deleteUpToTheDialog()
+        processDeath()
+        gone += listOf(first, second)
+        stamp = stamp.copy(volumes = setOf("external_primary"))
+
+        recover()
+
+        assertTrue(sent.isEmpty())
+        assertEquals(2, journal().interrupted().size)
+    }
+
+    @Test
+    fun aFailedExistenceCheckKeepsTheRecord() = runTest(testDispatcher) {
+        deleteUpToTheDialog()
+        processDeath()
+        GalleryViewModel.deletedMediaMayExist = { _, _ -> throw IllegalArgumentException("Volume not found") }
+
+        recover()
+
+        assertTrue(sent.isEmpty())
         assertEquals(2, journal().interrupted().size)
     }
 

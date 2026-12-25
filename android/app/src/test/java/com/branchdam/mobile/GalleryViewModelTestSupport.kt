@@ -11,6 +11,7 @@ import com.branchdam.mobile.observer.MediaItem
 import com.branchdam.mobile.triage.GalleryDeleteJournal
 import com.branchdam.mobile.triage.mediaMayExist
 import com.branchdam.mobile.triage.mediaStoreStamp
+import com.branchdam.mobile.triage.mediaVolumeName
 import com.branchdam.mobile.triage.MediaStoreDeleter
 import com.branchdam.mobile.ui.gallery.GalleryBackupStatus
 import com.branchdam.mobile.ui.gallery.ServerCollection
@@ -70,6 +71,7 @@ internal abstract class GalleryViewModelTestSupport {
         GalleryViewModel.enqueueItemSuspending = null
         GalleryViewModel.deletedMediaMayExist = ::mediaMayExist
         GalleryViewModel.currentMediaStoreStamp = ::mediaStoreStamp
+        GalleryViewModel.deletedMediaVolume = ::mediaVolumeName
         GalleryDeleteJournal.forgetInFlightForTesting()
         galleryPrefs().edit().remove(BranchDamKeys.GALLERY_DELETE_JOURNAL).commit()
         EngineHolder.mockMediaStatusMap.clear()
