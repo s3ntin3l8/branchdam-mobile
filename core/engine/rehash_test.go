@@ -95,3 +95,58 @@ func TestSyncUploads_EditedDuplicateDoesNotMakeTwinReclaimable(t *testing.T) {
 		t.Errorf("server received %q, want Y's content %q", serverHash, original.Blake3Hash)
 	}
 }
+
+// TestSyncUploads_EditedRepointedFileDoesNotMoveFirstOwner: X and Y are
+// identical, X's row is retried or repointed with Y's file, and that file is
+// edited before the sync. X's content never reaches the server, so X must not
+// read as backed up (#698).
+func TestSyncUploads_EditedRepointedFileDoesNotMoveFirstOwner(t *testing.T) {
+	cases := map[string]func(t *testing.T, q *queue.Queue, id int64, xPath string){
+		"retry of a failed row": func(t *testing.T, q *queue.Queue, id int64, _ string) {
+			if err := q.MarkUploadFailed(id, "simulated failure", 1); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"pending row whose file is gone": func(t *testing.T, _ *queue.Queue, _ int64, xPath string) {
+			if err := os.Remove(xPath); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, breakX := range cases {
+		t.Run(name, func(t *testing.T) {
+			eng, q, dir := newUploadTestEngine(t, &uploadServer{})
+			xPath, yPath := filepath.Join(dir, "x.jpg"), filepath.Join(dir, "y.jpg")
+			enqueue := func(path, localID string) *queue.UploadItem {
+				t.Helper()
+				if err := os.WriteFile(path, []byte("content A"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				item, err := eng.EnqueueLocalCaptureWithBaseline(path, filepath.Base(path), 1700000000, localID, "", "",
+					LocalFileState{SizeBytes: 9, ModifiedUnix: 1700000000})
+				if err != nil {
+					t.Fatalf("enqueue %s: %v", localID, err)
+				}
+				return item
+			}
+			first := enqueue(xPath, "X")
+			breakX(t, q, first.ID, xPath)
+			if item := enqueue(yPath, "Y"); item.ID != first.ID || item.LocalPath != yPath {
+				t.Fatalf("setup: got row %d at %q, want row %d repointed to %q", item.ID, item.LocalPath, first.ID, yPath)
+			}
+			if err := os.WriteFile(yPath, []byte("content B, edited"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			if n, err := eng.SyncUploads(context.Background(), 10); err != nil || n != 1 {
+				t.Fatalf("SyncUploads: n=%d err=%v", n, err)
+			}
+			if st, err := eng.GetMediaStatus("X"); err != nil || st != "NOT_ENQUEUED" {
+				t.Errorf("GetMediaStatus(X) = %q, %v, want NOT_ENQUEUED", st, err)
+			}
+			if st, err := eng.GetMediaStatus("Y"); err != nil || st != "COMPLETED" {
+				t.Errorf("GetMediaStatus(Y) = %q, %v, want COMPLETED", st, err)
+			}
+		})
+	}
+}
