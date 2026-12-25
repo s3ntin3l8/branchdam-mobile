@@ -1,12 +1,15 @@
 package com.branchdam.mobile.otg
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import androidx.annotation.StringRes
 import com.branchdam.mobile.EngineHolder
 import com.branchdam.mobile.R
 import com.branchdam.mobile.observer.UploadStaging
+import com.branchdam.mobile.service.OtgImportNotifier
+import com.branchdam.mobile.service.OtgImportWorker
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -21,6 +24,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.CancellationException
 
 data class OtgIngestProgress(
@@ -63,6 +67,16 @@ sealed class OtgState {
         val importedCount: Int,
         val totalBytes: Long,
         val fileErrors: List<OtgIngestFileError> = emptyList(),
+    ) : OtgState()
+
+    /**
+     * The import stopped before reaching every file: the reader was
+     * detached, or the process was killed. Stays until dismissed.
+     */
+    data class Interrupted(
+        val importedCount: Int,
+        val totalFiles: Int,
+        val failedCount: Int = 0,
     ) : OtgState()
     data class Error(val message: String) : OtgState()
 }
@@ -163,6 +177,10 @@ class OtgIngestManager(
         resolver: String,
         confidence: Double,
     ) -> String = EngineHolder::enqueueLineageEvent,
+    private val sessionStore: OtgSessionStore = InMemoryOtgSessionStore(),
+    private val importHost: (sessionId: String) -> Unit = {},
+    private val onInterrupted: (OtgState.Interrupted) -> Unit = {},
+    private val onInterruptionDismissed: () -> Unit = {},
 ) {
     private val _state = MutableStateFlow<OtgState>(OtgState.Idle)
     val state: StateFlow<OtgState> = _state.asStateFlow()
@@ -183,11 +201,33 @@ class OtgIngestManager(
      */
     private val jobLock = Any()
 
+    /** The running import, or null. Guarded by [jobLock]. */
+    private var session: OtgImportSession? = null
+
+    /**
+     * The USB device behind the current state, when a card event started
+     * it; null for a folder picked by hand. Guarded by [jobLock].
+     */
+    private var deviceId: String? = null
+
+    /** A card event held back by [deferIfBusy]. Guarded by [jobLock]. */
+    private var deferredCard: DeferredCard? = null
+
+    private class DeferredCard(val deviceId: String?, val replay: () -> Unit)
+
+    init {
+        // A session on disk at construction outlived its process.
+        sessionStore.load()?.let { _state.value = it.interrupted() }
+        releaseTreeGrant()
+    }
+
     /**
      * Called when a USB mass storage / SD card is attached or selected via SAF.
      * Starts background scanning and transitions to AwaitingConfirmation upon completion.
      */
-    fun onCardDetected(deviceLabel: String, directory: File) {
+    fun onCardDetected(deviceLabel: String, directory: File, usbDeviceId: String? = null) {
+        if (deferIfBusy(usbDeviceId) { onCardDetected(deviceLabel, directory, usbDeviceId) }) return
+        synchronized(jobLock) { deviceId = usbDeviceId }
         startRun {
             val thisRun = coroutineContext[Job]
             publishIfCurrent(thisRun, OtgState.Scanning(deviceLabel))
@@ -209,7 +249,9 @@ class OtgIngestManager(
      * fallback: importing it would re-upload the camera roll as if it
      * came from the card).
      */
-    fun onCardNeedsAccess(deviceLabel: String) {
+    fun onCardNeedsAccess(deviceLabel: String, usbDeviceId: String? = null) {
+        if (deferIfBusy(usbDeviceId) { onCardNeedsAccess(deviceLabel, usbDeviceId) }) return
+        synchronized(jobLock) { deviceId = usbDeviceId }
         clearRunAndPublish(OtgState.NeedsCardAccess(deviceLabel))
     }
 
@@ -217,6 +259,11 @@ class OtgIngestManager(
      * Called when a SAF DocumentTree URI is provided by the user.
      */
     fun onDocumentTreeSelected(treeUri: Uri, deviceLabel: String = "SD Card") {
+        synchronized(jobLock) {
+            // Picked in answer to a card event: that reader stays the one in use.
+            if (_state.value !is OtgState.NeedsCardAccess) deviceId = null
+        }
+        takeTreeGrant(treeUri)
         startRun {
             val thisRun = coroutineContext[Job]
             publishIfCurrent(thisRun, OtgState.Scanning(deviceLabel))
@@ -253,7 +300,8 @@ class OtgIngestManager(
         destinationDir: File = defaultSessionDir(),
         onFileStaged: (file: File, candidate: OtgMediaCandidate) -> Unit = { _, _ -> }
     ) {
-        startRun {
+        val newSession = OtgImportSession(UUID.randomUUID().toString(), scanResult.candidates.size)
+        startRun(newSession) {
             val thisRun = coroutineContext[Job]
             val candidates = scanResult.candidates
             val totalBytes = scanResult.totalSizeBytes
@@ -294,16 +342,19 @@ class OtgIngestManager(
                         is StageResult.Success -> stageResult.stagedFile
                         is StageResult.Failure -> {
                             fileErrors += OtgIngestFileError(candidate, stageResult.message)
+                            recordProgress(thisRun, importedCount, fileErrors.size)
                             continue
                         }
                     }
                     val enqueueFailure = withContext(ioDispatcher) { enqueueStaged(stagedFile, candidate) }
                     if (enqueueFailure != null) {
                         fileErrors += OtgIngestFileError(candidate, enqueueFailure)
+                        recordProgress(thisRun, importedCount, fileErrors.size)
                         continue
                     }
                     importedBytes += candidate.sizeBytes
                     importedCount++
+                    recordProgress(thisRun, importedCount, fileErrors.size)
                     try {
                         onFileStaged(stagedFile, candidate)
                     } catch (ce: CancellationException) {
@@ -316,7 +367,7 @@ class OtgIngestManager(
                 }
 
                 if (isActive) {
-                    publishIfCurrent(
+                    finishIfCurrent(
                         thisRun,
                         OtgState.Completed(
                             importedCount = importedCount,
@@ -337,7 +388,7 @@ class OtgIngestManager(
                 // Ingesting.
                 clearIfCurrent(thisRun)
             } catch (e: Exception) {
-                publishIfCurrent(thisRun, OtgState.Error("Failed to import SD card media: ${e.message ?: "Unknown error"}"))
+                finishIfCurrent(thisRun, OtgState.Error("Failed to import SD card media: ${e.message ?: "Unknown error"}"))
             }
         }
     }
@@ -346,14 +397,133 @@ class OtgIngestManager(
      * Human cancellation hook to reject or skip the ingest.
      */
     fun cancelImport() {
-        clearRunAndPublish(OtgState.Idle)
+        synchronized(jobLock) { deferredCard = null }
+        discard()
     }
 
     /**
-     * Resets state back to Idle after viewing completion or error.
+     * Resets state back to Idle after viewing completion, interruption or
+     * error, then handles a card that was attached in the meantime.
      */
     fun reset() {
-        clearRunAndPublish(OtgState.Idle)
+        val next = synchronized(jobLock) { deferredCard.also { deferredCard = null } }
+        discard()
+        next?.replay?.invoke()
+    }
+
+    /**
+     * Called when a USB mass storage device is unplugged. Only the device
+     * in use matters; for a hand-picked folder, whose device is unknown,
+     * that is assumed when no other storage is left
+     * ([otherStorageAttached]). A running import ends as
+     * [OtgState.Interrupted]; a result already on screen stays.
+     */
+    fun onDeviceDetached(usbDeviceId: String, otherStorageAttached: Boolean) {
+        val interrupted = synchronized(jobLock) {
+            if (deferredCard?.deviceId == usbDeviceId) deferredCard = null
+            val inUse = deviceId?.let { it == usbDeviceId } ?: !otherStorageAttached
+            if (!inUse) return
+            when {
+                session != null -> interruptLocked()
+                _state.value is OtgState.NeedsCardAccess ||
+                    _state.value is OtgState.Scanning ||
+                    _state.value is OtgState.AwaitingConfirmation -> {
+                    discard()
+                    null
+                }
+                else -> null
+            }
+        }
+        interrupted?.let(onInterrupted)
+    }
+
+    /** Ends the import [sessionId] as interrupted, if it is still running. */
+    fun interruptImport(sessionId: String) {
+        val interrupted = synchronized(jobLock) {
+            if (session?.id == sessionId) interruptLocked() else null
+        }
+        interrupted?.let(onInterrupted)
+    }
+
+    fun isImportRunning(sessionId: String): Boolean = synchronized(jobLock) { session?.id == sessionId }
+
+    /** The stored session stays until the user dismisses the result. */
+    private fun interruptLocked(): OtgState.Interrupted? {
+        val result = session?.interrupted() ?: return null
+        clearRunAndPublish(result)
+        releaseTreeGrant()
+        return result
+    }
+
+    /** Ends everything about the current run and goes to Idle. */
+    private fun discard() {
+        synchronized(jobLock) {
+            val wasInterrupted = _state.value is OtgState.Interrupted
+            clearRunAndPublish(OtgState.Idle)
+            sessionStore.clear()
+            releaseTreeGrant()
+            if (wasInterrupted) onInterruptionDismissed()
+        }
+    }
+
+    /**
+     * Holds a card event back while an import runs or its interruption is
+     * still unread, so neither is silently replaced. [reset] replays it.
+     */
+    private fun deferIfBusy(usbDeviceId: String?, replay: () -> Unit): Boolean = synchronized(jobLock) {
+        val busy = session != null || _state.value is OtgState.Interrupted
+        if (busy) deferredCard = DeferredCard(usbDeviceId, replay)
+        busy
+    }
+
+    private fun recordProgress(run: Job?, done: Int, failed: Int) {
+        synchronized(jobLock) {
+            if (inFlightJob !== run) return
+            val updated = session?.copy(done = done, failed = failed) ?: return
+            session = updated
+            sessionStore.save(updated)
+        }
+    }
+
+    /** Publishes a run's final state and drops its stored session. */
+    private fun finishIfCurrent(run: Job?, next: OtgState) {
+        synchronized(jobLock) {
+            if (inFlightJob !== run) return
+            session = null
+            sessionStore.clear()
+            releaseTreeGrant()
+            _state.value = next
+        }
+    }
+
+    /**
+     * The picker's grant ends with the activity; persist it so the copy
+     * can outlive that.
+     */
+    private fun takeTreeGrant(treeUri: Uri) {
+        val resolver = context?.contentResolver ?: return
+        releaseTreeGrant()
+        // A grant some other feature already holds is not ours to release.
+        if (resolver.persistedUriPermissions.any { it.uri == treeUri }) return
+        try {
+            resolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            sessionStore.grantUri = treeUri.toString()
+        } catch (e: SecurityException) {
+            Log.w(TAG, "could not persist the card folder grant", e)
+        }
+    }
+
+    private fun releaseTreeGrant() {
+        val held = sessionStore.grantUri ?: return
+        try {
+            context?.contentResolver?.releasePersistableUriPermission(
+                Uri.parse(held),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        } catch (e: SecurityException) {
+            Log.w(TAG, "card folder grant already gone", e)
+        }
+        sessionStore.grantUri = null
     }
 
     /**
@@ -362,9 +532,17 @@ class OtgIngestManager(
      * cancellation handler) never runs while [inFlightJob] still names an
      * older run, and every state it publishes comes after the swap.
      */
-    private fun startRun(block: suspend CoroutineScope.() -> Unit) {
+    private fun startRun(import: OtgImportSession? = null, block: suspend CoroutineScope.() -> Unit) {
         val run = scope.launch(start = CoroutineStart.LAZY, block = block)
-        replaceInFlight(run)
+        synchronized(jobLock) {
+            replaceInFlight(run)
+            if (import != null) {
+                session = import
+                sessionStore.save(import)
+            }
+        }
+        // Before the run starts, so the host is in place for the first file.
+        if (import != null) importHost(import.id)
         run.start()
     }
 
@@ -378,6 +556,7 @@ class OtgIngestManager(
         synchronized(jobLock) {
             val previous = inFlightJob
             inFlightJob = next
+            session = null
             previous?.cancel()
         }
     }
@@ -419,6 +598,7 @@ class OtgIngestManager(
         synchronized(jobLock) {
             if (inFlightJob === run) {
                 inFlightJob = null
+                session = null
                 _state.value = OtgState.Idle
             }
         }
@@ -637,7 +817,15 @@ class OtgIngestManager(
 
         fun getInstance(context: Context): OtgIngestManager {
             return instance ?: synchronized(this) {
-                instance ?: OtgIngestManager(context.applicationContext).also { instance = it }
+                instance ?: context.applicationContext.let { app ->
+                    OtgIngestManager(
+                        context = app,
+                        sessionStore = PrefsOtgSessionStore(app),
+                        importHost = { OtgImportWorker.start(app, it) },
+                        onInterrupted = { OtgImportNotifier.showInterrupted(app, it) },
+                        onInterruptionDismissed = { OtgImportNotifier.cancelInterrupted(app) },
+                    )
+                }.also { instance = it }
             }
         }
     }

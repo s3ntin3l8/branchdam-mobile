@@ -3,12 +3,16 @@ package com.branchdam.mobile
 import com.branchdam.mobile.otg.OtgEnqueuer
 import com.branchdam.mobile.otg.OtgHashProvider
 import com.branchdam.mobile.otg.OtgIngestFileError
+import com.branchdam.mobile.otg.InMemoryOtgSessionStore
+import com.branchdam.mobile.otg.OtgImportSession
+import com.branchdam.mobile.otg.OtgSessionStore
 import com.branchdam.mobile.otg.OtgIngestManager
 import com.branchdam.mobile.otg.OtgMediaCandidate
 import com.branchdam.mobile.otg.OtgScanResult
 import com.branchdam.mobile.otg.OtgStaging
 import com.branchdam.mobile.otg.OtgState
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -16,6 +20,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -991,5 +996,112 @@ class OtgIngestManagerTest {
         assertEquals(0, lineageCount)
         val stagedFiles = stageDir.walk().filter { it.isFile }.map { it.name }.toList()
         assertEquals(listOf("IMG_0002.jpg"), stagedFiles)
+    }
+
+    private fun fiveFileScan(): OtgScanResult {
+        val root = tempFolder.newFolder("SD_CARD_FIVE")
+        val candidates = (1..5).map { n ->
+            val file = File(root, "IMG_$n.JPG").apply { writeBytes(ByteArray(10 * n)) }
+            candidateFor(file, "IMG_$n.JPG")
+        }
+        return OtgScanResult("CARD", root.absolutePath, candidates)
+    }
+
+    private fun CoroutineScope.managerWith(
+        store: OtgSessionStore,
+        interrupted: MutableList<OtgState.Interrupted> = mutableListOf(),
+    ) = OtgIngestManager(
+        scope = this,
+        ioDispatcher = testDispatcher,
+        hashProvider = OtgHashProvider { _, _ -> Pair(null, "") },
+        enqueuer = acceptAll,
+        sessionStore = store,
+        onInterrupted = { interrupted += it },
+    )
+
+    /** Imports five files and calls [afterSecond] once two are queued. */
+    private fun OtgIngestManager.importFive(afterSecond: OtgIngestManager.() -> Unit) {
+        var staged = 0
+        confirmImport(
+            scanResult = fiveFileScan(),
+            destinationDir = tempFolder.newFolder("otg_stage_five"),
+            onFileStaged = { _, _ -> if (++staged == 2) afterSecond() },
+        )
+    }
+
+    @Test
+    fun testDetachMidImportEndsInPartialResult() = runTest(testDispatcher) {
+        val store = InMemoryOtgSessionStore()
+        val reported = mutableListOf<OtgState.Interrupted>()
+        val manager = managerWith(store, reported)
+        manager.onCardNeedsAccess("CARD", "usb-1")
+
+        manager.importFive { onDeviceDetached("usb-1", otherStorageAttached = false) }
+        testScheduler.advanceUntilIdle()
+
+        val expected = OtgState.Interrupted(importedCount = 2, totalFiles = 5)
+        assertEquals(expected, manager.state.value)
+        assertEquals(listOf(expected), reported)
+        assertEquals(2, store.load()?.done)
+    }
+
+    @Test
+    fun testDetachOfAnotherDeviceLeavesTheImportRunning() = runTest(testDispatcher) {
+        val store = InMemoryOtgSessionStore()
+        val manager = managerWith(store)
+        manager.onCardNeedsAccess("CARD", "usb-1")
+
+        manager.importFive { onDeviceDetached("usb-2", otherStorageAttached = true) }
+
+        assertEquals(5, (manager.state.value as OtgState.Completed).importedCount)
+        assertNull(store.load())
+    }
+
+    @Test
+    fun testDetachKeepsAResultOnScreen() = runTest(testDispatcher) {
+        val manager = managerWith(InMemoryOtgSessionStore())
+        manager.onCardNeedsAccess("CARD", "usb-1")
+        manager.importFive {}
+
+        manager.onDeviceDetached("usb-1", otherStorageAttached = false)
+
+        assertTrue(manager.state.value is OtgState.Completed)
+    }
+
+    @Test
+    fun testCancelGoesStraightToIdle() = runTest(testDispatcher) {
+        val store = InMemoryOtgSessionStore()
+        val manager = managerWith(store)
+
+        manager.importFive { cancelImport() }
+
+        assertEquals(OtgState.Idle, manager.state.value)
+        assertNull(store.load())
+    }
+
+    @Test
+    fun testStoredSessionIsReportedOnNextStartUntilDismissed() = runTest(testDispatcher) {
+        val store = InMemoryOtgSessionStore()
+        store.save(OtgImportSession("s1", total = 5, done = 2, failed = 1))
+
+        val manager = managerWith(store)
+
+        assertEquals(OtgState.Interrupted(2, 5, 1), manager.state.value)
+        manager.reset()
+        assertEquals(OtgState.Idle, manager.state.value)
+        assertNull(store.load())
+    }
+
+    @Test
+    fun testReattachedCardWaitsUntilTheInterruptionIsDismissed() = runTest(testDispatcher) {
+        val manager = managerWith(InMemoryOtgSessionStore())
+        manager.onCardNeedsAccess("CARD", "usb-1")
+        manager.importFive { onDeviceDetached("usb-1", otherStorageAttached = false) }
+
+        manager.onCardNeedsAccess("CARD", "usb-2")
+        assertTrue(manager.state.value is OtgState.Interrupted)
+
+        manager.reset()
+        assertEquals(OtgState.NeedsCardAccess("CARD"), manager.state.value)
     }
 }

@@ -29,9 +29,9 @@ class UsbOtgReceiver : BroadcastReceiver() {
                     // to the phone's own storage.
                     val otgMount = findOtgMountDirectory()
                     if (otgMount != null) {
-                        manager.onCardDetected(label, otgMount)
+                        manager.onCardDetected(label, otgMount, device.deviceName)
                     } else {
-                        manager.onCardNeedsAccess(label)
+                        manager.onCardNeedsAccess(label, device.deviceName)
                     }
                 }
             }
@@ -39,7 +39,10 @@ class UsbOtgReceiver : BroadcastReceiver() {
             UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                 val device = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
                 if (device != null && isMassStorageDevice(device)) {
-                    OtgIngestManager.getInstance(context).reset()
+                    val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager
+                    val otherStorage = usbManager?.deviceList?.values.orEmpty()
+                        .any { it.deviceName != device.deviceName && isMassStorageDevice(it) }
+                    OtgIngestManager.getInstance(context).onDeviceDetached(device.deviceName, otherStorage)
                 }
             }
         }

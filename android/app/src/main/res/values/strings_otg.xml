@@ -9,4 +9,15 @@
     <!-- Manual entry point in Settings > Import -->
     <string name="otg_import_from_card_title">Import from SD card</string>
     <string name="otg_import_from_card_summary">Copy photos and videos from a card reader into the upload queue</string>
+
+    <!-- Card import notification and interruption -->
+    <string name="otg_import_channel_name">Card import</string>
+    <string name="otg_import_interrupted_channel_name">Card import problems</string>
+    <string name="otg_import_progress_text">File %1$d of %2$d</string>
+    <string name="otg_interrupted_title">Import interrupted</string>
+    <string name="otg_interrupted_body">Do not erase the card yet. Reconnect it and import again.</string>
+    <plurals name="otg_interrupted_summary">
+        <item quantity="one">Import interrupted: %1$d of %2$d file copied</item>
+        <item quantity="other">Import interrupted: %1$d of %2$d files copied</item>
+    </plurals>
 </resources>

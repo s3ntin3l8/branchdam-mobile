@@ -16,6 +16,7 @@ import com.branchdam.mobile.R
 import com.branchdam.mobile.otg.OtgIngestFileError
 import com.branchdam.mobile.otg.OtgIngestProgress
 import com.branchdam.mobile.otg.OtgScanResult
+import com.branchdam.mobile.otg.OtgState
 import com.branchdam.mobile.ui.components.quantityStringResource
 
 @Composable
@@ -220,6 +221,52 @@ fun OtgIngestCompletedDialog(
         confirmButton = {
             Button(onClick = onDismiss) {
                 Text(stringResource(R.string.common_done))
+            }
+        }
+    )
+}
+
+@Composable
+fun OtgIngestInterruptedDialog(
+    result: OtgState.Interrupted,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    AlertDialog(
+        // Only the button dismisses it: a stray tap must not hide that
+        // the card was not fully imported.
+        onDismissRequest = {},
+        modifier = modifier,
+        title = {
+            Text(
+                text = stringResource(R.string.otg_interrupted_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.error
+            )
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = quantityStringResource(R.plurals.otg_interrupted_summary, result.totalFiles, result.importedCount, result.totalFiles),
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                if (result.failedCount > 0) {
+                    Text(
+                        text = quantityStringResource(R.plurals.otg_skipped_items, result.failedCount, result.failedCount),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.otg_interrupted_body),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) {
+                Text(stringResource(R.string.common_ok))
             }
         }
     )
