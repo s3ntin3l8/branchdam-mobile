@@ -8,6 +8,8 @@ import "fmt"
 // eventType delete events that were not sent, including those that name the
 // item's server node UUID instead of a local ID. SENT and SKIPPED rows are
 // history and stay. FAILED ones are removed so nothing can send them later.
+// A server removal the user accepted for the item is forgotten too (see
+// forgetRemoval), so a later delete is reported again.
 func (q *Queue) MarkMediaRestored(eventType string, localIDs []string) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -31,6 +33,9 @@ func (q *Queue) MarkMediaRestored(eventType string, localIDs []string) error {
 			      IN (?, (SELECT node_uuid FROM local_media_state WHERE local_id = ? AND node_uuid != ''))`,
 			eventType, localID, localID); err != nil {
 			return fmt.Errorf("drop unsent delete events: %w", err)
+		}
+		if err := forgetRemoval(tx, localID, now); err != nil {
+			return err
 		}
 	}
 	return tx.Commit()
