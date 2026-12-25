@@ -861,11 +861,13 @@ func BindingDeleteDefault() (string, error) {
 // {"known":bool,"freeBytes":n,"totalBytes":n,"lowSpace":bool,"paused":bool}.
 // known is false until the server sends an ingestTarget (an older server
 // never does), and unknown is not full. paused is set when the server
-// answered 507 STORAGE_FULL or the next batch did not fit its free space:
-// the queue is untouched, no retry is used, and the next sync resumes by
-// itself once a handshake shows room. The Sync status screens show the free
-// space and, while paused, "Server storage full: uploads paused". In memory
-// only: a restarted app learns it again on its next sync.
+// answered 507 STORAGE_FULL, which stops every upload, and also while some
+// queued files are held back because they do not fit its free space: the
+// files that fit still go out. Held files stay queued with no retry used,
+// and a later sync sends them by itself once a handshake shows room. The
+// Sync status screens show the free space and, while paused, "Server storage
+// full: uploads paused". In memory only: a restarted app learns it again on
+// its next sync.
 func BindingServerStorage() (string, error) {
 	e, release, err := acquireBindingEngine()
 	if err != nil {

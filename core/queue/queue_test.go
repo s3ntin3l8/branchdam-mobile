@@ -741,3 +741,62 @@ func TestLocalStateByBlake3(t *testing.T) {
 		t.Fatalf("a row that still has a local copy wins over an offloaded one: %+v", s)
 	}
 }
+
+// The size limit is inclusive: a row of exactly maxBytes is claimed, one byte
+// more is left alone and reported, even while it waits out a retry backoff.
+func TestClaimPendingUploadsUpTo_SizeBoundary(t *testing.T) {
+	q, err := Open(filepath.Join(t.TempDir(), "q.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = q.Close() })
+
+	const maxBytes, maxRetries = int64(100), 5
+	enqueue := func(hash string, size int64) int64 {
+		t.Helper()
+		id, err := q.EnqueueUpload(&UploadItem{LocalPath: hash, TargetFilename: hash, Blake3Hash: hash, SizeBytes: size})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	over := enqueue("over", maxBytes+1)
+	exact := enqueue("exact", maxBytes)
+
+	items, err := q.ClaimPendingUploadsUpTo(10, 3600, maxRetries, maxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ID != exact {
+		t.Fatalf("claimed %+v, want only item %d", items, exact)
+	}
+
+	held := func(limit int64) bool {
+		t.Helper()
+		found, err := q.HasPendingUploadLargerThan(limit, maxRetries)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	if !held(maxBytes) {
+		t.Error("item of maxBytes+1 not reported as larger than maxBytes")
+	}
+	if held(maxBytes + 1) {
+		t.Error("item of exactly the limit reported as larger than it")
+	}
+
+	// A failed attempt puts it in backoff; it is still reported.
+	if err := q.MarkUploadInProgress(over); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.MarkUploadFailed(over, "boom", maxRetries); err != nil {
+		t.Fatal(err)
+	}
+	if items, err = q.ClaimPendingUploadsUpTo(10, 3600, maxRetries, maxBytes+1); err != nil || len(items) != 0 {
+		t.Fatalf("claim during backoff = %+v, %v; want none", items, err)
+	}
+	if !held(maxBytes) {
+		t.Error("item waiting out its backoff not reported")
+	}
+}
