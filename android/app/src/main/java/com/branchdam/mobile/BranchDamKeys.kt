@@ -262,6 +262,9 @@ object BranchDamKeys {
     /** Camera roll backfill: number of items that failed to stage/enqueue. */
     const val BACKFILL_FAILED_COUNT = "branchdam_backfill_failed_count"
 
+    /** Camera roll backfill: waits in a row without progress, for the retry backoff. */
+    const val BACKFILL_WAIT_ATTEMPTS = "branchdam_backfill_wait_attempts"
+
     /**
      * Whether the user has completed the onboarding flow.
      */

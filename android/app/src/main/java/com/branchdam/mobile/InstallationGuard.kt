@@ -46,6 +46,7 @@ object InstallationGuard {
         BranchDamKeys.BACKFILL_PROCESSED_COUNT,
         BranchDamKeys.BACKFILL_TOTAL_COUNT,
         BranchDamKeys.BACKFILL_FAILED_COUNT,
+        BranchDamKeys.BACKFILL_WAIT_ATTEMPTS,
         BranchDamKeys.TRASH_PROCESSED_URIS,
         BranchDamKeys.TRASH_PENDING_SERVER,
         BranchDamKeys.IMPORT_ANNOUNCED_IDS,

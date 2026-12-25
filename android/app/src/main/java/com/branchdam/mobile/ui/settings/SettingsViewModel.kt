@@ -351,6 +351,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         SyncScheduler.schedulePeriodicSync(app)
         viewModelScope.launch(testIoDispatcher) {
             SyncScheduler.restartImmediateSyncIfActive(app)
+            CameraRollBackfillScheduler.applyNetworkSetting(app)
         }
     }
 
