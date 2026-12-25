@@ -925,6 +925,18 @@ func BindingResetFailedUploads() (int64, error) {
 	return e.ResetFailedUploads()
 }
 
+// BindingRerootStagedPaths points queued uploads at the current
+// staged_media and otg_staging directories; call it after BindingOpen, before
+// any sync or staging cleanup. See Engine.RerootStagedPaths.
+func BindingRerootStagedPaths(stagedMediaRoot, otgStagingRoot string) (int64, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	return e.RerootStagedPaths(stagedMediaRoot, otgStagingRoot)
+}
+
 // BindingGetActiveUploadProgress returns JSON string of active upload metrics, or "" if none.
 func BindingGetActiveUploadProgress() (string, error) {
 	e, release, err := acquireBindingEngine()

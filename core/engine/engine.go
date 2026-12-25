@@ -454,6 +454,19 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 			}
 			recordNode = ""
 		}
+		// A queued row whose file is gone (the staged copy was removed, or
+		// its directory moved) would fail every attempt: send this copy
+		// instead. A copy that still opens is kept.
+		if existing.Status == queue.UploadPending && !opensAsRegularFile(existing.LocalPath) {
+			if err := e.q.RepointPendingUpload(existing.ID, localPath, sizeBytes, mtime); err != nil {
+				return nil, err
+			}
+			refreshed, err := e.q.GetUploadItem(existing.ID)
+			if err != nil {
+				return nil, fmt.Errorf("read repointed upload: %w", err)
+			}
+			existing = refreshed
+		}
 		if localID != "" {
 			if err := e.q.RecordLocalMediaWithBaseline(localID, recordNode, fullHash, "ACTIVE", baseline.SizeBytes, baseline.ModifiedUnix); err != nil {
 				return nil, fmt.Errorf("record local media: %w", err)
@@ -939,7 +952,7 @@ func (e *Engine) uploadPendingItem(ctx context.Context, item *queue.UploadItem, 
 		} else if done {
 			return uploadCompleted, nil
 		}
-		e.failUpload(ctx, item, fmt.Sprintf("file stat failed: %v", statErr), p)
+		e.failUpload(ctx, item, fmt.Sprintf("%s%v", queue.MissingFileErrorPrefix, statErr), p)
 		return uploadFailed, statErr
 	}
 
