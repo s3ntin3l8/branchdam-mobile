@@ -153,7 +153,7 @@ class InstallationGuardTest {
     private val mediaId = "content://media/external/images/media/7"
 
     /** SHA-256 of [cardId], lowercase hex, as Go's `hex.EncodeToString` writes it. */
-    private val cardIdHash = "9a5c0a0323d19e630d36ce0862057ddc29f6a77a72d8fe29cc9a7906df4b4bc6"
+    private val cardIdHash = "9a5c0a0323d19e630d36ce0862057ddc29f6a77a72d8fe29cc9a7906df4b4bc6" // pragma: allowlist secret
 
     /** The schema the Go core creates, so these tests follow its changes. */
     private val schema: List<String> by lazy {
