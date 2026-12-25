@@ -283,6 +283,7 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
     /// Auto-import pass state; `queue` only.
     private var autoImportRunning = false
     private var autoImportRerun = false
+    private var autoImportIdleWaiters: [@Sendable () -> Void] = []
 
     /// - Parameters:
     ///   - afterImport: called with the action and the number of assets
@@ -488,6 +489,21 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
         }
     }
 
+    /// Calls [completion] once no auto-import pass is running, including
+    /// the follow-up passes of requests made meanwhile. Unlike
+    /// `importAllPending`'s completion, it waits for a pass that was
+    /// already running. An `importAllPending` call made before this one is
+    /// waited for.
+    func whenAutoImportIdle(_ completion: @escaping @Sendable () -> Void) {
+        queue.async {
+            if self.autoImportRunning {
+                self.autoImportIdleWaiters.append(completion)
+            } else {
+                completion()
+            }
+        }
+    }
+
     /// queue only.
     private func runAutoImport(_ completion: (@Sendable (Int) -> Void)?) {
         guard let pending = engine.listPendingImports(), !pending.isEmpty else {
@@ -503,6 +519,12 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
             if self.autoImportRerun {
                 self.autoImportRerun = false
                 self.runAutoImport(nil)
+            }
+            // The follow-up pass, when it started one, keeps them waiting.
+            if !self.autoImportRunning {
+                let waiters = self.autoImportIdleWaiters
+                self.autoImportIdleWaiters = []
+                waiters.forEach { $0() }
             }
         }
     }

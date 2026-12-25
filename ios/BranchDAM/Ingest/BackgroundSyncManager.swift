@@ -148,6 +148,12 @@ public class BackgroundSyncManager: @unchecked Sendable {
         PhotoKitObserver.sweepUploadedCopies(statuses: BranchDamCoreBridge.shared.loadAllMediaStatuses())
     }
 
+    /// Picks up new camera-roll assets (and imports them, with auto-import
+    /// on) before the background drain. Calls `completion` when done.
+    var scanCameraRoll: @Sendable (_ completion: @escaping @Sendable () -> Void) -> Void = { completion in
+        PhotoKitObserver.shared.scanAndImport(completion: completion)
+    }
+
     /// Continues an unfinished camera-roll backfill after the background
     /// drain. Calls `completion` when there is nothing more to do (at once
     /// when no backfill is running) and returns what stops it on expiry.
@@ -389,7 +395,7 @@ public class BackgroundSyncManager: @unchecked Sendable {
         let endBg = endBackgroundTask
         let bgTracker = ForegroundBackgroundTaskTracker(endTask: endBg)
         let taskID = beginBg { [weak session] in
-            session?.cancel()
+            session?.cancelUnlessAdopted()
             bgTracker.endOnce()
         }
         bgTracker.setTaskID(taskID)
@@ -493,33 +499,24 @@ public class BackgroundSyncManager: @unchecked Sendable {
             return skipExpirationHandler
         }
 
-        sessionLock.lock()
-        let session: DrainSession
-        let shouldStartLoop: Bool
-        if let existing = activeSession {
-            session = existing
-            session.addCancelHandler(cancel)
-            shouldStartLoop = false
-        } else {
-            session = DrainSession(
-                isOnCellularOverride: isOnCellular,
-                cancelHandler: cancel
-            )
-            activeSession = session
-            shouldStartLoop = true
-        }
-
+        let drain = ExpiringWork()
         let backfill = ExpiringWork()
         let continueBackfill = continueBackfill
-        let expirationHandler: @Sendable () -> Void = { [weak session] in
-            session?.cancel()
+        let expirationHandler: @Sendable () -> Void = { [weak self] in
+            // Still scanning: stop a drain something else is running, as
+            // joining it would have. The import's own drain is not started.
+            if !drain.expire() {
+                self?.cancelSync()
+            }
             backfill.expire()
             tracker.completeOnce {
                 complete(false)
                 scheduleNext(true)
             }
         }
-        session.addBackgroundFinish { workRemains in
+        install(expirationHandler)
+
+        let finish: @Sendable (_ workRemains: Bool) -> Void = { workRemains in
             backfill.start {
                 continueBackfill {
                     tracker.completeOnce {
@@ -529,15 +526,49 @@ public class BackgroundSyncManager: @unchecked Sendable {
                 }
             }
         }
-        sessionLock.unlock()
+        scanCameraRoll { [weak self] in
+            drain.start {
+                guard let self else { return {} }
+                return self.joinDrain(
+                    isOnCellular: isOnCellular, queue: queue, cancel: cancel, finish: finish
+                )
+            }
+        }
 
-        install(expirationHandler)
+        return expirationHandler
+    }
+
+    /// Attaches a background task to the running drain, or starts one, and
+    /// returns what cancels it.
+    private func joinDrain(
+        isOnCellular: Bool?,
+        queue: DispatchQueue,
+        cancel: @escaping @Sendable () -> Void,
+        finish: @escaping @Sendable (_ workRemains: Bool) -> Void
+    ) -> @Sendable () -> Void {
+        sessionLock.lock()
+        let session: DrainSession
+        let shouldStartLoop: Bool
+        if let existing = activeSession {
+            session = existing
+            session.adopt(cancelHandler: cancel)
+            shouldStartLoop = false
+        } else {
+            session = DrainSession(
+                isOnCellularOverride: isOnCellular,
+                cancelHandler: cancel
+            )
+            activeSession = session
+            shouldStartLoop = true
+        }
+        session.addBackgroundFinish(finish)
+        sessionLock.unlock()
 
         if shouldStartLoop {
             startDrainLoop(session: session, queue: queue)
         }
 
-        return expirationHandler
+        return { [weak session] in session?.cancel() }
     }
 
     private func startDrainLoop(
@@ -628,6 +659,7 @@ private final class DrainSession: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
     private var batchInFlight = false
+    private var adopted = false
     private var cancelHandlers: [@Sendable () -> Void]
     private var immediateCompletions: [@Sendable (Bool) -> Void] = []
     private var backgroundFinishes: [@Sendable (_ workRemains: Bool) -> Void] = []
@@ -649,10 +681,20 @@ private final class DrainSession: @unchecked Sendable {
         lock.unlock()
     }
 
-    func addCancelHandler(_ handler: @escaping @Sendable () -> Void) {
+    /// A background processing task joins the drain: its expiry now bounds
+    /// it, not the short `UIApplication` task it may have started under.
+    func adopt(cancelHandler: @escaping @Sendable () -> Void) {
         lock.lock()
-        cancelHandlers.append(handler)
+        adopted = true
+        cancelHandlers.append(cancelHandler)
         lock.unlock()
+    }
+
+    func cancelUnlessAdopted() {
+        lock.lock()
+        let skip = adopted
+        lock.unlock()
+        if !skip { cancel() }
     }
 
     func addBackgroundFinish(_ finish: @escaping @Sendable (_ workRemains: Bool) -> Void) {
@@ -769,12 +811,15 @@ private final class ExpiringWork: @unchecked Sendable {
         if expiredMeanwhile { stopper() }
     }
 
-    func expire() {
+    /// Returns whether the work had started (and so has now been stopped).
+    @discardableResult
+    func expire() -> Bool {
         lock.lock()
         expired = true
         let stopper = stop
         lock.unlock()
         stopper?()
+        return stopper != nil
     }
 }
 

@@ -380,6 +380,38 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         XCTAssertTrue(notifier.getPendingAssets().isEmpty)
     }
 
+    /// The background task waits here before draining (#613):
+    /// `importAllPending`'s completion returns at once while a pass runs.
+    func testWhenAutoImportIdleWaitsForTheRunningPassAndItsFollowUp() {
+        _ = engine.stagePendingImport(PendingImportItem(localId: "A/L0/001", filename: "a.heic", capturedAtUnix: 1, createdAtUnix: 1))
+        let stager = HeldStager()
+        let notifier = AppleCameraRollImportNotifier(engine: engine, stager: stager, afterImport: { _, _ in })
+        let idle = HandledFlag()
+        let finished = expectation(description: "auto-import idle")
+
+        let firstStaging = expectation(description: "first pass staging")
+        stager.onStage = { firstStaging.fulfill() }
+        notifier.importAllPending()
+        waitForRunningTime(for: [firstStaging], timeout: 15.0)
+
+        // A second request while the first runs is folded into a follow-up
+        // pass, which re-offers the asset the first one failed on.
+        notifier.importAllPending()
+        notifier.whenAutoImportIdle {
+            idle.value = true
+            finished.fulfill()
+        }
+
+        let secondStaging = expectation(description: "follow-up pass staging")
+        stager.onStage = { secondStaging.fulfill() }
+        stager.release()
+        waitForRunningTime(for: [secondStaging], timeout: 15.0)
+        XCTAssertFalse(idle.value)
+
+        stager.release()
+        waitForRunningTime(for: [finished], timeout: 15.0)
+    }
+
     func testStillPairPlanSelectionUsesUniformTypeNotOrder() {
         let dng = UTType.rawImage.identifier
         let jpg = UTType.jpeg.identifier
@@ -770,6 +802,31 @@ private final class ConcurrencyProbeStager: AssetStager, @unchecked Sendable {
             self.lock.unlock()
             completion("/staged/\(localIdentifier.replacingOccurrences(of: "/", with: "_"))")
         }
+    }
+}
+
+/// Holds each staging call until `release`, which then fails it.
+private final class HeldStager: AssetStager, @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: (@Sendable (String?) -> Void)?
+    private var _onStage: (() -> Void)?
+
+    var onStage: (() -> Void)? {
+        get { lock.withLock { _onStage } }
+        set { lock.withLock { _onStage = newValue } }
+    }
+
+    func stage(localIdentifier: String, filename: String, completion: @escaping @Sendable (String?) -> Void) {
+        lock.withLock { held = completion }
+        onStage?()
+    }
+
+    func release() {
+        let completion = lock.withLock {
+            defer { held = nil }
+            return held
+        }
+        completion?(nil)
     }
 }
 
