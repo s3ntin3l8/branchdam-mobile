@@ -207,6 +207,9 @@ public class BranchDamCoreBridge: @unchecked Sendable {
                 try Self.callBinding {
                     BranchdamBindingOpen(dbPath, baseURL, keyToUse, agentID, clientVersion, devCleartextHosts, $0)
                 }
+                // Before the engine counts as open: no sync, prune or OTG
+                // sweep may see paths from an old app container.
+                Self.rerootStagedPaths()
                 self.setInitialized(true, baseURL: baseURL)
                 success = true
             } catch {
@@ -220,6 +223,22 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         return true
         #endif
     }
+
+    #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+    /// Points queued uploads at this launch's staging directories. A failure
+    /// is only logged: the cleanups also match copies by relative path.
+    private static func rerootStagedPaths() {
+        do {
+            _ = try callBindingValue(Int64(0)) {
+                BranchdamBindingRerootStagedPaths(
+                    PhotoKitObserver.stagedMediaDirectory().path, AppleOtgStaging.defaultRoot().path, $0, $1
+                )
+            }
+        } catch {
+            NSLog("BranchDamCoreBridge: rerooting staged paths failed: %@", String(describing: error))
+        }
+    }
+    #endif
 
     public func shutdown() {
         #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE

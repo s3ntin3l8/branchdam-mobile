@@ -779,6 +779,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
 
     // MARK: - Resource Staging Helpers
 
+    static let stagedMediaDirectoryName = "staged_media"
+
     public static func stagedMediaDirectory(customDir: URL? = nil) -> URL {
         if let customDir = customDir { return customDir }
         let dir: URL
@@ -789,7 +791,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
                 appropriateFor: nil,
                 create: true
             )
-            dir = base.appendingPathComponent("staged_media", isDirectory: true)
+            dir = base.appendingPathComponent(stagedMediaDirectoryName, isDirectory: true)
         } catch {
             NSLog("PhotoKitObserver: failed to resolve Application Support directory, falling back to legacy Caches path: %@", String(describing: error))
             dir = legacyStagedMediaDirectory()
@@ -810,7 +812,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
 
     public static func legacyStagedMediaDirectory() -> URL {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        return caches.appendingPathComponent("staged_media", isDirectory: true)
+        return caches.appendingPathComponent(stagedMediaDirectoryName, isDirectory: true)
     }
 
     /**
@@ -862,6 +864,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         }
 
         let now = Date()
+        let staged = StagedCopyStatuses(activeStatuses)
 
         for file in files {
             if file.pathExtension == "part" {
@@ -871,7 +874,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
                       now.timeIntervalSince(creationDate) > maxAgeSeconds {
                 // Core maps upload_queue.LocalPath as well as localID/filename/blake3;
                 // suppress deletion if tracked as PENDING, IN_PROGRESS, or FAILED.
-                let status = activeStatuses[file.path] ?? "NOT_ENQUEUED"
+                let status = staged[file.path] ?? "NOT_ENQUEUED"
                 if status == "COMPLETED" || status == "OFFLOADED" || status == "NOT_ENQUEUED" {
                     try? fm.removeItem(at: file)
                 }
@@ -881,7 +884,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
 
     /**
      * Deletes the staged camera-roll copies in [directory] whose upload row
-     * (matched by full path) is COMPLETED or OFFLOADED, and nothing else.
+     * (matched by staging-relative path) is COMPLETED or OFFLOADED, and
+     * nothing else.
      * Runs after every sync batch, so a large backfill does not keep a second
      * copy of the library. An unreadable status map deletes nothing.
      * Returns the number of files removed.
@@ -892,9 +896,10 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         statuses: [String: String]?
     ) -> Int {
         guard let statuses else { return 0 }
+        let staged = StagedCopyStatuses(statuses)
         var removed = 0
         for path in stagedCopyPaths(in: directory) {
-            let status = statuses[path]
+            let status = staged[path]
             guard status == "COMPLETED" || status == "OFFLOADED" else { continue }
             if (try? FileManager.default.removeItem(atPath: path)) != nil {
                 removed += 1
@@ -1033,6 +1038,49 @@ private final class PendingResourceCopy: @unchecked Sendable {
         lock.withLock {
             expired = true
             return copy
+        }
+    }
+}
+
+/// The upload status of a staged camera-roll copy. An upload row stores an
+/// absolute path, and the app container part of it changes across app
+/// updates, so a copy is also matched by its path below `staged_media`.
+struct StagedCopyStatuses {
+    private let statuses: [String: String]
+    private var byKey: [String: String] = [:]
+
+    init(_ statuses: [String: String]) {
+        self.statuses = statuses
+        for (path, status) in statuses {
+            guard let key = Self.key(path) else { continue }
+            byKey[key] = Self.moreProtective(status, byKey[key])
+        }
+    }
+
+    /// The status of the copy at `path`, or nil when no row names it. Where
+    /// several rows do, the one that still needs the bytes wins.
+    subscript(path: String) -> String? {
+        let relative = Self.key(path).flatMap { byKey[$0] }
+        guard let exact = statuses[path] else { return relative }
+        return Self.moreProtective(exact, relative)
+    }
+
+    private static func key(_ path: String) -> String? {
+        AppleOtgStaging.stagingKey(path, directoryName: PhotoKitObserver.stagedMediaDirectoryName)
+    }
+
+    private static func moreProtective(_ status: String, _ other: String?) -> String {
+        guard let other else { return status }
+        return rank(other) > rank(status) ? other : status
+    }
+
+    private static func rank(_ status: String) -> Int {
+        switch status {
+        case "COMPLETED": return 0
+        case "OFFLOADED": return 1
+        case "NOT_ENQUEUED": return 2
+        case "FAILED": return 3
+        default: return 4
         }
     }
 }

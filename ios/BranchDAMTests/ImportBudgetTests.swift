@@ -26,11 +26,11 @@ final class ImportBudgetTests: XCTestCase {
 
     private let syncs = OSAllocatedUnfairLock<Int>(initialState: 0)
 
-    private func makeNotifier(stagedCopies: Int = 20) -> AppleCameraRollImportNotifier {
+    private func makeNotifier(stagedCopies: Int = 20, stagingDirectory: URL? = nil) -> AppleCameraRollImportNotifier {
         var limits = BackfillLimits()
         limits.stagedCopies = stagedCopies
         let budget = ImportBudget(
-            stagingDirectory: directory, limits: limits,
+            stagingDirectory: stagingDirectory ?? directory, limits: limits,
             freeSpace: { [free] in free.withLock { $0 } },
             isNetworkAllowed: { [network] in network.withLock { $0 } },
             isOffline: { false }
@@ -116,6 +116,24 @@ final class ImportBudgetTests: XCTestCase {
         let outcome = await notifier.importAssets([items(3)[2]])
 
         XCTAssertEqual(outcome, ImportOutcome(queued: 1))
+    }
+
+    /// Upload rows keep the staged path of the container they were written in.
+    func testStagedCopiesKeyedByAnOldContainerPathCountOnlyWhilePending() async throws {
+        let staging = directory.appendingPathComponent(PhotoKitObserver.stagedMediaDirectoryName, isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        XCTAssertTrue(FileManager.default.createFile(
+            atPath: staging.appendingPathComponent("old.heic").path, contents: Data(count: 16)))
+        let oldPath = "/old-container/\(PhotoKitObserver.stagedMediaDirectoryName)/old.heic"
+        let notifier = makeNotifier(stagedCopies: 1, stagingDirectory: staging)
+
+        engine.statusOverrides[oldPath] = "PENDING"
+        let blocked = await notifier.importAssets(items(1))
+        XCTAssertEqual(blocked, ImportOutcome(queued: 0, waiting: 1, waitReason: .uploads))
+
+        engine.statusOverrides[oldPath] = "FAILED"
+        let afterFailure = await notifier.importAssets(items(1))
+        XCTAssertEqual(afterFailure, ImportOutcome(queued: 1))
     }
 
     func testAPassBlockedOnStagedCopiesStartsASync() async {
