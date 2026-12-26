@@ -32,6 +32,7 @@ final class SyncStatusViewModel: ObservableObject {
     private static let lastSyncTimeKey = BranchDamKeys.lastSyncTime.rawValue
     private let defaults: UserDefaults
     private let readRequiredClientVersion: () async -> String
+    private let countFailedUploads: @Sendable () async -> Int64?
     private var pollingTask: Task<Void, Never>? = nil
     private var isCancelled = false
     private var handshakeObserver: AnyCancellable? = nil
@@ -41,10 +42,14 @@ final class SyncStatusViewModel: ObservableObject {
         notificationCenter: NotificationCenter = .default,
         readRequiredClientVersion: @escaping () async -> String = {
             await BranchDamCoreBridge.shared.requiredClientVersionAsync()
+        },
+        countFailedUploads: @escaping @Sendable () async -> Int64? = {
+            await BranchDamCoreBridge.shared.countFailedUploadsAsync()
         }
     ) {
         self.defaults = defaults
         self.readRequiredClientVersion = readRequiredClientVersion
+        self.countFailedUploads = countFailedUploads
         // Handshakes also happen in syncs this screen did not start (card
         // import, background task), and `onAppear` does not fire again when
         // the app returns to the foreground.
@@ -64,13 +69,19 @@ final class SyncStatusViewModel: ObservableObject {
 
     func refresh() {
         isEngineReady = BranchDamCoreBridge.shared.isInitialized
-        let ts = defaults.double(forKey: Self.lastSyncTimeKey)
-        lastSyncTime = ts > 0 ? Date(timeIntervalSince1970: ts) : nil
+        reloadLastSyncTime()
         retryingEditCount = CameraRollCursorStore(defaults: defaults).updateRetryCount
         accountDisabled = defaults.double(forKey: BranchDamKeys.syncAccountDisabledAt.rawValue) > 0
         // Re-pairing can't help a disabled account.
         needsRepair = !accountDisabled && defaults.double(forKey: BranchDamKeys.syncAuthFailedAt.rawValue) > 0
         refreshQueueMetrics()
+    }
+
+    /// Reads the time `BackgroundSyncManager` recorded for the last
+    /// successful sync.
+    private func reloadLastSyncTime() {
+        let ts = defaults.double(forKey: Self.lastSyncTimeKey)
+        lastSyncTime = ts > 0 ? Date(timeIntervalSince1970: ts) : nil
     }
 
     /// Refreshes the queue counters without blocking the main actor.
@@ -92,9 +103,9 @@ final class SyncStatusViewModel: ObservableObject {
         await reloadRequiredClientVersion()
         serverStorage = await BranchDamCoreBridge.shared.serverStorageAsync()
         let pending = await BranchDamCoreBridge.shared.countPendingUploadsAsync() ?? 0
-        let statuses = await BranchDamCoreBridge.shared.getAllMediaStatusesAsync()
+        let failed = await countFailedUploads() ?? 0
         pendingCount = pending
-        failedCount = Int64(statuses.values.filter { $0 == "FAILED" }.count)
+        failedCount = failed
     }
 
     func triggerSync() {
@@ -124,9 +135,7 @@ final class SyncStatusViewModel: ObservableObject {
             Task { @MainActor in
                 guard !self.isCancelled else { return }
                 self.stopProgressPolling()
-                let now = Date()
-                self.defaults.set(now.timeIntervalSince1970, forKey: Self.lastSyncTimeKey)
-                self.lastSyncTime = now
+                self.reloadLastSyncTime()
                 self.accountDisabled = self.defaults.double(forKey: BranchDamKeys.syncAccountDisabledAt.rawValue) > 0
                 self.needsRepair = !self.accountDisabled
                     && self.defaults.double(forKey: BranchDamKeys.syncAuthFailedAt.rawValue) > 0

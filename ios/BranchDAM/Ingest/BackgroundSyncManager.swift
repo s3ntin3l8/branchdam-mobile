@@ -117,16 +117,22 @@ public class BackgroundSyncManager: @unchecked Sendable {
     /// records `syncAuthFailedAt` on `AUTH_FAILED` and
     /// `syncAccountDisabledAt` on `ACCOUNT_DISABLED` (each clearing the
     /// other), removes both on `.success`, and leaves them untouched for
-    /// other failures.
+    /// other failures. `lastSyncTime` is written only on `.success`. The
+    /// drain loop passes `recordsSyncTime: false` for each batch and records
+    /// the time once, so a run that ends in a failure does not count.
     static func recordOutcome(
         _ outcome: SyncBatchOutcome,
         defaults: UserDefaults = .standard,
-        now: Date = Date()
+        now: Date = Date(),
+        recordsSyncTime: Bool = true
     ) {
         switch outcome {
         case .success:
             defaults.removeObject(forKey: BranchDamKeys.syncAuthFailedAt.rawValue)
             defaults.removeObject(forKey: BranchDamKeys.syncAccountDisabledAt.rawValue)
+            if recordsSyncTime {
+                defaults.set(now.timeIntervalSince1970, forKey: BranchDamKeys.lastSyncTime.rawValue)
+            }
         case .failed(code: CoreErrorCodes.authFailed):
             defaults.set(now.timeIntervalSince1970, forKey: BranchDamKeys.syncAuthFailedAt.rawValue)
             defaults.removeObject(forKey: BranchDamKeys.syncAccountDisabledAt.rawValue)
@@ -638,6 +644,9 @@ public class BackgroundSyncManager: @unchecked Sendable {
         queue.async { [weak self] in
             var anySent = false
             var batchesRun = 0
+            // The last batch that ran to its end without a cancel: the core
+            // answers a cancelled batch with success, so that one says nothing.
+            var lastOutcome: SyncBatchOutcome?
 
             drainLoop: while true {
                 guard let self else { break drainLoop }
@@ -660,7 +669,10 @@ public class BackgroundSyncManager: @unchecked Sendable {
                 // the core. Posted off the main thread.
                 NotificationCenter.default.post(name: .branchdamSyncBatchFinished, object: nil)
 
-                Self.recordOutcome(outcome)
+                if !session.isCancelled {
+                    lastOutcome = outcome
+                }
+                Self.recordOutcome(outcome, recordsSyncTime: false)
                 switch outcome {
                 case .success(let uploaded, let eventsSent):
                     AppleSyncLogger.shared.logSync(uploaded: uploaded, events: eventsSent)
@@ -678,6 +690,8 @@ public class BackgroundSyncManager: @unchecked Sendable {
                     if uploaded + eventsSent > 0 {
                         anySent = true
                     } else if batchesRun == 1, (pendingCount() ?? 0) > 0 {
+                        // It may have been skipped, so it records no time.
+                        lastOutcome = nil
                         continue drainLoop
                     } else {
                         break drainLoop
@@ -699,6 +713,11 @@ public class BackgroundSyncManager: @unchecked Sendable {
                     self.activeSession = nil
                 }
                 self.sessionLock.unlock()
+            }
+
+            // Before the completions, which read the recorded time.
+            if let lastOutcome, case .success = lastOutcome {
+                Self.recordOutcome(lastOutcome)
             }
 
             onExit?()

@@ -1240,7 +1240,7 @@ final class BackgroundSyncManagerTests: XCTestCase {
     }
 }
 
-private final class LockedCounter: @unchecked Sendable {
+final class LockedCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var value = 0
 
