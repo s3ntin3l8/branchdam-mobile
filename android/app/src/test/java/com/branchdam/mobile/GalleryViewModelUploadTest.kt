@@ -137,6 +137,106 @@ internal class GalleryViewModelUploadTest : GalleryViewModelTestSupport() {
         assertEquals(listOf(motionUri.toString()), enqueued.map { it.first })
     }
     @Test
+    fun testUploadCollectionMissingQueuesAFailedMotionVideoAgain() = runTest(testDispatcher) {
+        val uri = Uri.parse("content://media/external/images/media/701")
+        val context = contextWithMockResolver(mapOf(uri to motionPhotoBytes("VIDEO".toByteArray())))
+        val videoId = "$uri/microvideo"
+        val statuses = mutableMapOf(uri.toString() to "COMPLETED", videoId to "FAILED")
+        val enqueued = mutableListOf<String>()
+        var videoQueues = false
+        GalleryViewModel.triggerImmediateSync = {}
+        GalleryViewModel.enqueueMedia = { _, _, _, localId, _ ->
+            enqueued += localId
+            if (localId == videoId && !videoQueues) {
+                0L
+            } else {
+                if (localId == videoId) statuses[videoId] = "PENDING"
+                1L
+            }
+        }
+        GalleryViewModel.enqueueLineageEvent = { _, _, _, _, _ -> "evt" }
+        GalleryViewModel.mediaStatusProvider = { statuses[it] ?: "NOT_ENQUEUED" }
+        val viewModel = freshViewModel()
+        val photo = statusItem(701L, berlinMillis(8, 11), "COMPLETED").primaryMediaItem
+            .copy(contentUri = uri.toString())
+        viewModel.setItemsForTesting(viewModel.processMediaItems(listOf(photo), statuses).first)
+        viewModel.selectCollection(collection())
+        advanceUntilIdle()
+        assertEquals("FAILED", viewModel.displayedItems.value.single().backupStatus)
+
+        var count = -1
+        viewModel.uploadCollectionMissing(context) { count = it }
+        advanceUntilIdle()
+        // The video was refused, so the item stays FAILED.
+        assertEquals(0, count)
+        assertEquals("FAILED", viewModel.displayedItems.value.single().backupStatus)
+
+        videoQueues = true
+        enqueued.clear()
+        viewModel.uploadCollectionMissing(context) { count = it }
+        advanceUntilIdle()
+        assertEquals(1, count)
+        assertEquals(listOf(uri.toString(), videoId), enqueued)
+        assertEquals("PENDING", viewModel.displayedItems.value.single().backupStatus)
+    }
+    @Test
+    fun testUploadCollectionMissingQueuesAFailedRawCompanionVideoAgain() = runTest(testDispatcher) {
+        val jpegUri = Uri.parse("content://media/external/images/media/702")
+        val rawUri = Uri.parse("content://media/external/images/media/703")
+        val context = contextWithMockResolver(
+            mapOf(jpegUri to "JPEG".toByteArray(), rawUri to motionPhotoBytes("VIDEO".toByteArray()))
+        )
+        val videoId = "$rawUri/microvideo"
+        val statuses = mutableMapOf(
+            jpegUri.toString() to "COMPLETED",
+            rawUri.toString() to "COMPLETED",
+            videoId to "FAILED",
+        )
+        val enqueued = mutableListOf<String>()
+        var videoQueues = false
+        GalleryViewModel.triggerImmediateSync = {}
+        GalleryViewModel.enqueueMedia = { _, _, _, localId, _ ->
+            enqueued += localId
+            if (localId == videoId && !videoQueues) {
+                0L
+            } else {
+                if (localId == videoId) statuses[videoId] = "PENDING"
+                1L
+            }
+        }
+        GalleryViewModel.enqueueLineageEvent = { _, _, _, _, _ -> "evt" }
+        GalleryViewModel.mediaStatusProvider = { statuses[it] ?: "NOT_ENQUEUED" }
+        val viewModel = freshViewModel()
+        val jpeg = statusItem(702L, berlinMillis(8, 11), "COMPLETED").primaryMediaItem
+            .copy(contentUri = jpegUri.toString(), displayName = "PXL_702.jpg")
+        val raw = jpeg.copy(
+            id = 703L,
+            contentUri = rawUri.toString(),
+            displayName = "PXL_702.dng",
+            mimeType = "image/x-adobe-dng",
+            isRaw = true,
+        )
+        viewModel.setItemsForTesting(viewModel.processMediaItems(listOf(jpeg, raw), statuses).first)
+        viewModel.selectCollection(collection())
+        advanceUntilIdle()
+        assertEquals("FAILED", viewModel.displayedItems.value.single().backupStatus)
+
+        var count = -1
+        viewModel.uploadCollectionMissing(context) { count = it }
+        advanceUntilIdle()
+        // The companion's video was refused, so the pair stays FAILED.
+        assertEquals(0, count)
+        assertEquals("FAILED", viewModel.displayedItems.value.single().backupStatus)
+
+        videoQueues = true
+        enqueued.clear()
+        viewModel.uploadCollectionMissing(context) { count = it }
+        advanceUntilIdle()
+        assertEquals(1, count)
+        assertEquals(listOf(jpegUri.toString(), rawUri.toString(), videoId), enqueued)
+        assertEquals("PENDING", viewModel.displayedItems.value.single().backupStatus)
+    }
+    @Test
     fun testUploadSelectedItems_motionPhotoWithRawPairAndOrdinaryStill() = runTest(testDispatcher) {
         val payload = "SELECTED_MOTION_VIDEO".toByteArray(Charsets.ISO_8859_1)
         val motionBytes = motionPhotoBytes(payload)

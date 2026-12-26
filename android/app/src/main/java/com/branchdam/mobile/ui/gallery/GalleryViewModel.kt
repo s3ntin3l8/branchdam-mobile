@@ -683,13 +683,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 val pair = pairMapByJpegId[item.id]
                 val companionRaw = pair?.masterRaw
 
-                val jpegStatus = allStatuses[item.contentUri]
-                    ?: allStatuses[item.filePath]
-                    ?: "NOT_ENQUEUED"
-                val rawStatus = companionRaw?.let {
-                    allStatuses[it.contentUri]
-                        ?: allStatuses[it.filePath]
-                } ?: "NOT_ENQUEUED"
+                val jpegStatus = backupStatusWithVideo(allStatuses, item)
+                val rawStatus = companionRaw?.let { backupStatusWithVideo(allStatuses, it) } ?: "NOT_ENQUEUED"
 
                 val combinedStatus = combinedBackupStatus(jpegStatus, rawStatus)
                 val isOffloaded = combinedStatus == "OFFLOADED"
@@ -709,9 +704,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     )
                 )
             } else {
-                val backupStatus = allStatuses[item.contentUri]
-                    ?: allStatuses[item.filePath]
-                    ?: "NOT_ENQUEUED"
+                val backupStatus = backupStatusWithVideo(allStatuses, item)
                 val isOffloaded = backupStatus == "OFFLOADED"
                 val status = if (item.isDng) "RAW" else "Unpaired"
                 resultList.add(
@@ -954,18 +947,11 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         }
 
         val primaryId = UploadStaging.enqueue(context, primary, enqueueMedia = enqueueMedia)
-        if (primaryId > 0L) {
-            UploadStaging.enqueueMicroVideo(
-                context,
-                primary,
-                enqueueMedia = enqueueMedia,
-                enqueueLineageEvent = enqueueLineageEvent,
-                statusProvider = mediaStatusProvider,
-            )
-        }
+        if (primaryId > 0L) enqueueGalleryMicroVideo(context, primary)
         var companionId = 0L
         if (companion != null) {
             companionId = UploadStaging.enqueue(context, companion, enqueueMedia = enqueueMedia)
+            if (companionId > 0L) enqueueGalleryMicroVideo(context, companion)
             if (primaryId > 0L && companionId > 0L && LineageReview.isAutomatic(item.companionConfidence)) {
                 val eventId = enqueueLineageEvent(
                     companion.contentUri,
@@ -982,11 +968,24 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
         }
-        val allQueued = primaryId > 0L && (companion == null || companionId > 0L)
+        // A video that is still FAILED was not queued again.
+        val videoFailed = listOfNotNull(primary, companion)
+            .any { mediaStatusProvider(microVideoLocalId(it)) == "FAILED" }
+        val allQueued = primaryId > 0L && (companion == null || companionId > 0L) && !videoFailed
         // A half that did queue must not wait for the periodic sync just
         // because the pair as a whole counts as failed.
         if (!allQueued && (primaryId > 0L || companionId > 0L)) triggerImmediateSync(context)
         return allQueued
+    }
+
+    private fun enqueueGalleryMicroVideo(context: Context, item: MediaItem) {
+        UploadStaging.enqueueMicroVideo(
+            context,
+            item,
+            enqueueMedia = enqueueMedia,
+            enqueueLineageEvent = enqueueLineageEvent,
+            statusProvider = mediaStatusProvider,
+        )
     }
 
     fun getItemById(id: Long): GalleryItem? {

@@ -94,4 +94,44 @@ internal class GalleryViewModelStatusTest : GalleryViewModelTestSupport() {
         assertEquals("RAW+JPEG", items.single().lineageStatus)
         assertEquals("NOT_ENQUEUED", items.single().backupStatus)
     }
+
+    @Test
+    fun testMotionPhotoVideoCountsTowardsBackupStatus() = runTest(testDispatcher) {
+        val viewModel = freshViewModel()
+        val photo = sameNameMedia(1L, "Camera", "PXL_1.jpg")
+        val video = "${photo.contentUri}/microvideo"
+        // photo, video (null: no entry), expected
+        val cases = listOf(
+            Triple("COMPLETED", "FAILED", "FAILED"),
+            Triple("COMPLETED", null, "COMPLETED"),
+            Triple("COMPLETED", "PENDING", "PENDING"),
+            Triple("COMPLETED", "COMPLETED", "COMPLETED"),
+            Triple("OFFLOADED", "COMPLETED", "OFFLOADED"),
+            Triple("PENDING", "COMPLETED", "PENDING"),
+        )
+        for ((photoStatus, videoStatus, expected) in cases) {
+            val statuses = buildMap {
+                put(photo.contentUri, photoStatus)
+                videoStatus?.let { put(video, it) }
+            }
+            val item = viewModel.processMediaItems(listOf(photo), statuses).first.single()
+            assertEquals("photo=$photoStatus video=$videoStatus", expected, item.backupStatus)
+        }
+    }
+
+    @Test
+    fun testRawCompanionVideoCountsTowardsPairStatus() = runTest(testDispatcher) {
+        val viewModel = freshViewModel()
+        val jpeg = sameNameMedia(1L, "Camera", "PXL_1.jpg")
+        val raw = sameNameMedia(2L, "Camera", "PXL_1.dng")
+        val (items, _) = viewModel.processMediaItems(
+            listOf(jpeg, raw),
+            mapOf(
+                jpeg.contentUri to "COMPLETED",
+                raw.contentUri to "COMPLETED",
+                "${raw.contentUri}/microvideo" to "FAILED",
+            ),
+        )
+        assertEquals("FAILED", items.single().backupStatus)
+    }
 }
