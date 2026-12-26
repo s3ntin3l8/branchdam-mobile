@@ -184,7 +184,11 @@ func (q *Queue) IsNodeOffloaded(nodeUUID string) (bool, error) {
 // because the item was restored after the event was claimed. Enqueueing the
 // item again (RecordLocalMediaWithBaseline), reverting its offload flag
 // (SetMediaOffloaded false) or restoring it (MarkMediaRestored) clears it.
-func (q *Queue) SetMediaLocalDeleted(localID string, eventID int64) (bool, error) {
+//
+// hidScope is the scope of a delete about to be sent that hides the server
+// node, "" for any other outcome. "" keeps an earlier scope: a later delete
+// that only keeps the node does not undo the one that hid it.
+func (q *Queue) SetMediaLocalDeleted(localID string, eventID int64, hidScope string) (bool, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
@@ -195,7 +199,9 @@ func (q *Queue) SetMediaLocalDeleted(localID string, eventID int64) (bool, error
 	if exists == 0 {
 		return false, nil
 	}
-	_, err := q.db.Exec(`UPDATE local_media_state SET local_deleted = 1, updated_at_unix = ? WHERE local_id = ?`, nowUnix(), localID)
+	_, err := q.db.Exec(`UPDATE local_media_state SET local_deleted = 1,
+		deleted_scope = COALESCE(NULLIF(?, ''), deleted_scope), updated_at_unix = ? WHERE local_id = ?`,
+		hidScope, nowUnix(), localID)
 	return err == nil, err
 }
 

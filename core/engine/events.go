@@ -14,16 +14,17 @@ import (
 	"github.com/s3ntin3l8/branchdam-mobile/core/queue"
 )
 
-// Event types the engine translates at dispatch time. Both are queued in a
-// device-local form keyed by local media IDs (LineageIntent, DeleteIntent)
-// because the server node UUIDs are usually not known yet when the shell
-// enqueues them; SyncEvents resolves the local IDs to node UUIDs through
-// local_media_state and sends the server's own payload schema
-// (EdgeAttachedPayload / NodeDeletedPayload in branchDAM's
-// internal/agent/types.go). Any other event type is sent verbatim.
+// Event types the engine translates at dispatch time. They are queued in a
+// device-local form keyed by local media IDs (LineageIntent, DeleteIntent,
+// RestoreIntent) because the server node UUIDs are usually not known yet when
+// the shell enqueues them; SyncEvents resolves the local IDs to node UUIDs
+// through local_media_state and sends the server's own payload schema
+// (EdgeAttachedPayload / NodeDeletedPayload / NodeRestoredPayload in
+// branchDAM's internal/agent/types.go). Any other event type is sent verbatim.
 const (
 	EventEdgeAttached = "EVENT_EDGE_ATTACHED"
 	EventNodeDeleted  = "EVENT_NODE_DELETED"
+	EventNodeRestored = "EVENT_NODE_RESTORED"
 )
 
 // LineageIntent is the queued, device-local form of an EVENT_EDGE_ATTACHED.
@@ -182,6 +183,9 @@ type dispatchPlan struct {
 	action  dispatchAction
 	payload string
 	reason  string
+	// hidScope is the scope of a delete to be sent that hides the server
+	// node ("everywhere" or "review"), else "".
+	hidScope string
 }
 
 func sendPlan(payload string) dispatchPlan { return dispatchPlan{action: actionSend, payload: payload} }
@@ -198,6 +202,8 @@ func (e *Engine) planEvent(evt *queue.EventItem) dispatchPlan {
 		return e.planEdgeAttached(evt)
 	case EventNodeDeleted:
 		return e.planNodeDeleted(evt)
+	case EventNodeRestored:
+		return e.planNodeRestored(evt)
 	default:
 		return sendPlan(evt.PayloadJSON)
 	}
@@ -320,7 +326,7 @@ func (e *Engine) learnReviewScope(ctx context.Context, events []*queue.EventItem
 func (e *Engine) planNodeDeleted(evt *queue.EventItem) dispatchPlan {
 	plan, localID := e.decideNodeDeleted(evt)
 	if localID != "" && (plan.action == actionSend || plan.action == actionSkip) {
-		queued, err := e.q.SetMediaLocalDeleted(localID, evt.ID)
+		queued, err := e.q.SetMediaLocalDeleted(localID, evt.ID, plan.hidScope)
 		if err != nil {
 			return planf(actionRetry, "record delete of %q: %v", localID, err)
 		}
@@ -386,6 +392,13 @@ func (e *Engine) decideNodeDeleted(evt *queue.EventItem) (dispatchPlan, string) 
 	if shared {
 		return planf(actionSkip, "delete not sent: another item on this phone still uses the server copy of %q", in.LocalID), m.localID
 	}
+	held, err := e.q.HasUnsentRestoreBefore(EventNodeRestored, evt.ID, m.nodeUUID)
+	if err != nil {
+		return planf(actionRetry, "resolve %q: %v", in.LocalID, err), m.localID
+	}
+	if held {
+		return planf(actionDefer, "waiting for the earlier restore of %q to be sent", in.LocalID), m.localID
+	}
 	scope := in.Scope
 	if scope == DeleteScopeReview && e.c != nil {
 		// The shell may be following a setting it remembered from another
@@ -403,7 +416,11 @@ func (e *Engine) decideNodeDeleted(evt *queue.EventItem) (dispatchPlan, string) 
 	if err != nil {
 		return planf(actionFail, "encode delete event: %v", err), m.localID
 	}
-	return sendPlan(string(b)), m.localID
+	plan := sendPlan(string(b))
+	if scope == DeleteScopeEverywhere || scope == DeleteScopeReview {
+		plan.hidScope = scope
+	}
+	return plan, m.localID
 }
 
 // MarkMediaRestored records that a deleted item is back on the phone and

@@ -140,8 +140,8 @@ class MediaStoreObserver(
         // recycle bin (images and videos). The persisted processedTrash
         // set prevents re-enqueueing delete events across onChange calls
         // and app restarts.
-        val deletedCount = TrashSyncObserver.processTrashedItems(context, processedTrash, pendingServerTrash)
-        if (deletedCount > 0) {
+        val eventCount = TrashSyncObserver.processTrashedItems(context, processedTrash, pendingServerTrash)
+        if (eventCount > 0) {
             SyncScheduler.triggerImmediateSync(context)
         }
     }

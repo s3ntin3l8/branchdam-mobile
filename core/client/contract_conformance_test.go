@@ -97,7 +97,7 @@ func clientContractCases() map[string]contracttest.Case {
 
 // engineContractFixtures are checked by core/engine's own conformance test
 // (the payload types are unexported there).
-var engineContractFixtures = []string{"event_edge_attached", "event_node_deleted"}
+var engineContractFixtures = []string{"event_edge_attached", "event_node_deleted", "event_node_restored"}
 
 // contractNotUsed lists pinned fixtures the app has no DTO for, with why.
 var contractNotUsed = map[string]string{
@@ -124,7 +124,6 @@ var contractNotUsed = map[string]string{
 	"check_content_query":                  "checked by TestContractCheckContentQuery",
 	"assets_query":                         "checked by TestContractAssetsQuery",
 	"upload_request_headers":               "checked by TestContractUploadHeaders",
-	"event_node_restored":                  "the app never sends EVENT_NODE_RESTORED",
 	"removals_query":                       "ListRemovalsPage sends cursor and limit under these names",
 	"removals_ack_response":                "AckRemovals reads no response body",
 	"frame_set_paths":                      "phone media is not a camera frame set; the app never reads frame_set_paths.json",

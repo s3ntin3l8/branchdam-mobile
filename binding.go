@@ -319,6 +319,19 @@ func BindingMarkMediaRestored(localID string) error {
 	return e.MarkMediaRestored(localID)
 }
 
+// BindingEnqueueRestoreEvent tells the engine that a deleted item is back on
+// the phone and queues the restore for the server when needed. It returns the
+// event's UUID, or "" when there is nothing to send. See
+// Engine.EnqueueRestoreEvent.
+func BindingEnqueueRestoreEvent(localID string) (string, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	return e.EnqueueRestoreEvent(localID)
+}
+
 // BindingSetCancelFlag requests cancellation of the current sync batch,
 // which still returns success. With no sync running, the next one's upload
 // phase does nothing. See Engine.SetCancelFlag. It takes no binding lock, so it

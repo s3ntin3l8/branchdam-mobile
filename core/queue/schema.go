@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS local_media_state (
     server_checked_unix INTEGER NOT NULL DEFAULT 0,
     reupload_requested  INTEGER NOT NULL DEFAULT 0,
     local_deleted       INTEGER NOT NULL DEFAULT 0,
+    deleted_scope       TEXT    NOT NULL DEFAULT '',
     server_id           TEXT    NOT NULL DEFAULT ''
 );
 
