@@ -1184,6 +1184,18 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertEqual(GalleryViewModel.uploadFinishedMessage(queued: 62, total: 62), "62 queued for upload")
         XCTAssertEqual(GalleryViewModel.uploadFinishedMessage(queued: 60, total: 62), "60 queued, 2 failed")
         XCTAssertEqual(GalleryViewModel.uploadFinishedMessage(queued: 0, total: 2), "Selected items already backed up")
+        XCTAssertEqual(
+            GalleryViewModel.uploadResultMessage(ImportOutcome(queued: 2, waiting: 3, waitReason: .uploads), total: 5),
+            "2 queued for upload. 3 waiting for uploads to finish"
+        )
+        XCTAssertEqual(
+            GalleryViewModel.uploadResultMessage(ImportOutcome(queued: 2, waiting: 2, waitReason: .mobileData), total: 5),
+            "2 queued, 1 failed. 2 waiting for Wi-Fi"
+        )
+        XCTAssertEqual(
+            GalleryViewModel.uploadResultMessage(ImportOutcome(queued: 0, waiting: 2, waitReason: .lowSpace), total: 3),
+            "1 failed. 2 waiting for free storage space"
+        )
     }
 
     @MainActor

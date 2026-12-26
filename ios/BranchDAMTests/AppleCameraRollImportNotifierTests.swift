@@ -137,7 +137,7 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
 
         XCTAssertTrue(run(failing, .importNow))
         XCTAssertEqual(engine.enqueued.map { $0.localID }, ["A/L0/001"])
-        XCTAssertEqual(failing.getPendingAssets().map(\.localId), ["A/L0/001"],
+        XCTAssertEqual(engine.listPendingImports()?.map(\.localId), ["A/L0/001"],
                        "the row must survive until the motion track is queued")
 
         let working = AppleCameraRollImportNotifier(
@@ -537,7 +537,7 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
 
         XCTAssertTrue(run(failing, .importNow))
         XCTAssertEqual(engine.enqueued.map(\.localID), ["R/L0/001"])
-        XCTAssertEqual(failing.getPendingAssets().map(\.localId), ["R/L0/001"])
+        XCTAssertEqual(engine.listPendingImports()?.map(\.localId), ["R/L0/001"])
         XCTAssertTrue(links.entries.isEmpty)
 
         let working = AppleCameraRollImportNotifier(
@@ -716,7 +716,7 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
 
         XCTAssertTrue(run(failing, .importNow))
         XCTAssertEqual(engine.enqueued.map(\.localID), ["E/L0/001"])
-        XCTAssertEqual(failing.getPendingAssets().map(\.localId), ["E/L0/001"])
+        XCTAssertEqual(engine.listPendingImports()?.map(\.localId), ["E/L0/001"])
         XCTAssertTrue(links.entries.isEmpty)
 
         let working = AppleCameraRollImportNotifier(

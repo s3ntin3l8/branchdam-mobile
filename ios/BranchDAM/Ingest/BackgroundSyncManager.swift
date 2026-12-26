@@ -183,7 +183,12 @@ public class BackgroundSyncManager: @unchecked Sendable {
                 return
             }
             let stop = CameraRollBackfill.shared.continueInBackground(completion: completion)
-            stopBackfill.withLock { $0.stop = stop }
+            // An expiry since the check above found nothing to stop.
+            let expired = stopBackfill.withLock { state in
+                state.stop = stop
+                return state.expired
+            }
+            if expired { stop() }
         }
         return {
             let stop = stopBackfill.withLock { state -> (@Sendable () -> Void)? in

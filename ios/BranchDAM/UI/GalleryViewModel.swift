@@ -562,6 +562,19 @@ public class GalleryViewModel: ObservableObject {
         }
     }
 
+    /// `uploadFinishedMessage`, with what waits for the import budget
+    /// reported as waiting rather than failed.
+    nonisolated static func uploadResultMessage(_ outcome: ImportOutcome, total: Int) -> String {
+        guard let waiting = outcome.waitingMessage else {
+            return uploadFinishedMessage(queued: outcome.queued, total: total)
+        }
+        if outcome.queued > 0 {
+            return uploadFinishedMessage(queued: outcome.queued, total: total - outcome.waiting) + ". " + waiting
+        }
+        let failed = total - outcome.waiting
+        return failed > 0 ? String(localized: "\(failed) failed") + ". " + waiting : waiting
+    }
+
     /// Uploads the selection. Items trashed on the server are skipped unless
     /// `includeTrashed`; the caller asks the user first.
     @discardableResult
@@ -707,13 +720,7 @@ public class GalleryViewModel: ObservableObject {
             if outcome.queued > 0 || outcome.waiting > 0 {
                 syncTrigger()
             }
-            if let waiting = outcome.waitingMessage {
-                self.batchStatusMessage = outcome.queued > 0
-                    ? Self.uploadFinishedMessage(queued: outcome.queued, total: total) + ". " + waiting
-                    : waiting
-            } else {
-                self.batchStatusMessage = Self.uploadFinishedMessage(queued: outcome.queued, total: total)
-            }
+            self.batchStatusMessage = Self.uploadResultMessage(outcome, total: total)
 
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             self.batchStatusMessage = nil

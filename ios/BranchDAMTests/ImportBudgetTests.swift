@@ -154,6 +154,72 @@ final class ImportBudgetTests: XCTestCase {
         XCTAssertTrue(engine.isImportSuppressed(localID: "B1"))
     }
 
+    func testStagedCopiesStillCountWhenStatusesAreUnreadable() async {
+        engine.failStatusReads = true
+        let notifier = makeNotifier(stagedCopies: 2)
+
+        let outcome = await notifier.importAssets(items(5))
+
+        XCTAssertEqual(outcome, ImportOutcome(queued: 2, waiting: 3, waitReason: .uploads))
+    }
+
+    func testAFailedCompanionKeepsTheApprovalAndIsRetried() async {
+        var stager = FakeAssetStager(directory: directory)
+        stager.livePhotos = ["A1"]
+        stager.failingVideos = ["A1"]
+        let notifier = AppleCameraRollImportNotifier(
+            engine: engine, stager: stager, budget: .open(), approvals: approvals,
+            afterImport: { _, _ in }, linkPairedVideo: { _, _, _, _ in }, syncStaged: {}
+        )
+
+        let outcome = await notifier.importAssets(items(1))
+
+        XCTAssertEqual(outcome, ImportOutcome(queued: 1))
+        XCTAssertEqual(approvals.ids, ["A1"])
+        XCTAssertTrue(notifier.getPendingAssets().isEmpty, "it is not awaiting a decision again")
+    }
+
+    func testImportingOneAssetToTheEndForgetsItsApproval() async {
+        approvals.approve(["A1"], forced: ["A1"])
+
+        let result = await makeNotifier().importAsset(items(1)[0])
+
+        XCTAssertEqual(result, .queued)
+        XCTAssertTrue(approvals.ids.isEmpty)
+        XCTAssertTrue(approvals.forcedIDs.isEmpty)
+    }
+
+    func testExpiryBeforeTheDrainExistsStillCancelsIt() {
+        let stop = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+        let stored = DispatchSemaphore(value: 0)
+        let session = OSAllocatedUnfairLock(initialState: (exists: false, cancelled: false))
+        let drained = expectation(description: "drain called")
+        let notifier = AppleCameraRollImportNotifier(
+            engine: engine, stager: FileStager(directory: directory), budget: .open(), approvals: approvals,
+            afterImport: { _, _ in }, syncStaged: {},
+            drain: { _ in
+                stored.wait()
+                stop.withLock { $0 }?()
+                session.withLock { $0.exists = true }
+                drained.fulfill()
+            },
+            cancelDrain: { session.withLock { if $0.exists { $0.cancelled = true } } }
+        )
+        approvals.approve(["A1"])
+        _ = engine.stagePendingImport(items(1)[0])
+
+        let stopper = notifier.continueInBackground {}
+        stop.withLock { $0 = stopper }
+        stored.signal()
+        waitForRunningTime(for: [drained], timeout: 15)
+        // Runs on the notifier's queue after what called the drain.
+        waitForRunningTime("idle") { complete in
+            notifier.whenAutoImportIdle { complete() }
+        }
+
+        XCTAssertTrue(session.withLock { $0.cancelled })
+    }
+
     /// With auto-import off, an asset the user has not decided on stays put.
     func testResumeWithAutoImportOffLeavesUndecidedAssets() {
         UserDefaults.standard.removeObject(forKey: BranchDamKeys.autoImportCameraRoll.rawValue)

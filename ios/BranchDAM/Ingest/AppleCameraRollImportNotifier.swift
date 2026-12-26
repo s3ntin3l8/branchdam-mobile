@@ -639,6 +639,8 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
                         completion()
                     }
                 }
+                // An expiry before the drain existed cancelled nothing.
+                if run.withLock({ $0.expired && $0.draining }) { self.cancelDrain() }
             }
         }
     }
@@ -733,18 +735,18 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
     }
 
     /// What stops the next chunk, else how many assets it may hold. queue
-    /// only. Copies no upload row knows about are not awaiting upload; an
-    /// unreadable status map leaves the staged copies uncounted. Failed
-    /// copies don't count either: they stay until a retry, and would stop
-    /// every import for good. The free-space floor still applies.
+    /// only. Copies no upload row knows about are not awaiting upload.
+    /// Failed copies don't count either: they stay until a retry, and would
+    /// stop every import for good. With an unreadable status map every copy
+    /// on disk counts, so the limits still hold.
     private func nextChunk() -> (obstacle: BackfillWaitReason?, size: Int) {
         guard budget.isNetworkAllowed() else { return (.mobileData, 0) }
-        var usage = StagingUsage()
+        var unreferenced: [String] = []
         if let statuses = engine.allMediaStatuses() {
-            let unreferenced = PhotoKitObserver.stagedCopyPaths(in: budget.stagingDirectory)
+            unreferenced = PhotoKitObserver.stagedCopyPaths(in: budget.stagingDirectory)
                 .filter { statuses[$0] == nil || statuses[$0] == "FAILED" }
-            usage = budget.usage(excluding: Set(unreferenced))
         }
+        let usage = budget.usage(excluding: Set(unreferenced))
         if let obstacle = budget.obstacle(usage) { return (obstacle, 0) }
         return (nil, max(1, min(Self.importChunkSize, budget.limits.stagedCopies - usage.copies)))
     }
@@ -785,12 +787,13 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
                 }
                 if result == .queued {
                     counter.update { $0.completed += 1 }
-                    approvals.remove(item.localId)
-                } else {
+                } else if result == .failed {
+                    // A failed companion keeps the approval, so later passes
+                    // still retry it.
                     if !budget.failureIsTransient {
                         // Back to awaiting a decision.
                         approvals.remove(item.localId)
-                    } else if result == .failed, approvals.ids.contains(item.localId) {
+                    } else if approvals.ids.contains(item.localId) {
                         counter.update {
                             $0.waiting += 1
                             $0.waitReason = budget.isLowOnSpace ? .lowSpace : .mobileData
@@ -1032,11 +1035,12 @@ extension AppleCameraRollImportNotifier {
         companionFailed: Bool,
         done: @escaping @Sendable (AssetImportResult) -> Void
     ) {
-        let finish: @Sendable (Bool) -> Void = { [engine] editFailed in
+        let finish: @Sendable (Bool) -> Void = { [engine, approvals] editFailed in
             if companionFailed || editFailed {
                 done(.companionFailed)
             } else {
                 engine.deletePendingImport(localID: item.localId)
+                approvals.remove(item.localId)
                 done(.queued)
             }
         }
