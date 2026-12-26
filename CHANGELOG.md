@@ -1,5 +1,82 @@
 # Changelog
 
+## [0.7.26](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.25...branchdam-mobile-v0.7.26) (2026-12-26)
+
+
+### Features
+
+* **android:** show photos waiting for an import decision inside the app ([08df929](https://github.com/s3ntin3l8/branchdam-mobile/commit/08df9296f93465c5f71ffd93a2018dce1435eb9a))
+* **android:** show update-required banner and classify server error codes ([8563fd5](https://github.com/s3ntin3l8/branchdam-mobile/commit/8563fd5943d20735f13390c25baf6522f1964e14))
+* **android:** support the device setting hide and review ([1c0557b](https://github.com/s3ntin3l8/branchdam-mobile/commit/1c0557b090eef7024754586fa938fd9e3d118cea))
+* **core:** handle the ACCOUNT_DISABLED agent error code on Android and iOS ([faa1233](https://github.com/s3ntin3l8/branchdam-mobile/commit/faa1233ae92bddf7df95d7e484bb75f6956a8a9d))
+* **core:** tell the server when a binned photo is restored ([e407079](https://github.com/s3ntin3l8/branchdam-mobile/commit/e4070799817999d96aa2f3582736ce77b0a63407))
+* **ios:** ask about server trash for deleted photos and handle server removals ([b129f77](https://github.com/s3ntin3l8/branchdam-mobile/commit/b129f77837ff6f1cc82de11be8a9b807896bebca))
+* **ios:** list photos waiting for an import decision in the app ([4cf7d60](https://github.com/s3ntin3l8/branchdam-mobile/commit/4cf7d60a50723d92dae8ab8d7a236e5aaa343258))
+* **ios:** offer photos that become visible after access is widened ([35ac3d7](https://github.com/s3ntin3l8/branchdam-mobile/commit/35ac3d720f166be7de13cafc7126d2ba082b0748))
+* **ios:** show an update-required banner when the app is below the server minimum ([ac567e0](https://github.com/s3ntin3l8/branchdam-mobile/commit/ac567e0d4c181677b751d31519837c5c23cdc3e2))
+* **ios:** support hide and review, and report restored photos ([0318bda](https://github.com/s3ntin3l8/branchdam-mobile/commit/0318bdabfd5e695c9faa3913218bb3d92a258668))
+
+
+### Bug Fixes
+
+* **android:** check free space before staging a card, "Import now" or a gallery selection ([a8eba0b](https://github.com/s3ntin3l8/branchdam-mobile/commit/a8eba0ba59bfaa87e179ab318991bf43c116e8d4))
+* **android:** don't advance the scan cursor while photo access is partial ([b211d04](https://github.com/s3ntin3l8/branchdam-mobile/commit/b211d04c3f91e2c38d28bbfe0e45fc3116b1025b))
+* **android:** don't record a sync skipped by a leftover cancel flag as successful ([9d7735e](https://github.com/s3ntin3l8/branchdam-mobile/commit/9d7735e5041e396800e3c17993e321b7d1bd0bfa))
+* **android:** exclude queue.db and the encrypted prefs from device-to-device transfer ([7c4aea6](https://github.com/s3ntin3l8/branchdam-mobile/commit/7c4aea66c8535e1855539371efeea03395d22708))
+* **android:** include a motion photo's video in the Gallery backup status ([4d30588](https://github.com/s3ntin3l8/branchdam-mobile/commit/4d30588e9889406306d5527faa4141b719af1152))
+* **android:** keep pending card imports when MediaStore is rebuilt ([49f8ee8](https://github.com/s3ntin3l8/branchdam-mobile/commit/49f8ee8538016d8ec5f91969f5313731ef7bfccc))
+* **android:** keep scanning after an unrelated QR code ([debf5a9](https://github.com/s3ntin3l8/branchdam-mobile/commit/debf5a98a85fb944b74591125536bf9d463285f5)), refs [#607](https://github.com/s3ntin3l8/branchdam-mobile/issues/607)
+* **android:** move card labels and the gallery load error to strings.xml ([29e916e](https://github.com/s3ntin3l8/branchdam-mobile/commit/29e916e52660d0cfb8137df7913892610d9b6e46))
+* **android:** move the remaining user-facing text to strings.xml ([0705972](https://github.com/s3ntin3l8/branchdam-mobile/commit/0705972aeca1a86ea9a2ba9957dec960b86f90f0))
+* **android:** record a delete before the system dialog, not after it ([9459506](https://github.com/s3ntin3l8/branchdam-mobile/commit/9459506801cac80e3250024c589c221f8a15754a))
+* **android:** reset the per-collection scan cursors when MediaStore is rebuilt ([7ef1a60](https://github.com/s3ntin3l8/branchdam-mobile/commit/7ef1a60126bc455fdaf06e6e64105549401c283f))
+* **android:** run the card import as foreground work and report an interrupted one ([0e75402](https://github.com/s3ntin3l8/branchdam-mobile/commit/0e75402572906b4b441844a566794cb1dd703380))
+* **android:** show a RAW+JPEG pair as backed up only when both files are ([3e22fc5](https://github.com/s3ntin3l8/branchdam-mobile/commit/3e22fc58ed433e4110e7797f8f3cd1e5ac45ac3f))
+* **android:** show failed uploads on the Sync screen ([9b417b7](https://github.com/s3ntin3l8/branchdam-mobile/commit/9b417b725fb030de184e5afbce97b60047b2121b))
+* **android:** start a sync after a card import ([7c06469](https://github.com/s3ntin3l8/branchdam-mobile/commit/7c06469f61f3bbe31e846dee5c870d1523dd80b2))
+* **android:** tell the user which card files are not imported ([ecb5e39](https://github.com/s3ntin3l8/branchdam-mobile/commit/ecb5e397cc129fd002fbefa1aa3e77c2a7bfca8c))
+* **ci:** build a manually dispatched release from its tag ([8283700](https://github.com/s3ntin3l8/branchdam-mobile/commit/82837008008ccdd838f5bbd3ace9327b4c9cc274))
+* **ci:** fail the ELF alignment check when it finds nothing to check ([#639](https://github.com/s3ntin3l8/branchdam-mobile/issues/639)) ([c05d61c](https://github.com/s3ntin3l8/branchdam-mobile/commit/c05d61cc0c84dffc48a2e035edc7793dea38971a)), refs [#627](https://github.com/s3ntin3l8/branchdam-mobile/issues/627)
+* **ci:** give the release build jobs read-only tokens ([c3b0a4f](https://github.com/s3ntin3l8/branchdam-mobile/commit/c3b0a4f24006bf0c8f0ceb271ed960a4fe90c26b))
+* **ci:** strip the tag prefix from the release version and asset names ([2f3e770](https://github.com/s3ntin3l8/branchdam-mobile/commit/2f3e7705a3f2c0f5f2c460af0afa40a9ac6e98e8))
+* **core:** count a restored photo as using its server copy again ([12118ff](https://github.com/s3ntin3l8/branchdam-mobile/commit/12118ff5d90b2c1f6de997fe7bd7ed72daee27fc))
+* **core:** do not trash the server copy while another phone item still uses it ([7dc95a3](https://github.com/s3ntin3l8/branchdam-mobile/commit/7dc95a3211188f0c5ee20ba1e41f339608218e83))
+* **core:** don't let an unreachable server use up upload and event retries ([b45339b](https://github.com/s3ntin3l8/branchdam-mobile/commit/b45339bd45c828ff0bff51da39b8cc96bb626556))
+* **core:** forget a server removal once the item is uploaded again ([5167c81](https://github.com/s3ntin3l8/branchdam-mobile/commit/5167c810d203a6f3d6978c5f92b74f7ae0ab5744)), refs [#600](https://github.com/s3ntin3l8/branchdam-mobile/issues/600)
+* **core:** forget a server removal when the item is restored on the phone ([ffa0389](https://github.com/s3ntin3l8/branchdam-mobile/commit/ffa0389469d35837183b25ec0512d94610985e98))
+* **core:** keep identical photos separate when a queued upload's content changes ([ae81dab](https://github.com/s3ntin3l8/branchdam-mobile/commit/ae81dabf804fcabc3440573b588ddbce9bfdf0b0))
+* **core:** keep the upload row owner in step when its file path is repointed ([ac112e3](https://github.com/s3ntin3l8/branchdam-mobile/commit/ac112e3f1e77c6d21ab87fa2a838ccd8f9374d39))
+* **core:** let cancel calls through while open or close is waiting ([faad791](https://github.com/s3ntin3l8/branchdam-mobile/commit/faad79131418e699cdcd33e38e489f83ed23b4ed))
+* **core:** map a server removal to every phone copy of the photo ([2604cb6](https://github.com/s3ntin3l8/branchdam-mobile/commit/2604cb6fd9edbad1a89a1b09a4a240619bd63a3d))
+* **core:** never take a photo's backup status from its filename ([1457f47](https://github.com/s3ntin3l8/branchdam-mobile/commit/1457f47392701d76ec1f733cc1e85267ed99b4a4))
+* **core:** point a pending upload at the newly staged copy when the old one is gone ([0f19df6](https://github.com/s3ntin3l8/branchdam-mobile/commit/0f19df6e52f33c2e56aed1203b268a4a78b289bf))
+* **core:** re-offer the library after pairing with a different server ([e8119a8](https://github.com/s3ntin3l8/branchdam-mobile/commit/e8119a8939d0c8bd35ab90c8b317b56b143607dc))
+* **core:** sync the contract and pass through the PATH_RESERVED and PATH_CONFLICT codes ([a9e1bdf](https://github.com/s3ntin3l8/branchdam-mobile/commit/a9e1bdf16e9d329d6277ae75a4e105f75b3b9b2e))
+* **core:** upload the files that fit when a batch exceeds the server's free space ([e4505a0](https://github.com/s3ntin3l8/branchdam-mobile/commit/e4505a0e228b9f1e1243d393a547ed8cd444e53b))
+* **ios:** answer server removals that name only a companion file ([10e858d](https://github.com/s3ntin3l8/branchdam-mobile/commit/10e858db3485a1a270b126edeecca9dd7aca7b1b)), refs [#708](https://github.com/s3ntin3l8/branchdam-mobile/issues/708)
+* **ios:** bound staging space and respect mobile data outside the backfill ([1e14365](https://github.com/s3ntin3l8/branchdam-mobile/commit/1e1436510b581114b4b4c80dc016064ad9a29cf8))
+* **ios:** correct the Gallery delete text and end failed loads ([f4d1d4a](https://github.com/s3ntin3l8/branchdam-mobile/commit/f4d1d4a80f2a210b99423b1b4d5277468d0fc009))
+* **ios:** count failed uploads once and record the last sync truthfully ([2f614a1](https://github.com/s3ntin3l8/branchdam-mobile/commit/2f614a1c3686569a27fe5991f875f997d5182dd9))
+* **ios:** delete a Safe Space selection with one system prompt ([30f7b94](https://github.com/s3ntin3l8/branchdam-mobile/commit/30f7b94e2ee6f9af332a71750756bf5f2edc6ebd))
+* **ios:** don't let one unrecordable edit stop discovery of new photos ([ddfcf22](https://github.com/s3ntin3l8/branchdam-mobile/commit/ddfcf221b370de003ee5894e0b6c57d1600838ed))
+* **ios:** finish a card import in the background, report an interrupted one, and start a sync ([8eb59ed](https://github.com/s3ntin3l8/branchdam-mobile/commit/8eb59edca77c4be0df93100b4a33a0bbef3f0362))
+* **ios:** include the Live Photo video in the Gallery backup status ([bde4a65](https://github.com/s3ntin3l8/branchdam-mobile/commit/bde4a656fdd0c3979854499dd21f0b03be300aae)), refs [#616](https://github.com/s3ntin3l8/branchdam-mobile/issues/616)
+* **ios:** keep pending uploads valid when the app container path changes ([c889723](https://github.com/s3ntin3l8/branchdam-mobile/commit/c8897238778fb828f94334604c2794a4c8c105a4))
+* **ios:** only open the engine with a confirmed server URL ([a59d2a4](https://github.com/s3ntin3l8/branchdam-mobile/commit/a59d2a47321a3cdfb306d309d9ed25e401e34681)), refs [#611](https://github.com/s3ntin3l8/branchdam-mobile/issues/611)
+* **ios:** open the engine at launch without photo access ([17eedc2](https://github.com/s3ntin3l8/branchdam-mobile/commit/17eedc23d721b530bee46a027186943b24778341))
+* **ios:** remove or wire controls that do nothing ([5a6d180](https://github.com/s3ntin3l8/branchdam-mobile/commit/5a6d1803524b4add9ff1acbdb36cf76e4f19b85d))
+* **ios:** report failed Gallery uploads instead of "already backed up" ([bc58f71](https://github.com/s3ntin3l8/branchdam-mobile/commit/bc58f71877dad2cfa8e368996ac46ad9f7a6ef31)), refs [#615](https://github.com/s3ntin3l8/branchdam-mobile/issues/615)
+* **ios:** scan the camera roll inside the background task ([1d09936](https://github.com/s3ntin3l8/branchdam-mobile/commit/1d099366ada4ba3fecd04cb37024c3888118e3f1))
+* **ios:** show an error when the camera is not allowed for QR pairing ([f51be14](https://github.com/s3ntin3l8/branchdam-mobile/commit/f51be14c3ebf452fafbfa52f735728bf7cecee4a)), refs [#621](https://github.com/s3ntin3l8/branchdam-mobile/issues/621)
+* **ios:** show lineage review save errors and review more than 200 items ([2b93854](https://github.com/s3ntin3l8/branchdam-mobile/commit/2b9385457a421998d6d86536f443b12891f49a57))
+* **ios:** tell the user which card files are not imported ([6ab49fc](https://github.com/s3ntin3l8/branchdam-mobile/commit/6ab49fc0eb9c550280cc5702bec50eb108b3bd3c))
+
+
+### Performance Improvements
+
+* **android:** stop the backfill from reading every status per photo ([fec2505](https://github.com/s3ntin3l8/branchdam-mobile/commit/fec250574f720827fb693acc9fff259d87fb618e))
+* **core:** index upload_queue.blake3_hash so telemetry does not stall every iOS sync ([12520f6](https://github.com/s3ntin3l8/branchdam-mobile/commit/12520f637032a462e37efe782df08d9e112cd925))
+
 ## [0.7.25](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.24...branchdam-mobile-v0.7.25) (2026-12-22)
 
 
