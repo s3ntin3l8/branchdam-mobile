@@ -39,7 +39,7 @@ func (c *Client) Handshake(ctx context.Context, lastProcessedEventUUID string) (
 		c.serverObserver(resp.ServerID, usedKey)
 	}
 	c.recordMinClientVersion(resp.MinClientVersion)
-	c.recordDeleteDefault(resp.DeleteDefault)
+	c.recordDeleteAction(resp.DeleteAction, resp.DeleteDefault)
 	c.recordPendingRemovals(resp.PendingRemovalsCount)
 	c.recordIngestTarget(resp.IngestTarget)
 	// A rotated key (branchDAM S13) is stored through the KeyStore,

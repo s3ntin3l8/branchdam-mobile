@@ -53,7 +53,8 @@ object TrashSyncObserver {
      *
      * The event's scope follows the pairing's `deleteDefault` (a delete in
      * another app is not asked about at that moment): `trash` sends
-     * `everywhere`, `ignore` sends `here` (the server audits it), `ask`
+     * `everywhere`, `ignore` sends `here` (the server audits it),
+     * `hide_and_review` sends `review`, `ask`
      * queues the item in [pending] for the gallery banner, and an unknown
      * value (an older server) sends no scope, as before.
      */
@@ -134,11 +135,11 @@ object TrashSyncObserver {
      * The engine only learns `deleteDefault` from a handshake, in memory, so
      * right after a process start (or offline) it reports "". Keep the last
      * known non-empty value so a delete made in that window still follows
-     * `ask`/`trash`/`ignore` rather than falling back to a scope-less event.
+     * it rather than falling back to a scope-less event.
      * Returns the live value when there is one, else the remembered one.
      */
     internal fun rememberDeleteDefault(prefs: SharedPreferences, live: String): String {
-        if (live == DELETE_DEFAULT_ASK || live == DELETE_DEFAULT_TRASH || live == DELETE_DEFAULT_IGNORE) {
+        if (live in KNOWN_DELETE_DEFAULTS) {
             if (prefs.getString(BranchDamKeys.DELETE_DEFAULT_LAST, null) != live) {
                 prefs.edit().putString(BranchDamKeys.DELETE_DEFAULT_LAST, live).apply()
             }
@@ -260,14 +261,19 @@ object TrashSyncObserver {
     internal fun scopeFor(deleteDefault: String): String = when (deleteDefault) {
         DELETE_DEFAULT_TRASH -> SCOPE_EVERYWHERE
         DELETE_DEFAULT_IGNORE -> SCOPE_HERE
+        DELETE_DEFAULT_HIDE_AND_REVIEW -> SCOPE_REVIEW
         else -> "" // an older server: no scope, the server decides as before
     }
 
     const val DELETE_DEFAULT_IGNORE = "ignore"
     const val DELETE_DEFAULT_TRASH = "trash"
     const val DELETE_DEFAULT_ASK = "ask"
+    const val DELETE_DEFAULT_HIDE_AND_REVIEW = "hide_and_review"
+    private val KNOWN_DELETE_DEFAULTS =
+        setOf(DELETE_DEFAULT_IGNORE, DELETE_DEFAULT_TRASH, DELETE_DEFAULT_ASK, DELETE_DEFAULT_HIDE_AND_REVIEW)
     const val SCOPE_HERE = "here"
     const val SCOPE_EVERYWHERE = "everywhere"
+    const val SCOPE_REVIEW = "review"
 
     /**
      * Queries MediaStore for all currently trashed images and videos

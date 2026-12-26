@@ -591,8 +591,8 @@ object EngineHolder {
 
     /**
      * The pairing's deleteDefault from the latest handshake
-     * (`Branchdam.bindingDeleteDefault`): "ignore", "trash" or "ask", or ""
-     * when unknown (no handshake yet, an older server, or the engine is
+     * (`Branchdam.bindingDeleteDefault`): "ignore", "trash", "ask" or
+     * "hide_and_review", or "" when unknown (no handshake yet, an older server, or the engine is
      * closed).
      */
     fun deleteDefault(): String {

@@ -98,7 +98,8 @@ object BranchDamKeys {
     const val GALLERY_DELETE_JOURNAL = "branchdam_gallery_delete_journal"
 
     /**
-     * The last non-empty `deleteDefault` (`ignore`, `trash` or `ask`) a
+     * The last non-empty `deleteDefault` (`ignore`, `trash`, `ask` or
+     * `hide_and_review`) a
      * handshake reported. The engine keeps it in memory only, so this lets a
      * system-gallery delete right after a process start still follow it.
      */

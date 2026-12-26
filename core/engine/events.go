@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"strings"
 	"time"
@@ -42,21 +44,27 @@ type LineageIntent struct {
 // DeleteIntent is the queued, device-local form of an EVENT_NODE_DELETED.
 type DeleteIntent struct {
 	LocalID string `json:"localId"`
-	// Scope is DeleteScopeHere, DeleteScopeEverywhere or empty (the server
-	// then applies the pairing's deleteDefault).
+	// Scope is DeleteScopeHere, DeleteScopeEverywhere, DeleteScopeReview or
+	// empty (the server then applies the pairing's setting).
 	Scope string `json:"scope,omitempty"`
 }
 
 // The scopes of a delete event (branchDAM#1260): "here" keeps the node on
-// the server, "everywhere" trashes it even when another device uploaded it.
+// the server, "everywhere" trashes it even when another device uploaded it,
+// "review" keeps the file, hides it from Immich and lists it for review.
 const (
 	DeleteScopeHere       = "here"
 	DeleteScopeEverywhere = "everywhere"
+	DeleteScopeReview     = "review"
 )
 
 // ValidDeleteScope reports whether s is a scope the server accepts, or empty.
 func ValidDeleteScope(s string) bool {
-	return s == "" || s == DeleteScopeHere || s == DeleteScopeEverywhere
+	switch s {
+	case "", DeleteScopeHere, DeleteScopeEverywhere, DeleteScopeReview:
+		return true
+	}
+	return false
 }
 
 // EncodeLineageIntent serialises a LineageIntent for the event queue.
@@ -282,6 +290,30 @@ func (e *Engine) planEdgeAttached(evt *queue.EventItem) dispatchPlan {
 	return sendPlan(string(b))
 }
 
+// learnReviewScope handshakes, before a batch holding a "review" delete is
+// planned, when this process has not yet heard whether the server accepts
+// that scope. A failure leaves such events deferred for a later batch.
+func (e *Engine) learnReviewScope(ctx context.Context, events []*queue.EventItem) {
+	if e.c == nil {
+		return
+	}
+	if _, known := e.c.ReviewScopeSupport(); known {
+		return
+	}
+	for _, evt := range events {
+		var in DeleteIntent
+		if evt.EventType != EventNodeDeleted || json.Unmarshal([]byte(evt.PayloadJSON), &in) != nil || in.Scope != DeleteScopeReview {
+			continue
+		}
+		hctx, done := e.uploadContext(ctx, reachabilityProbeTimeout)
+		defer done()
+		if _, err := e.c.Handshake(hctx, ""); err != nil {
+			slog.Debug("engine: handshake before a review delete failed", "err", err)
+		}
+		return
+	}
+}
+
 // planNodeDeleted plans a delete event and, once it is decided, records that
 // the item is gone from the phone. A deferred or retried event records nothing,
 // so of several copies deleted together exactly the last one is sent.
@@ -354,7 +386,20 @@ func (e *Engine) decideNodeDeleted(evt *queue.EventItem) (dispatchPlan, string) 
 	if shared {
 		return planf(actionSkip, "delete not sent: another item on this phone still uses the server copy of %q", in.LocalID), m.localID
 	}
-	b, err := json.Marshal(nodeDeletedPayload{NodeUUID: m.nodeUUID, Scope: in.Scope})
+	scope := in.Scope
+	if scope == DeleteScopeReview && e.c != nil {
+		// The shell may be following a setting it remembered from another
+		// or a newer server. One without the scope would reject the event,
+		// and no scope could trash the file there, so it is kept.
+		supported, known := e.c.ReviewScopeSupport()
+		if !known {
+			return planf(actionDefer, "waiting for a handshake to send the delete of %q for review", in.LocalID), m.localID
+		}
+		if !supported {
+			scope = DeleteScopeHere
+		}
+	}
+	b, err := json.Marshal(nodeDeletedPayload{NodeUUID: m.nodeUUID, Scope: scope})
 	if err != nil {
 		return planf(actionFail, "encode delete event: %v", err), m.localID
 	}

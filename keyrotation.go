@@ -93,9 +93,9 @@ func (e *Engine) RepairDeadlineUnix() (int64, error) {
 	return e.client.RepairDeadlineUnix(), nil
 }
 
-// DeleteDefault returns the pairing's default for a delete event without a
-// scope, from the latest handshake: "ignore", "trash" or "ask", or "" while
-// unknown (no handshake yet, or a server without the handshake field).
+// DeleteDefault returns what the pairing does with a device delete, from the
+// latest handshake: "ignore", "trash", "ask" or "hide_and_review", or "" while
+// unknown (no handshake yet, or a server without the handshake fields).
 func (e *Engine) DeleteDefault() (string, error) {
 	if err := e.requireOpen(); err != nil {
 		return "", err

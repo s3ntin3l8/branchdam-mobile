@@ -955,6 +955,12 @@ func TestHandshakeRecordsDeleteDefault(t *testing.T) {
 		{`{"ok":true,"deleteDefault":"trash"}`, "trash"},
 		{`{"ok":true,"deleteDefault":"ignore"}`, "ignore"},
 		{`{"ok":true,"deleteDefault":"bogus"}`, ""}, // unknown value: treated as unknown
+		{`{"ok":true,"deleteDefault":"ignore","deleteAction":"ignore"}`, "ignore"},
+		{`{"ok":true,"deleteDefault":"trash","deleteAction":"trash"}`, "trash"},
+		{`{"ok":true,"deleteDefault":"ask","deleteAction":"ask"}`, "ask"},
+		{`{"ok":true,"deleteDefault":"ask","deleteAction":"hide_and_review"}`, "hide_and_review"},
+		{`{"ok":true,"deleteDefault":"trash","deleteAction":"bogus"}`, "trash"},
+		{`{"ok":true,"deleteDefault":"hide_and_review"}`, ""}, // only deleteAction carries it
 		{`{"ok":true,"deleteDefault":"ask"}`, "ask"},
 		{`{"ok":true}`, ""}, // an older server: unknown again
 	} {

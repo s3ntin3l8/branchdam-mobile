@@ -655,7 +655,9 @@ func (e *Engine) EnqueueDeleteEvent(localID string) (string, error) {
 
 // EnqueueDeleteEventWithScope is EnqueueDeleteEvent with a scope: "here"
 // (the server keeps the node), "everywhere" (it trashes the node even when
-// another device uploaded it) or "" (the pairing's deleteDefault applies).
+// another device uploaded it), "review" (it hides the node from Immich and
+// lists it for review; sent as "here" to a server without that scope) or ""
+// (the pairing's setting applies).
 // Any other scope is INVALID_INPUT.
 func (e *Engine) EnqueueDeleteEventWithScope(localID, scope string) (string, error) {
 	if err := e.requireOpen(); err != nil {
@@ -665,7 +667,7 @@ func (e *Engine) EnqueueDeleteEventWithScope(localID, scope string) (string, err
 		return "", newError(CodeInvalidInput, "LocalID is required")
 	}
 	if !engine.ValidDeleteScope(scope) {
-		return "", newError(CodeInvalidInput, "scope must be \"here\", \"everywhere\" or empty")
+		return "", newError(CodeInvalidInput, "scope must be \"here\", \"everywhere\", \"review\" or empty")
 	}
 	payload, err := engine.EncodeDeleteIntent(engine.DeleteIntent{LocalID: localID, Scope: scope})
 	if err != nil {

@@ -431,6 +431,34 @@ class TrashSyncObserverTest {
     }
 
     @Test
+    fun testHideAndReviewSendsReviewWithoutAsking() {
+        val item = trashed(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 1)
+        val pending = PendingServerTrashStore(prefs)
+        val sent = mutableListOf<Pair<String, String>>()
+
+        assertEquals(1, runPass("hide_and_review", listOf(item), pending, sent))
+
+        assertEquals(listOf(item.contentUri to "review"), sent)
+        assertTrue(pending.items().isEmpty())
+    }
+
+    @Test
+    fun testHideAndReviewSendsNothingForAnOffload() {
+        val item = trashed(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 1)
+
+        val count = TrashSyncObserver.processNewlyTrashed(
+            items = listOf(item),
+            processed = ProcessedTrashStore(prefs),
+            isOffloaded = { true },
+            deleteDefault = "hide_and_review",
+            pending = PendingServerTrashStore(prefs),
+            enqueueDelete = { _, _ -> error("must not enqueue") },
+        )
+
+        assertEquals(0, count)
+    }
+
+    @Test
     fun testUnknownDeleteDefaultKeepsTodaysBehaviourWithNoScope() {
         val item = trashed(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 1)
         val pending = PendingServerTrashStore(prefs)
@@ -557,6 +585,8 @@ class TrashSyncObserverTest {
         assertEquals("ask", TrashSyncObserver.rememberDeleteDefault(prefs, ""))
         assertEquals("trash", TrashSyncObserver.rememberDeleteDefault(prefs, "trash"))
         assertEquals("trash", TrashSyncObserver.rememberDeleteDefault(prefs, "bogus"))
+        assertEquals("hide_and_review", TrashSyncObserver.rememberDeleteDefault(prefs, "hide_and_review"))
+        assertEquals("hide_and_review", TrashSyncObserver.rememberDeleteDefault(prefs, ""))
     }
 
     @Test

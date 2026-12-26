@@ -340,22 +340,45 @@ func (c *Client) adoptRotation(ctx context.Context, req HandshakeRequest, usedKe
 	return &confirm
 }
 
-// DeleteDefault reports the pairing's deleteDefault from the latest
-// handshake of this process: "ignore", "trash" or "ask", or "" while unknown
-// (no handshake yet, or a server that does not send it or sends a value this
-// client does not know).
-func (c *Client) DeleteDefault() string {
-	v, _ := c.deleteDefault.Load().(string)
-	return v
+// deleteSetting is what the latest handshake said about device deletes.
+type deleteSetting struct {
+	// action is the effective setting, "" when unknown.
+	action string
+	// reviewScope is true when the server sent deleteAction, so it accepts
+	// the "review" delete scope.
+	reviewScope bool
 }
 
-func (c *Client) recordDeleteDefault(v string) {
-	switch v {
-	case "ignore", "trash", "ask":
+// DeleteDefault reports what the pairing does with a device delete, from the
+// latest handshake of this process: "ignore", "trash", "ask" or
+// "hide_and_review" (deleteAction, else deleteDefault), or "" while unknown
+// (no handshake yet, or a server that sends neither or only values this
+// client does not know).
+func (c *Client) DeleteDefault() string {
+	v, _ := c.deleteSetting.Load().(deleteSetting)
+	return v.action
+}
+
+// ReviewScopeSupport reports whether the server of the latest handshake
+// accepts the "review" delete scope; known is false before any handshake of
+// this process.
+func (c *Client) ReviewScopeSupport() (supported, known bool) {
+	v, known := c.deleteSetting.Load().(deleteSetting)
+	return v.reviewScope, known
+}
+
+func (c *Client) recordDeleteAction(action, legacy string) {
+	v := deleteSetting{reviewScope: action != ""}
+	switch action {
+	case "ignore", "trash", "ask", "hide_and_review":
+		v.action = action
 	default:
-		v = ""
+		switch legacy {
+		case "ignore", "trash", "ask":
+			v.action = legacy
+		}
 	}
-	c.deleteDefault.Store(v)
+	c.deleteSetting.Store(v)
 }
 
 // PendingRemovals reports how many removals the server holds for this device
