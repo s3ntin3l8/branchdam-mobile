@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -91,6 +92,15 @@ func (p *identityPhone) backUp(e *Engine, localID string) {
 	}
 }
 
+// wantRefresh checks which nodes the server-state refresh would ask about.
+func (p *identityPhone) wantRefresh(want ...string) {
+	p.t.Helper()
+	got, err := p.q.ListNodesForServerRefresh(10)
+	if err != nil || !slices.Equal(got, want) {
+		p.t.Fatalf("nodes to refresh = %v, %v; want %v", got, err, want)
+	}
+}
+
 // wantStatus checks both status reads; "" means not uploaded.
 func wantStatus(t *testing.T, e *Engine, localID, want string) {
 	t.Helper()
@@ -154,6 +164,7 @@ func TestSameServerID_NothingIsOfferedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantStatus(t, em, "media/1", "COMPLETED")
+	p.wantRefresh("node-a")
 	if item := p.enqueue(em, "media/1"); item.Status != queue.UploadCompleted {
 		t.Fatalf("item = %s, want COMPLETED", item.Status)
 	}
@@ -168,6 +179,8 @@ func TestNoServerID_Unchanged(t *testing.T) {
 		// The same pairing: an older server, then that server upgraded.
 		e := p.connect(next, "key-a")
 		wantStatus(t, e, "media/1", "COMPLETED")
+		// Covers a row without a stored server id, then an adopted one.
+		p.wantRefresh("node-a")
 		if item := p.enqueue(e, "media/1"); item.Status != queue.UploadCompleted {
 			t.Fatalf("item = %s, want COMPLETED", item.Status)
 		}
