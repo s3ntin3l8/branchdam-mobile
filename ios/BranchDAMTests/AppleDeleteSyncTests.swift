@@ -138,11 +138,16 @@ final class AppleDeleteSyncTests: XCTestCase {
         for value in ["trash", "hide_and_review"] {
             engine.events = []
             engine.restoreEvents = []
+            engine.restoreCalls = []
             engine.defaultValue = value
             XCTAssertTrue(remove(["A"]))
 
             restore(present: ["A"])
+            let firstPassCalls = engine.restoreCalls
+            XCTAssertFalse(firstPassCalls.isEmpty)
             restore(present: ["A"])
+            // The id is forgotten, so the engine is not asked again.
+            XCTAssertEqual(engine.restoreCalls, firstPassCalls)
 
             XCTAssertEqual(engine.restoreEvents, ["A"])
             XCTAssertEqual(cursor.removedAssetIDs, [])
