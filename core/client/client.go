@@ -59,6 +59,20 @@ type Client struct {
 	// ingestTarget is the latest handshake's ingestTarget (*IngestTarget),
 	// nil when unknown.
 	ingestTarget atomic.Pointer[IngestTarget]
+	// serverObserver is told each handshake's serverId (SetServerObserver).
+	serverObserver func(serverID, apiKey string)
+}
+
+// CurrentKey is the API key requests are signed with now.
+func (c *Client) CurrentKey() string {
+	return c.currentKey()
+}
+
+// SetServerObserver installs f, called after every successful handshake with
+// the server's id ("" from a server without one) and the API key the request
+// was signed with. Install it before the client is used.
+func (c *Client) SetServerObserver(f func(serverID, apiKey string)) {
+	c.serverObserver = f
 }
 
 func New(cfg Config) *Client {

@@ -11,6 +11,9 @@ type HandshakeRequest struct {
 type HandshakeResponse struct {
 	OK            bool   `json:"ok"`
 	ServerVersion string `json:"serverVersion"`
+	// ServerID identifies the server's database, whatever URL reaches it
+	// ("" from a server without the field).
+	ServerID string `json:"serverId"`
 	// APIVersion is the server's agent contract version (0: a server that
 	// predates it).
 	APIVersion int `json:"apiVersion"`

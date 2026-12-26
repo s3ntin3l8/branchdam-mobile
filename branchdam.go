@@ -1554,7 +1554,13 @@ func NewEngine(opts EngineOptions) (*Engine, error) {
 	})
 
 	// Rotated API keys go to the shell's secure storage (keyrotation.go).
-	httpClient.SetKeyStore(storeRotatedKey)
+	// A stored key is the same pairing, not a re-pair (queue.NoteServer).
+	httpClient.SetKeyStore(func(ctx context.Context, apiKey string) error {
+		if err := q.AcceptPairingKey(apiKey); err != nil {
+			slog.Warn("branchdam: recording the rotated key failed", "err", err)
+		}
+		return storeRotatedKey(ctx, apiKey)
+	})
 
 	eng := engine.New(q, httpClient)
 

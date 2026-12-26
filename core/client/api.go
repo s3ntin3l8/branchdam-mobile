@@ -33,6 +33,11 @@ func (c *Client) Handshake(ctx context.Context, lastProcessedEventUUID string) (
 		return nil, wrapCallError("handshake failed", err)
 	}
 	c.markHandshake()
+	// Before any key rotation below. A request signed with a key that has
+	// since been replaced says nothing about the pairing.
+	if c.serverObserver != nil && usedKey == c.CurrentKey() {
+		c.serverObserver(resp.ServerID, usedKey)
+	}
 	c.recordMinClientVersion(resp.MinClientVersion)
 	c.recordDeleteDefault(resp.DeleteDefault)
 	c.recordPendingRemovals(resp.PendingRemovalsCount)
