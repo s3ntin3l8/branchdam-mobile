@@ -258,6 +258,33 @@ final class AppleDeleteSyncTests: XCTestCase {
         XCTAssertEqual(engine.recorded, [[1: "declined", 2: "declined", 3: "declined", 4: "declined"]])
     }
 
+    /// Recording also sends the answers, so it must not hold the lock.
+    func testPendingItemsRecordsOutsideTheDeletionLock() {
+        engine.removals = [PendingRemoval(id: 1, localId: "gone", fileName: "g.jpg")]
+        var lockWasFree = false
+        engine.onRecord = {
+            lockWasFree = AppleSafeSpaceManager.deletionLock.try()
+            if lockWasFree { AppleSafeSpaceManager.deletionLock.unlock() }
+        }
+        _ = removals(present: []).pendingItems()
+        XCTAssertEqual(engine.recorded, [[1: "not_found"]])
+        XCTAssertTrue(lockWasFree)
+    }
+
+    func testDownloadedCopyIsNotReportedUnderAFixedDeleteSetting() {
+        engine.statuses = ["A": "COMPLETED"]
+        engine.downloaded = ["A"]
+        for setting in ["trash", "ignore", "hide_and_review"] {
+            engine.defaultValue = setting
+            XCTAssertTrue(remove(["A"]))
+        }
+        XCTAssertEqual(engine.events, [])
+
+        engine.downloadedCheckFails = true
+        XCTAssertFalse(remove(["A"]), "An unreadable answer is retried")
+        XCTAssertEqual(engine.events, [])
+    }
+
     func testLimitedAccessDoesNotAnswerForUnseenPhotos() {
         engine.removals = [
             PendingRemoval(id: 1, localId: "unseen", fileName: "u.jpg"),
@@ -347,6 +374,7 @@ final class FakeDeleteSyncEngine: DeleteSyncEngine, @unchecked Sendable {
     var removedByServer = Set<String>()
     var enqueueFails = false
     var recordFails = false
+    var onRecord: (() -> Void)?
     var info = [String: LocalMediaInfo]()
     var removals = [PendingRemoval]()
     var events = [Event]()
@@ -381,6 +409,7 @@ final class FakeDeleteSyncEngine: DeleteSyncEngine, @unchecked Sendable {
     func localMediaInfo(localID: String) -> LocalMediaInfo? { info[localID] }
     func pendingRemovals() -> [PendingRemoval]? { removals }
     func recordRemovalResults(_ results: [Int64: String]) -> Bool {
+        onRecord?()
         guard !recordFails else { return false }
         recorded.append(results)
         return true

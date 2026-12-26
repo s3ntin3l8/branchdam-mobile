@@ -60,17 +60,18 @@ public struct AppleServerRemovals: Sendable {
     public func pendingItems() -> [ServerRemovalItem] {
         // Not while `apply` is between its delete and its answer: the asset
         // would read as gone and be answered `not_found`.
-        AppleSafeSpaceManager.deletionLock.withLock {
+        let (items, results) = AppleSafeSpaceManager.deletionLock.withLock {
+            () -> ([ServerRemovalItem], [Int64: String]) in
             let status = authorization()
             guard status == .authorized || status == .limited,
-                  let all = engine.pendingRemovals(), !all.isEmpty else { return [] }
+                  let all = engine.pendingRemovals(), !all.isEmpty else { return ([], [:]) }
             let groups = Dictionary(grouping: all) { AssetResourcePlan.parentAssetID(of: $0.localId) }
             let present = Set(presentAssetIDs(Array(groups.keys)))
             // Still there: the delete never happened, or it was undone.
             deletes.remove(Array(present))
+            var results = [Int64: String]()
             if status == .authorized {
                 let deleted = deletes.assetIDs()
-                var results = [Int64: String]()
                 for (assetID, entries) in groups {
                     let result: String
                     if !present.contains(assetID) {
@@ -82,12 +83,9 @@ public struct AppleServerRemovals: Sendable {
                     }
                     for entry in entries { results[entry.id] = result }
                 }
-                if !results.isEmpty {
-                    _ = engine.recordRemovalResults(results)
-                }
             }
             var offered = Set<String>()
-            return all.compactMap { removal in
+            let items: [ServerRemovalItem] = all.compactMap { removal in
                 // One item per asset, from the entry naming the asset itself.
                 guard present.contains(removal.localId), let entries = groups[removal.localId],
                       offered.insert(removal.localId).inserted else { return nil }
@@ -95,7 +93,15 @@ public struct AppleServerRemovals: Sendable {
                     assetID: removal.localId, fileName: removal.fileName, removalIDs: entries.map(\.id)
                 )
             }
+            return (items, results)
         }
+        // Outside the lock: recording also sends the answers, which can hang
+        // for the network timeout. These assets are gone or never offered, so
+        // `apply` cannot answer them differently meanwhile.
+        if !results.isEmpty {
+            _ = engine.recordRemovalResults(results)
+        }
+        return items
     }
 
     /**

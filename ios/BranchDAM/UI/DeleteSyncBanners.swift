@@ -21,7 +21,9 @@ struct DeleteSyncBanners: View {
                 banner("\(viewModel.pendingTrash.count) photos deleted on phone. Also trash on server?") {
                     Button("Review") { reviewingTrash = true }
                     Button("Keep on server") { answerAll(alsoOnServer: false) }
+                        .disabled(viewModel.isAnswering)
                     Button("Trash on server") { answerAll(alsoOnServer: true) }
+                        .disabled(viewModel.isAnswering)
                 }
             }
             if !viewModel.removals.isEmpty {

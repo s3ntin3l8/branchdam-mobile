@@ -96,7 +96,7 @@ jobs:
       - name: Build branchdam.aar
         # EngineHolder.kt and friends bind against the gomobile-generated
         # Branchdam class in this AAR; without it, compileReleaseKotlin fails
-        # with "Unresolved reference 'Branchdam'". This job never built it —
+        # with "Unresolved reference 'Branchdam'". This job used to not build it —
         # see #104. Uses the same script as mobile-bind.yml's Android job so
         # the gomobile invocation isn't duplicated; built here rather than
         # downloaded from that workflow's artifact because mobile-bind.yml
@@ -159,7 +159,8 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p dist
-          VER="${VERSION:-0.0.0}"
+          # Same fallback as APP_VERSION_NAME above.
+          VER="${VERSION:-0.2.0}"
 
           APK_PATH=$(find android/app/build/outputs/apk/release -name "*-release.apk" 2>/dev/null | head -n 1)
           if [ -z "$APK_PATH" ]; then
