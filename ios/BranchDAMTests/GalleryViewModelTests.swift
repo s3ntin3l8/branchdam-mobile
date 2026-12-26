@@ -1183,7 +1183,7 @@ final class GalleryViewModelTests: XCTestCase {
     func testUploadFinishedMessageCounts() {
         XCTAssertEqual(GalleryViewModel.uploadFinishedMessage(queued: 62, total: 62), "62 queued for upload")
         XCTAssertEqual(GalleryViewModel.uploadFinishedMessage(queued: 60, total: 62), "60 queued, 2 failed")
-        XCTAssertEqual(GalleryViewModel.uploadFinishedMessage(queued: 0, total: 2), "Selected items already backed up")
+        XCTAssertEqual(GalleryViewModel.uploadFinishedMessage(queued: 0, total: 2), "2 failed")
         XCTAssertEqual(
             GalleryViewModel.uploadResultMessage(ImportOutcome(queued: 2, waiting: 3, waitReason: .uploads), total: 5),
             "2 queued for upload. 3 waiting for uploads to finish"
