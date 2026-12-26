@@ -497,6 +497,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         } else if !persisted.isEmpty {
             let pendingCount = max(notifier.getPendingAssets().count, persisted.count)
             notifier.postImportNotification(count: pendingCount)
+            AppleCameraRollImportNotifier.postPendingImportsChanged()
         }
 
         // E.6: Lineage pipeline runs for BOTH auto-import and

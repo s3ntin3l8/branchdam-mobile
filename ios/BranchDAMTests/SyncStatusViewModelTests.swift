@@ -183,4 +183,107 @@ final class SyncStatusViewModelTests: XCTestCase {
         vm.refresh()
         XCTAssertEqual(vm.lastSyncTime, Date(timeIntervalSince1970: 1_000))
     }
+
+    // MARK: - Pending imports
+
+    @MainActor
+    private func makeImportViewModel(
+        engine: FakePendingImportEngine,
+        autoImport: Bool = false,
+        notificationsDenied: Bool = false
+    ) -> SyncStatusViewModel {
+        let suiteName = "SyncStatusViewModelTests.imports.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suiteName) }
+        defaults.set(autoImport, forKey: BranchDamKeys.autoImportCameraRoll.rawValue)
+        return SyncStatusViewModel(
+            defaults: defaults,
+            importer: AppleCameraRollImportNotifier(engine: engine, stager: FakeAssetStager(), afterImport: { _, _ in }),
+            notificationsDenied: { notificationsDenied }
+        )
+    }
+
+    private func stage(_ id: String, in engine: FakePendingImportEngine) {
+        _ = engine.stagePendingImport(PendingImportItem(localId: id, filename: "a.heic", capturedAtUnix: 1, createdAtUnix: 0))
+    }
+
+    @MainActor
+    func testPendingImportsAreListed() async {
+        let engine = FakePendingImportEngine()
+        stage("A", in: engine)
+        stage("B", in: engine)
+        let vm = makeImportViewModel(engine: engine)
+
+        await vm.reloadPendingImports()
+
+        XCTAssertEqual(vm.pendingImports.map(\.localId), ["A", "B"])
+    }
+
+    @MainActor
+    func testAutoImportHidesPendingImportsAndTheHint() async {
+        let engine = FakePendingImportEngine()
+        stage("A", in: engine)
+        let vm = makeImportViewModel(engine: engine, autoImport: true, notificationsDenied: true)
+
+        await vm.reloadPendingImports()
+
+        XCTAssertTrue(vm.pendingImports.isEmpty)
+        XCTAssertFalse(vm.showsNotificationsDeniedHint)
+    }
+
+    @MainActor
+    func testDeniedNotificationsShowTheHint() async {
+        let denied = makeImportViewModel(engine: FakePendingImportEngine(), notificationsDenied: true)
+        let allowed = makeImportViewModel(engine: FakePendingImportEngine())
+
+        await denied.reloadPendingImports()
+        await allowed.reloadPendingImports()
+
+        XCTAssertTrue(denied.showsNotificationsDeniedHint)
+        XCTAssertFalse(allowed.showsNotificationsDeniedHint)
+    }
+
+    @MainActor
+    func testUnreadableListKeepsTheShownImports() async {
+        let engine = FakePendingImportEngine()
+        stage("A", in: engine)
+        let vm = makeImportViewModel(engine: engine)
+        await vm.reloadPendingImports()
+
+        engine.failListing = true
+        await vm.reloadPendingImports()
+
+        XCTAssertEqual(vm.pendingImports.map(\.localId), ["A"])
+    }
+
+    @MainActor
+    func testImportQueuesOnlyTheShownAssets() async {
+        let engine = FakePendingImportEngine()
+        stage("A", in: engine)
+        let vm = makeImportViewModel(engine: engine)
+        await vm.reloadPendingImports()
+        stage("B", in: engine) // arrives after the card was drawn
+
+        await vm.applyImportAction(.importNow)
+
+        XCTAssertEqual(engine.enqueued.map(\.localID), ["A"])
+        XCTAssertEqual(vm.pendingImports.map(\.localId), ["B"])
+        XCTAssertFalse(vm.isApplyingImportAction)
+    }
+
+    @MainActor
+    func testSkipSuppressesOnlyTheShownAssets() async {
+        let engine = FakePendingImportEngine()
+        stage("A", in: engine)
+        let vm = makeImportViewModel(engine: engine)
+        await vm.reloadPendingImports()
+        stage("B", in: engine)
+
+        await vm.applyImportAction(.skip)
+
+        XCTAssertTrue(engine.isImportSuppressed(localID: "A"))
+        XCTAssertFalse(engine.isImportSuppressed(localID: "B"))
+        XCTAssertTrue(engine.enqueued.isEmpty)
+        XCTAssertEqual(vm.pendingImports.map(\.localId), ["B"])
+    }
 }

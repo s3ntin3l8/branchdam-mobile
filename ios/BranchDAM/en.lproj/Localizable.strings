@@ -380,6 +380,11 @@
 /* Sync tab: the app is older than the server's minClientVersion (SyncStatusView) */
 "Update required: server needs v%@" = "Update required: server needs v%@";
 
+/* Sync tab: photos waiting for an import decision (SyncStatusView) */
+/* "%lld photos and videos are waiting to be imported" has plural forms: Localizable.stringsdict */
+"Notifications are off" = "Notifications are off";
+"You won't be told about new photos. Photos waiting for your decision are listed on this screen." = "You won't be told about new photos. Photos waiting for your decision are listed on this screen.";
+
 /* Not-paired prompts (SyncStatusView, AuditTriageView, SafeSpaceView) and pairing result (PairingResult) */
 "Pair this device" = "Pair this device";
 "This device isn't paired with a branchDAM server yet. Pair it in Settings by scanning the server's QR code to start syncing." = "This device isn't paired with a branchDAM server yet. Pair it in Settings by scanning the server's QR code to start syncing.";

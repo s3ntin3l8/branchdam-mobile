@@ -209,6 +209,11 @@ public struct PhotoKitAssetStager: AssetStager {
     }
 }
 
+extension Notification.Name {
+    /// The assets awaiting an import decision may have changed.
+    static let branchdamPendingImportsChanged = Notification.Name("com.branchdam.mobile.pendingImportsChanged")
+}
+
 /// The camera-roll import flow: the "New Photos Detected" notification
 /// and its actions, and the import of pending assets.
 ///
@@ -379,6 +384,17 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
         engine.listPendingImports() ?? []
     }
 
+    /// Like [getPendingAssets], but nil when they can't be read.
+    public func listPendingAssets() -> [PendingImportItem]? {
+        engine.listPendingImports()
+    }
+
+    public static func postPendingImportsChanged() {
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .branchdamPendingImportsChanged, object: nil)
+        }
+    }
+
     // MARK: - Notification
 
     public func registerNotificationCategories() {
@@ -430,8 +446,9 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
 
     // MARK: - Actions
 
-    /// Applies a notification action to the pending assets staged at or
-    /// before [stagedBeforeUnix], on a background queue:
+    /// Applies an import action to the pending assets staged at or
+    /// before [stagedBeforeUnix], on a background queue. [shownIDs], the
+    /// rows an in-app action was tapped on, limits it to those.
     ///
     /// - Import now / Later: stage each asset to a file, queue it for
     ///   upload, and forget its pending row once queued (an asset whose
@@ -443,6 +460,7 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
     public func handleAction(
         _ action: Action,
         stagedBeforeUnix: Int64 = .max,
+        shownIDs: Set<String>? = nil,
         completion: (@Sendable (Bool) -> Void)? = nil
     ) {
         queue.async {
@@ -450,16 +468,20 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
                 completion?(false)
                 return
             }
-            let targets = pending.filter { $0.createdAtUnix <= stagedBeforeUnix }
+            let targets = pending.filter {
+                $0.createdAtUnix <= stagedBeforeUnix && shownIDs?.contains($0.localId) != false
+            }
             switch action {
             case .skip:
                 for item in targets {
                     self.engine.suppressPendingImport(localID: item.localId)
                 }
+                Self.postPendingImportsChanged()
                 completion?(true)
             case .importNow, .later:
                 self.importItems(targets) { queued in
                     self.afterImport(action, queued)
+                    Self.postPendingImportsChanged()
                     completion?(true)
                 }
             }

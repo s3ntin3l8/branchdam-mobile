@@ -104,6 +104,8 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
   `BranchDamKeys.otgImportSession`; a session still there when the manager is created is shown as "Import
   interrupted". `AppleOtgStaging.sweep` skips the session directory being copied into (a staged file keeps the card's
   old mtime, so before its row exists it would look orphaned).
+- **Pending imports** are also listed on the Sync tab while auto-import is off (`SyncStatusView`), with Import and Skip
+  applied only to the rows shown (`handleAction(_:shownIDs:)`), plus a hint when notifications are denied.
 - **Camera-roll observation** advances its persisted position (PhotoKit change token, else a creation-date cursor)
   only after new assets are staged in the core's `pending_import` table and deletions are recorded. An edit that cannot be
   recorded does not hold it back: its asset ID is persisted first (`BranchDamKeys.cameraRollUpdateRetries`), retried on
