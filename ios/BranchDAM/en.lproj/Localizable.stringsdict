@@ -13,9 +13,26 @@
 
   Used by: AppleCameraRollImportNotifier (import confirmation notification),
   ServerGalleryView (summary), SyncStatusView (edit retries),
-  AppleOtgOtherFiles (card import notice), DeleteSyncBanners.
+  AppleOtgOtherFiles (card import notice), DeleteSyncBanners,
+  QrPairingView (failed server events).
 -->
 <dict>
+	<key>%lld events from this device failed on the server</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@events@ from this device failed on the server</string>
+		<key>events</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld event</string>
+			<key>other</key>
+			<string>%lld events</string>
+		</dict>
+	</dict>
 	<key>%lld assets • %@ stored on server</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>

@@ -876,6 +876,26 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         #endif
     }
 
+    /// How many events this device posted that the server marked permanently
+    /// FAILED (`bindingFailedEventsCount`), 0 while unknown, or nil when the
+    /// engine is not open. The engine learns it on a handshake.
+    public func failedEventsCount() -> Int64? {
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        guard isInitialized else { return nil }
+        var count: Int64? = nil
+        queryQueue.sync {
+            do {
+                count = try Self.callBindingValue(Int64(0)) { BranchdamBindingFailedEventsCount($0, $1) }
+            } catch {
+                NSLog("failedEventsCount failed: %@", String(describing: error))
+            }
+        }
+        return count
+        #else
+        return isInitialized ? 0 : nil
+        #endif
+    }
+
     /// The server's free space and the full-disk upload pause from the
     /// engine (`bindingServerStorage`); `.unknown` when the engine is not
     /// open or the call fails.
@@ -1127,6 +1147,10 @@ public class BranchDamCoreBridge: @unchecked Sendable {
 
     public func repairDeadlineUnixAsync() async -> Int64? {
         await offMainActor { self.repairDeadlineUnix() }
+    }
+
+    public func failedEventsCountAsync() async -> Int64? {
+        await offMainActor { self.failedEventsCount() }
     }
 
     public func resetFailedUploadsAsync() async -> Int64? {
