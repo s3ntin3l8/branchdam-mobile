@@ -159,7 +159,7 @@ public class BackgroundSyncManager: @unchecked Sendable {
         _ = AppleOtgStaging.sweepAfterSync()
         PhotoKitObserver.sweepUploadedCopies(statuses: BranchDamCoreBridge.shared.loadAllMediaStatuses())
         // The batch may have handshaken and stored new server removals.
-        AppleTrashSyncObserver.rememberDeleteDefault(BranchDamCoreBridge.shared.deleteDefault())
+        AppleTrashSyncObserver.rememberDeleteDefault(BranchDamCoreBridge.shared.deleteAction())
         NotificationCenter.default.post(name: .branchdamDeleteSyncChanged, object: nil)
     }
 

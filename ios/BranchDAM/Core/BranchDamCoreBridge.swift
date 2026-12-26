@@ -442,23 +442,21 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         #endif
     }
 
-    /// Tells the engine a deleted item is back in the library. False means
-    /// nothing was recorded, so the caller tries again.
-    public func markMediaRestored(localID: String) -> Bool {
+    /// Tells the engine a deleted item is back in the library
+    /// (`bindingEnqueueRestoreEvent`). See `DeleteSyncEngine`.
+    public func enqueueRestoreEvent(localID: String) -> String? {
         #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
-        guard isInitialized else { return false }
-        var success = false
-        queryQueue.sync {
+        guard isInitialized else { return nil }
+        return onQueryQueue {
             do {
-                try Self.callBinding { BranchdamBindingMarkMediaRestored(localID, $0) }
-                success = true
+                return try Self.callBindingString { BranchdamBindingEnqueueRestoreEvent(localID, $0) }
             } catch {
-                NSLog("markMediaRestored failed: %@", String(describing: error))
+                NSLog("enqueueRestoreEvent failed: %@", String(describing: error))
+                return nil
             }
         }
-        return success
         #else
-        return true
+        return ""
         #endif
     }
 
@@ -758,18 +756,18 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     /// The pairing's default for a delete made outside the app, from the
-    /// latest handshake (`bindingDeleteDefault`): "ignore", "trash" or "ask";
-    /// "" when unknown (no handshake yet, an older server, engine not open).
+    /// latest handshake (`bindingDeleteAction`): "ignore", "trash", "ask" or
+    /// "hide_and_review"; "" when unknown (no handshake yet, an older server, engine not open).
     /// Replaces `trashOnDeviceDeletion`, which the core no longer exposes.
-    public func deleteDefault() -> String {
+    public func deleteAction() -> String {
         #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return "" }
         var value = ""
         queryQueue.sync {
             do {
-                value = try Self.callBindingString { BranchdamBindingDeleteDefault($0) }
+                value = try Self.callBindingString { BranchdamBindingDeleteAction($0) }
             } catch {
-                NSLog("deleteDefault failed: %@", String(describing: error))
+                NSLog("deleteAction failed: %@", String(describing: error))
             }
         }
         return value
@@ -1100,8 +1098,8 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         await offMainActor { self.getServerStates() }
     }
 
-    public func deleteDefaultAsync() async -> String {
-        await offMainActor { self.deleteDefault() }
+    public func deleteActionAsync() async -> String {
+        await offMainActor { self.deleteAction() }
     }
 
     public func requestReuploadAsync(localIDs: [String]) async {

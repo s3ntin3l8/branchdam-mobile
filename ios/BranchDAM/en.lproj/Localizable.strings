@@ -337,6 +337,7 @@
 "moved to server trash" = "moved to server trash";
 "ignored on server" = "ignored on server";
 "ask each time" = "ask each time";
+"Hidden from Immich, kept in the archive until you review it." = "Hidden from Immich, kept in the archive until you review it.";
 "Change this on the server's Companion page." = "Change this on the server's Companion page.";
 "The server rotated the API key of this device but cannot deliver the new key. Pair again with a new QR code before then, or syncing stops." = "The server rotated the API key of this device but cannot deliver the new key. Pair again with a new QR code before then, or syncing stops.";
 

@@ -30,13 +30,14 @@ final class AppleDeleteSyncTests: XCTestCase {
         super.tearDown()
     }
 
-    private func remove(_ ids: [String]) -> Bool {
+    private func remove(_ ids: [String], access: PHAuthorizationStatus = .authorized) -> Bool {
         observer.recordRemovals(ids, engine: engine, pending: pending,
-                                defaults: defaults, serverDeletes: serverDeletes)
+                                defaults: defaults, serverDeletes: serverDeletes, access: access)
     }
 
     func testDeleteDefaultSetsTheScope() {
-        for (value, scope) in [("trash", "everywhere"), ("ignore", "here"), ("", "")] {
+        for (value, scope) in [("trash", "everywhere"), ("ignore", "here"),
+                               ("hide_and_review", "review"), ("", "")] {
             engine.events = []
             defaults.removeObject(forKey: BranchDamKeys.deleteDefaultLast.rawValue)
             engine.defaultValue = value
@@ -127,9 +128,90 @@ final class AppleDeleteSyncTests: XCTestCase {
     func testRestoredPhotoNeedsNoAnswer() {
         pending.add(PendingServerTrash(assetID: "A", localIDs: ["A"]))
         cursor.addRemovedAssets(["A"])
-        observer.recordRestorations(statuses: [:], present: { $0 }, markRestored: { _ in true },
-                                    pending: pending, serverDeletes: serverDeletes)
+        restore(present: ["A"])
         XCTAssertEqual(pending.items(), [])
+    }
+
+    // MARK: - Restores
+
+    func testDeleteThenRecoverSendsOneRestore() {
+        for value in ["trash", "hide_and_review"] {
+            engine.events = []
+            engine.restoreEvents = []
+            engine.restoreCalls = []
+            engine.defaultValue = value
+            XCTAssertTrue(remove(["A"]))
+
+            restore(present: ["A"])
+            let firstPassCalls = engine.restoreCalls
+            XCTAssertFalse(firstPassCalls.isEmpty)
+            restore(present: ["A"])
+            // The id is forgotten, so the engine is not asked again.
+            XCTAssertEqual(engine.restoreCalls, firstPassCalls)
+
+            XCTAssertEqual(engine.restoreEvents, ["A"])
+            XCTAssertEqual(cursor.removedAssetIDs, [])
+        }
+    }
+
+    func testDeleteAndNeverRecoverSendsNoRestore() {
+        engine.defaultValue = "hide_and_review"
+        XCTAssertTrue(remove(["A"]))
+
+        restore(present: [])
+
+        XCTAssertEqual(engine.restoreCalls, [])
+        XCTAssertEqual(cursor.removedAssetIDs, ["A"])
+    }
+
+    func testOffloadSendsNothing() {
+        engine.defaultValue = "hide_and_review"
+        engine.statuses = ["A": "OFFLOADED"]
+        XCTAssertTrue(remove(["A"]))
+
+        restore(present: ["A"])
+
+        XCTAssertEqual(engine.events, [])
+        XCTAssertEqual(engine.restoreCalls, [])
+    }
+
+    func testLimitedAccessSelectionChangeSendsNothing() {
+        for value in ["trash", "ask", "hide_and_review"] {
+            engine.defaultValue = value
+            engine.statuses = ["A": "COMPLETED"]
+
+            // Deselected, then selected again.
+            XCTAssertTrue(remove(["A"], access: .limited))
+            restore(present: ["A"])
+        }
+        XCTAssertEqual(engine.events, [])
+        XCTAssertEqual(engine.restoreCalls, [])
+        XCTAssertEqual(pending.items(), [])
+    }
+
+    func testRemovedIDsSurviveARestart() {
+        engine.defaultValue = "hide_and_review"
+        XCTAssertTrue(remove(["A"]))
+
+        cursor = CameraRollCursorStore(defaults: defaults)
+        observer = PhotoKitObserver(cursor: cursor)
+        restore(present: ["A"])
+
+        XCTAssertEqual(engine.restoreEvents, ["A"])
+    }
+
+    func testRemovedIDsAreForgottenAfterFortyDays() {
+        let day: TimeInterval = 24 * 3600
+        for (age, remembered) in [(39 * day, ["A"]), (41 * day, [])] {
+            CameraRollCursorStore(defaults: defaults, now: { Date().addingTimeInterval(-age) })
+                .addRemovedAssets(["A"])
+            XCTAssertEqual(cursor.removedAssetIDs, remembered)
+        }
+    }
+
+    private func restore(present: [String]) {
+        observer.recordRestorations(statuses: [:], present: { $0.filter(present.contains) },
+                                    engine: engine, pending: pending, serverDeletes: serverDeletes)
     }
 
     // MARK: - Server removals
@@ -252,7 +334,7 @@ final class AppleDeleteSyncTests: XCTestCase {
     }
 }
 
-private final class FakeDeleteSyncEngine: DeleteSyncEngine, @unchecked Sendable {
+final class FakeDeleteSyncEngine: DeleteSyncEngine, @unchecked Sendable {
     struct Event: Equatable {
         let localID: String
         let scope: String
@@ -268,6 +350,9 @@ private final class FakeDeleteSyncEngine: DeleteSyncEngine, @unchecked Sendable 
     var info = [String: LocalMediaInfo]()
     var removals = [PendingRemoval]()
     var events = [Event]()
+    var restoreCalls = [String]()
+    var restoreEvents = [String]()
+    var restoreFails = false
     var recorded = [[Int64: String]]()
 
     func allMediaStatuses() -> [String: String]? { statuses }
@@ -282,7 +367,17 @@ private final class FakeDeleteSyncEngine: DeleteSyncEngine, @unchecked Sendable 
         events.append(Event(localID: localID, scope: scope))
         return "event-\(events.count)"
     }
-    func deleteDefault() -> String { defaultValue }
+    /// Answers like the core: only a delete sent with `everywhere` or
+    /// `review` hid the item, and it is restored once.
+    func enqueueRestoreEvent(localID: String) -> String? {
+        guard !restoreFails else { return nil }
+        restoreCalls.append(localID)
+        let hidden = events.contains { $0.localID == localID && ["everywhere", "review"].contains($0.scope) }
+        guard hidden, !restoreEvents.contains(localID) else { return "" }
+        restoreEvents.append(localID)
+        return "restore-\(restoreEvents.count)"
+    }
+    func deleteAction() -> String { defaultValue }
     func localMediaInfo(localID: String) -> LocalMediaInfo? { info[localID] }
     func pendingRemovals() -> [PendingRemoval]? { removals }
     func recordRemovalResults(_ results: [Int64: String]) -> Bool {

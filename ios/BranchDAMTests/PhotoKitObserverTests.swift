@@ -222,15 +222,15 @@ final class PhotoKitObserverTests: XCTestCase {
         store.addRemovedAssets(["back/L0/001", "gone/L0/002"])
         let version = AssetResourcePlan.editVersionPrefix(assetID: "back/L0/001") + String(repeating: "a", count: 64)
         let statuses = [version: "COMPLETED", "gone/L0/002": "COMPLETED"]
-        var restored = [String]()
+        let engine = FakeDeleteSyncEngine()
 
         PhotoKitObserver(cursor: store).recordRestorations(
             statuses: statuses,
             present: { $0.filter { $0.hasPrefix("back/") } },
-            markRestored: { restored.append($0); return true }
+            engine: engine
         )
 
-        XCTAssertEqual(restored, [
+        XCTAssertEqual(engine.restoreCalls, [
             "back/L0/001", "back/L0/001/pairedVideo", "back/L0/001/alternatePhoto",
             "back/L0/001/edit", version
         ])
@@ -241,14 +241,16 @@ final class PhotoKitObserverTests: XCTestCase {
         let store = makeStore()
         store.addRemovedAssets(["a/L0/001"])
         let observer = PhotoKitObserver(cursor: store)
+        let engine = FakeDeleteSyncEngine()
 
-        observer.recordRestorations(statuses: [:], present: { $0 }, markRestored: { _ in false })
+        engine.restoreFails = true
+        observer.recordRestorations(statuses: [:], present: { $0 }, engine: engine)
         XCTAssertEqual(store.removedAssetIDs, ["a/L0/001"])
-        observer.recordRestorations(statuses: nil, present: { $0 }, markRestored: { _ in
-            XCTFail("Unreadable statuses must wait")
-            return true
-        })
-        observer.recordRestorations(statuses: [:], present: { $0 }, markRestored: { _ in true })
+        engine.restoreFails = false
+        engine.restoreCalls = []
+        observer.recordRestorations(statuses: nil, present: { $0 }, engine: engine)
+        XCTAssertEqual(engine.restoreCalls, [], "Unreadable statuses must wait")
+        observer.recordRestorations(statuses: [:], present: { $0 }, engine: engine)
         XCTAssertEqual(store.removedAssetIDs, [])
     }
 

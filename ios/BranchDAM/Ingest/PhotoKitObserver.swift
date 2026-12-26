@@ -177,7 +177,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         // asks per asset rather than re-staging the whole library.
         queuedStatuses = BranchDamCoreBridge.shared.loadAllMediaStatuses()
         // Kept for a delete made while no handshake has happened yet.
-        AppleTrashSyncObserver.rememberDeleteDefault(BranchDamCoreBridge.shared.deleteDefault())
+        AppleTrashSyncObserver.rememberDeleteDefault(BranchDamCoreBridge.shared.deleteAction())
         // After the new assets, whichever way they are found.
         defer { scheduleUpdateRetries() }
         // Runs before the retries, after this scan's removals are recorded.
@@ -526,14 +526,19 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     /// Records removals from the library: each becomes delete events, or a
     /// question for the user, per the pairing's delete default (see
     /// `AppleTrashSyncObserver.processRemoval`).
+    ///
+    /// With limited access nothing is recorded: an asset the user took out of
+    /// the selection cannot be told apart from a deleted one, so the server
+    /// keeps its copy.
     func recordRemovals(
         _ localIdentifiers: [String],
         engine: DeleteSyncEngine = BranchDamCoreBridge.shared,
         pending: PendingServerTrashStore = .shared,
         defaults: UserDefaults = .standard,
-        serverDeletes: ServerRemovalDeletes = .shared
+        serverDeletes: ServerRemovalDeletes = .shared,
+        access: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     ) -> Bool {
-        guard !localIdentifiers.isEmpty else { return true }
+        guard !localIdentifiers.isEmpty, access != .limited else { return true }
         return AppleSafeSpaceManager.deletionLock.withLock {
             guard let statuses = engine.allMediaStatuses() else { return false }
             var removed = [String]()
@@ -547,7 +552,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             // the asset comes back, even when a later one fails.
             cursor.addRemovedAssets(removed)
             let deleteDefault = AppleTrashSyncObserver.rememberDeleteDefault(
-                engine.deleteDefault(), defaults: defaults
+                engine.deleteAction(), defaults: defaults
             )
             let groups = removalGroups(removed, statuses: statuses, single: engine.loadMediaStatus(localID:))
             let forServer = serverDeletes.assetIDs()
@@ -567,12 +572,14 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     }
 
     /// Reports removed assets that are in the library again (restored from
-    /// "Recently Deleted"), with their companions and historical edits. An
-    /// asset stays listed until all of its IDs are recorded.
+    /// "Recently Deleted"), with their companions and historical edits. The
+    /// core queues a restore for the server only where a delete sent with
+    /// `everywhere` or `review` hid the item. An asset stays listed until all
+    /// of its IDs are recorded, and is then forgotten.
     func recordRestorations(
         statuses: [String: String]?,
         present: ([String]) -> [String] = PhotoKitObserver.presentAssetIDs,
-        markRestored: (String) -> Bool = { BranchDamCoreBridge.shared.markMediaRestored(localID: $0) },
+        engine: DeleteSyncEngine = BranchDamCoreBridge.shared,
         pending: PendingServerTrashStore = .shared,
         serverDeletes: ServerRemovalDeletes = .shared
     ) {
@@ -591,7 +598,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
                 AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: id),
                 AppleCameraRollImportNotifier.editLocalID(stillLocalID: id)
             ] + statuses.keys.filter { $0.hasPrefix(versionPrefix) }.sorted()
-            if ids.map(markRestored).allSatisfy({ $0 }) {
+            let answers = ids.map { engine.enqueueRestoreEvent(localID: $0) }
+            if answers.allSatisfy({ $0 != nil }) {
                 cursor.forgetRemovedAssets([id])
             }
         }

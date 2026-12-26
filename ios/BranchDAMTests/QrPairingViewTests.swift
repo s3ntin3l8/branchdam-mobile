@@ -145,6 +145,7 @@ final class QrPairingViewTests: XCTestCase {
         XCTAssertNotNil(QrPairingView.deleteDefaultText("trash"))
         XCTAssertNotNil(QrPairingView.deleteDefaultText("ignore"))
         XCTAssertNotNil(QrPairingView.deleteDefaultText("ask"))
+        XCTAssertNotNil(QrPairingView.deleteDefaultText("hide_and_review"))
         XCTAssertNil(QrPairingView.deleteDefaultText(""))
         XCTAssertNil(QrPairingView.deleteDefaultText("something-new"))
     }

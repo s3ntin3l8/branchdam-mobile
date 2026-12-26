@@ -35,8 +35,11 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
   asset for a companion. Read the baseline before staging bytes for enqueue, or drop it if the asset changed after
   staging.
 - **Deletes outside the app** (`PhotoKitObserver.recordRemovals` → `Triage/AppleTrashSyncObserver.processRemoval`)
-  follow the pairing's `deleteDefault`, remembered across launches: `trash` → `everywhere`, `ignore` → `here`, `ask` →
-  `PendingServerTrashStore` and the Gallery banner. **Server removals** (`Triage/AppleServerRemovals`) are deleted with
+  follow the pairing's delete action (`BindingDeleteAction`), remembered across launches: `trash` → `everywhere`,
+  `ignore` → `here`, `hide_and_review` → `review`, `ask` → `PendingServerTrashStore` and the Gallery banner. With
+  limited photo access no removal is recorded, because a deselected asset cannot be told apart from a deleted one.
+  Removed IDs are kept 40 days; one that is visible again goes to `BindingEnqueueRestoreEvent`
+  (`PhotoKitObserver.recordRestorations`). **Server removals** (`Triage/AppleServerRemovals`) are deleted with
   one system prompt, offered only when the asset's own ID is named (a companion-only removal of a present asset is
   answered `declined`), and answered under `AppleSafeSpaceManager.deletionLock` so the scan never reports them back
   (`ServerRemovalDeletes` covers a lost answer). `declined` for a companion-only removal and `not_found` need full photo

@@ -168,7 +168,7 @@ extension CameraRollCursorStore {
 /// from "Recently Deleted". Persisted as asset ID -> removal time.
 extension CameraRollCursorStore {
     /// "Recently Deleted" keeps an asset for up to 40 days.
-    static let removedAssetLifetime: TimeInterval = 60 * 24 * 3600
+    static let removedAssetLifetime: TimeInterval = 40 * 24 * 3600
 
     public var removedAssetIDs: [String] {
         lock.lock()

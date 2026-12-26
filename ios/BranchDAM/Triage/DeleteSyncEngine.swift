@@ -38,7 +38,12 @@ public protocol DeleteSyncEngine: Sendable {
     func isRemovedByServer(localID: String) -> Bool?
     /// The event UUID, or "" when nothing was queued.
     func enqueueDeleteEvent(localID: String, scope: String) -> String
-    func deleteDefault() -> String
+    /// Queues the restore of an item that is back on the phone, when a delete
+    /// sent for it hid it on the server. The event UUID, "" when there is
+    /// nothing to send, or nil when the engine could not answer.
+    func enqueueRestoreEvent(localID: String) -> String?
+    /// "ignore", "trash", "ask", "hide_and_review", or "" while unknown.
+    func deleteAction() -> String
     func localMediaInfo(localID: String) -> LocalMediaInfo?
     func pendingRemovals() -> [PendingRemoval]?
     /// Keyed by `PendingRemoval.id`. False when nothing was stored.
