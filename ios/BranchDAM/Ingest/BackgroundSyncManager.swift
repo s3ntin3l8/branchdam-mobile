@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Network
 @preconcurrency import BackgroundTasks
 @preconcurrency import UIKit
@@ -172,13 +173,38 @@ public class BackgroundSyncManager: @unchecked Sendable {
     /// drain. Calls `completion` when there is nothing more to do (at once
     /// when no backfill is running) and returns what stops it on expiry.
     var continueBackfill: @Sendable (_ completion: @escaping @Sendable () -> Void) -> @Sendable () -> Void = { completion in
-        CameraRollBackfill.shared.continueInBackground(completion: completion)
+        // First what other imports left waiting, then the backfill.
+        let stopBackfill = OSAllocatedUnfairLock<(expired: Bool, stop: (@Sendable () -> Void)?)>(
+            initialState: (false, nil)
+        )
+        let stopImport = AppleCameraRollImportNotifier.shared.continueInBackground {
+            guard !stopBackfill.withLock({ $0.expired }) else {
+                completion()
+                return
+            }
+            let stop = CameraRollBackfill.shared.continueInBackground(completion: completion)
+            // An expiry since the check above found nothing to stop.
+            let expired = stopBackfill.withLock { state in
+                state.stop = stop
+                return state.expired
+            }
+            if expired { stop() }
+        }
+        return {
+            let stop = stopBackfill.withLock { state -> (@Sendable () -> Void)? in
+                state.expired = true
+                return state.stop
+            }
+            stopImport()
+            stop?()
+        }
     }
 
     /// Wakes a backfill that may be waiting: for uploads to make room, or
     /// for a network it may use.
     var wakeBackfill: @Sendable () -> Void = {
         CameraRollBackfill.shared.resumeIfAppActive()
+        AppleCameraRollImportNotifier.shared.resumeDeferredIfAppActive()
     }
 
     /// Schedules the next background sync run. Injectable (internal, so

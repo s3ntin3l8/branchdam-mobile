@@ -489,3 +489,10 @@
 "Apply" = "Apply";
 "Choose what to remove from this phone. Items you keep stay here." = "Choose what to remove from this phone. Items you keep stay here.";
 "Keep all" = "Keep all";
+
+/* Import budget */
+"%lld waiting for Wi-Fi" = "%lld waiting for Wi-Fi";
+"%lld waiting for free storage space" = "%lld waiting for free storage space";
+"%lld waiting for uploads to finish" = "%lld waiting for uploads to finish";
+"%lld waiting to be copied: needs Wi-Fi or free space, or for uploads to finish" = "%lld waiting to be copied: needs Wi-Fi or free space, or for uploads to finish";
+"Not enough free space to import this card. It holds %@, this iPhone has %@ free, and %@ must stay free." = "Not enough free space to import this card. It holds %1$@, this iPhone has %2$@ free, and %3$@ must stay free.";

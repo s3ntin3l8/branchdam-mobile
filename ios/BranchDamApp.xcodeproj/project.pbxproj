@@ -63,6 +63,7 @@
 		A1000014 /* AppleOtgImportConfirmationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000014 /* AppleOtgImportConfirmationView.swift */; };
 		A1000015 /* AppleCameraRollImportNotifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000015 /* AppleCameraRollImportNotifier.swift */; };
 		BF3720000000000000000001 /* CameraRollBackfill.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF3720000000000000000002 /* CameraRollBackfill.swift */; };
+		D7A61700000000000000000B /* ImportBudget.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A61700000000000000000F /* ImportBudget.swift */; };
 		D7A60E0100000000000000A1 /* CameraRollCursor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A60E0100000000000000F1 /* CameraRollCursor.swift */; };
 		D7A60E0200000000000000A1 /* ImportNotificationDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A60E0200000000000000F1 /* ImportNotificationDelegate.swift */; };
 		D7A60E0300000000000000A1 /* PendingImportEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A60E0300000000000000F1 /* PendingImportEngine.swift */; };
@@ -88,6 +89,7 @@
 		A100010A /* AppleOtgIngestManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200010A /* AppleOtgIngestManagerTests.swift */; };
 		A100010B /* AppleCameraRollImportNotifierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200010B /* AppleCameraRollImportNotifierTests.swift */; };
 		BF3720000000000000000003 /* CameraRollBackfillTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF3720000000000000000004 /* CameraRollBackfillTests.swift */; };
+		D7A61700000000000000001B /* ImportBudgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A61700000000000000001F /* ImportBudgetTests.swift */; };
 		D7A60E1100000000000000A1 /* CameraRollCursorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A60E1100000000000000F1 /* CameraRollCursorTests.swift */; };
 		D7A60E1200000000000000A1 /* FakePendingImportEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A60E1200000000000000F1 /* FakePendingImportEngine.swift */; };
 		D7A60E1300000000000000A1 /* ImportNotificationDelegateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A60E1300000000000000F1 /* ImportNotificationDelegateTests.swift */; };
@@ -191,6 +193,7 @@
 		A2000014 /* AppleOtgImportConfirmationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleOtgImportConfirmationView.swift; sourceTree = "<group>"; };
 		A2000015 /* AppleCameraRollImportNotifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleCameraRollImportNotifier.swift; sourceTree = "<group>"; };
 		BF3720000000000000000002 /* CameraRollBackfill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraRollBackfill.swift; sourceTree = "<group>"; };
+		D7A61700000000000000000F /* ImportBudget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportBudget.swift; sourceTree = "<group>"; };
 		D7A60E0100000000000000F1 /* CameraRollCursor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraRollCursor.swift; sourceTree = "<group>"; };
 		D7A60E0200000000000000F1 /* ImportNotificationDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportNotificationDelegate.swift; sourceTree = "<group>"; };
 		D7A60E0300000000000000F1 /* PendingImportEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PendingImportEngine.swift; sourceTree = "<group>"; };
@@ -216,6 +219,7 @@
 		A200010A /* AppleOtgIngestManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleOtgIngestManagerTests.swift; sourceTree = "<group>"; };
 		A200010B /* AppleCameraRollImportNotifierTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleCameraRollImportNotifierTests.swift; sourceTree = "<group>"; };
 		BF3720000000000000000004 /* CameraRollBackfillTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraRollBackfillTests.swift; sourceTree = "<group>"; };
+		D7A61700000000000000001F /* ImportBudgetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportBudgetTests.swift; sourceTree = "<group>"; };
 		D7A60E1100000000000000F1 /* CameraRollCursorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraRollCursorTests.swift; sourceTree = "<group>"; };
 		D7A60E1200000000000000F1 /* FakePendingImportEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakePendingImportEngine.swift; sourceTree = "<group>"; };
 		D7A60E1300000000000000F1 /* ImportNotificationDelegateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportNotificationDelegateTests.swift; sourceTree = "<group>"; };
@@ -307,6 +311,7 @@
 				A2000013 /* AppleOtgIngestManager.swift */,
 				A2000015 /* AppleCameraRollImportNotifier.swift */,
 				BF3720000000000000000002 /* CameraRollBackfill.swift */,
+				D7A61700000000000000000F /* ImportBudget.swift */,
 				D7A60E0100000000000000F1 /* CameraRollCursor.swift */,
 				D7A60E0200000000000000F1 /* ImportNotificationDelegate.swift */,
 				D7A60E0300000000000000F1 /* PendingImportEngine.swift */,
@@ -403,6 +408,7 @@
 				A200010A /* AppleOtgIngestManagerTests.swift */,
 				A200010B /* AppleCameraRollImportNotifierTests.swift */,
 				BF3720000000000000000004 /* CameraRollBackfillTests.swift */,
+				D7A61700000000000000001F /* ImportBudgetTests.swift */,
 				D7A60E1100000000000000F1 /* CameraRollCursorTests.swift */,
 				D7A60E1200000000000000F1 /* FakePendingImportEngine.swift */,
 				D7A60E1300000000000000F1 /* ImportNotificationDelegateTests.swift */,
@@ -577,6 +583,7 @@
 				A1000014 /* AppleOtgImportConfirmationView.swift in Sources */,
 				A1000015 /* AppleCameraRollImportNotifier.swift in Sources */,
 				BF3720000000000000000001 /* CameraRollBackfill.swift in Sources */,
+				D7A61700000000000000000B /* ImportBudget.swift in Sources */,
 				D7A60E0100000000000000A1 /* CameraRollCursor.swift in Sources */,
 				D7A60E0200000000000000A1 /* ImportNotificationDelegate.swift in Sources */,
 				D7A60E0300000000000000A1 /* PendingImportEngine.swift in Sources */,
@@ -602,6 +609,7 @@
 				A100010A /* AppleOtgIngestManagerTests.swift in Sources */,
 				A100010B /* AppleCameraRollImportNotifierTests.swift in Sources */,
 				BF3720000000000000000003 /* CameraRollBackfillTests.swift in Sources */,
+				D7A61700000000000000001B /* ImportBudgetTests.swift in Sources */,
 				D7A60E1100000000000000A1 /* CameraRollCursorTests.swift in Sources */,
 				D7A60E1200000000000000A1 /* FakePendingImportEngine.swift in Sources */,
 				D7A60E1300000000000000A1 /* ImportNotificationDelegateTests.swift in Sources */,

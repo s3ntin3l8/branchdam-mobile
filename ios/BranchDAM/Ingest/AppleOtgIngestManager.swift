@@ -424,6 +424,8 @@ public class AppleOtgIngestManager: ObservableObject {
     private let sessionStore: any AppleOtgSessionStore
     private let backgroundTask: AppleOtgBackgroundTask
     private let triggerSync: @Sendable () -> Void
+    /// Free space on the volume the card is staged to.
+    private let freeSpace: @Sendable () -> Int64?
     /// The folder picked in Files, held open (security-scoped) from the
     /// scan until the import finishes or is dismissed.
     private var scopedCardURL: URL?
@@ -438,13 +440,15 @@ public class AppleOtgIngestManager: ObservableObject {
         backgroundTask: AppleOtgBackgroundTask = .application,
         triggerSync: @escaping @Sendable () -> Void = {
             BackgroundSyncManager.shared.triggerImmediateSync()
-        }
+        },
+        freeSpace: (@Sendable () -> Int64?)? = nil
     ) {
         self.engine = engine
         self.stagingRoot = stagingRoot
         self.sessionStore = sessionStore
         self.backgroundTask = backgroundTask
         self.triggerSync = triggerSync
+        self.freeSpace = freeSpace ?? { ImportBudget.availableCapacity(at: stagingRoot) }
         // A session on disk at creation outlived the process that ran it.
         if let session = sessionStore.load() {
             state = .interrupted(
@@ -519,6 +523,18 @@ public class AppleOtgIngestManager: ObservableObject {
     ) {
         let run = beginRun()
         let accessGeneration = cardAccessGeneration
+
+        // The whole card has to fit above the free-space floor. Unknown free
+        // space counts as too little.
+        let free = freeSpace() ?? 0
+        if free - BackfillLimits.minFreeBytes < scanResult.totalSizeBytes {
+            releaseCardAccess()
+            let needed = AppleOtgCandidate.formatBytes(scanResult.totalSizeBytes)
+            let available = AppleOtgCandidate.formatBytes(free)
+            let reserve = AppleOtgCandidate.formatBytes(BackfillLimits.minFreeBytes)
+            state = .error(message: String(localized: "Not enough free space to import this card. It holds \(needed), this iPhone has \(available) free, and \(reserve) must stay free."))
+            return
+        }
 
         let destinationDir: URL
         do {

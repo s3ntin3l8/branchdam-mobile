@@ -146,9 +146,10 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     func scanAndImport(completion: @escaping @Sendable () -> Void) {
         scanQueue.async {
             self.scan(sessionRemovals: [])
-            guard self.notifier.autoImportEnabled else {
-                completion()
-                return
+            // With auto-import off, what the user asked for and the budget
+            // held back still gets imported.
+            if !self.notifier.autoImportEnabled {
+                self.notifier.resumeDeferred()
             }
             self.notifier.whenAutoImportIdle(completion)
         }
@@ -352,7 +353,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         }
 
         func withStagedResource(
-            _ index: Int, allowNetwork: Bool, _ use: (String, String) -> Bool
+            _ index: Int, allowNetwork: Bool, cloudOnlyIsDone: Bool, _ use: (String, String) -> Bool
         ) -> Bool {
             let path: String
             switch Self.stageFreshResource(resources[index], allowNetwork: allowNetwork) {
@@ -361,7 +362,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
                 // Original and companion refresh stays local-only. Until
                 // those bytes are available, a stale reclaim baseline can
                 // keep the asset even after an edit or revert.
-                return !allowNetwork
+                return cloudOnlyIsDone
             case .failed: return false
             }
             defer {
@@ -379,7 +380,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
                 originalFilename: resources[primary].originalFilename,
                 renditionFilename: resource.originalFilename, renditionUTI: resource.uniformTypeIdentifier
             )
-            guard withStagedResource(index, allowNetwork: true, { path, hash in
+            guard withStagedResource(
+                index, allowNetwork: ImportBudget.systemNetworkAllowed(), cloudOnlyIsDone: false, { path, hash in
                 Self.recordEdit(
                     assetID: id, hash: hash, originalHash: originalHash,
                     lookup: bridge.recordedBlake3(localID:),
@@ -422,7 +424,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         for (index, localID, recordedHash) in originals {
             // A different original/companion cannot inherit a baseline
             // from these bytes. Its existing backup stays as it was.
-            guard withStagedResource(index, allowNetwork: false, { path, hash in
+            guard withStagedResource(index, allowNetwork: false, cloudOnlyIsDone: true, { path, hash in
                 hash != recordedHash || record(
                     path: path, filename: resources[index].originalFilename, localID: localID, hash: hash
                 )

@@ -30,6 +30,13 @@ public enum BranchDamKeys: String {
     /// deciding whether a sync may run on a cellular connection.
     case syncOnMobileData = "branchdam_sync_on_mobile_data"
 
+    /// Local IDs of pending imports the user asked for that wait for the
+    /// import budget (`ImportApprovals`). iOS only.
+    case importApprovedIds = "branchdam_import_approved_ids"
+
+    /// Those of them whose completed uploads are to be sent again. iOS only.
+    case importForcedIds = "branchdam_import_forced_ids"
+
     /// Camera roll import: whether to auto-enqueue newly-detected
     /// photos for upload. Read by `AppleCameraRollImportNotifier`
     /// when deciding whether to show a confirmation notification.

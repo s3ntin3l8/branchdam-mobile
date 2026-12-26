@@ -524,7 +524,7 @@ final class BackgroundSyncManagerTests: XCTestCase {
         }
 
         let engine = FakePendingImportEngine()
-        let notifier = AppleCameraRollImportNotifier(engine: engine, stager: ImmediateStager())
+        let notifier = AppleCameraRollImportNotifier(engine: engine, stager: ImmediateStager(), budget: .open(), approvals: .ephemeral())
         _ = engine.stagePendingImport(PendingImportItem(localId: "A/L0/001", filename: "a.heic", capturedAtUnix: 1, createdAtUnix: 1))
         let finishScan = LockedBox<(@Sendable () -> Void)?>(nil)
         manager.scanCameraRoll = { done in
@@ -590,7 +590,7 @@ final class BackgroundSyncManagerTests: XCTestCase {
         }
 
         let engine = FakePendingImportEngine()
-        let notifier = AppleCameraRollImportNotifier(engine: engine, stager: ImmediateStager())
+        let notifier = AppleCameraRollImportNotifier(engine: engine, stager: ImmediateStager(), budget: .open(), approvals: .ephemeral())
         _ = engine.stagePendingImport(PendingImportItem(localId: "A/L0/001", filename: "a.heic", capturedAtUnix: 1, createdAtUnix: 1))
         let imported = expectation(description: "import finished")
         // Holds the scan back until the handler is in the hook.

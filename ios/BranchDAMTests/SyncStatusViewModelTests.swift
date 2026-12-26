@@ -198,7 +198,7 @@ final class SyncStatusViewModelTests: XCTestCase {
         defaults.set(autoImport, forKey: BranchDamKeys.autoImportCameraRoll.rawValue)
         return SyncStatusViewModel(
             defaults: defaults,
-            importer: AppleCameraRollImportNotifier(engine: engine, stager: FakeAssetStager(), afterImport: { _, _ in }),
+            importer: AppleCameraRollImportNotifier(engine: engine, stager: FakeAssetStager(), budget: .open(), approvals: .ephemeral(), afterImport: { _, _ in }),
             notificationsDenied: { notificationsDenied }
         )
     }

@@ -53,7 +53,7 @@ public class GalleryViewModel: ObservableObject {
         Set<String>,
         (@Sendable (_ done: Int, _ total: Int) -> Void)?,
         (@Sendable () -> Void)?
-    ) async -> Int
+    ) async -> ImportOutcome
     private let triggerSync: @Sendable () -> Void
     private let loadMediaStatuses: @Sendable () -> [String: String]?
     private let loadServerStates: @Sendable () -> [String: String]?
@@ -95,7 +95,7 @@ public class GalleryViewModel: ObservableObject {
             Set<String>,
             (@Sendable (_ done: Int, _ total: Int) -> Void)?,
             (@Sendable () -> Void)?
-        ) async -> Int = { items, forceReupload, progress, onFirstQueued in
+        ) async -> ImportOutcome = { items, forceReupload, progress, onFirstQueued in
             await AppleCameraRollImportNotifier.shared.importAssets(
                 items,
                 forceReupload: forceReupload,
@@ -562,6 +562,19 @@ public class GalleryViewModel: ObservableObject {
         }
     }
 
+    /// `uploadFinishedMessage`, with what waits for the import budget
+    /// reported as waiting rather than failed.
+    nonisolated static func uploadResultMessage(_ outcome: ImportOutcome, total: Int) -> String {
+        guard let waiting = outcome.waitingMessage else {
+            return uploadFinishedMessage(queued: outcome.queued, total: total)
+        }
+        if outcome.queued > 0 {
+            return uploadFinishedMessage(queued: outcome.queued, total: total - outcome.waiting) + ". " + waiting
+        }
+        let failed = total - outcome.waiting
+        return failed > 0 ? String(localized: "\(failed) failed") + ". " + waiting : waiting
+    }
+
     /// Uploads the selection. Items trashed on the server are skipped unless
     /// `includeTrashed`; the caller asks the user first.
     @discardableResult
@@ -685,7 +698,7 @@ public class GalleryViewModel: ObservableObject {
                 let ids = trashedAssetIDs.flatMap { Self.uploadLocalIDs(forAssetID: $0) }
                 await BranchDamCoreBridge.shared.requestReuploadAsync(localIDs: ids)
             }
-            let enqueuedCount = await importer(
+            let outcome = await importer(
                 requests,
                 Set(trashedAssetIDs),
                 { [weak self] done, total in
@@ -703,10 +716,11 @@ public class GalleryViewModel: ObservableObject {
             guard let self else { return }
             await self.refreshStatuses(for: requests)
 
-            if enqueuedCount > 0 {
+            // What waits for staged copies to upload needs a sync too.
+            if outcome.queued > 0 || outcome.waiting > 0 {
                 syncTrigger()
             }
-            self.batchStatusMessage = Self.uploadFinishedMessage(queued: enqueuedCount, total: total)
+            self.batchStatusMessage = Self.uploadResultMessage(outcome, total: total)
 
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             self.batchStatusMessage = nil

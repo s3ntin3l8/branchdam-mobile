@@ -94,12 +94,19 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
   `Caches/staged_media` directory and removes it once empty.
 - **Camera-roll backfill** ("Back up everything", `Ingest/CameraRollBackfill.swift`, job state in
   `BranchDamKeys.backfill*`) imports the library oldest first through `AppleCameraRollImportNotifier` and only reads
-  PhotoKit. Before copying it checks the mobile-data setting and `BackfillLimits` (staged copies awaiting upload, free
-  space); an unreadable status map pauses it. It runs in the foreground and, after the drain, inside the same
+  PhotoKit. Before copying it checks the mobile-data setting and `BackfillLimits` through `ImportBudget` (staged copies
+  awaiting upload, free space); an unreadable status map pauses it. It runs in the foreground and, after the drain, inside the same
   `BGProcessingTask`. `PhotoKitObserver.sweepUploadedCopies` runs after every sync batch and deletes only staged copies
   whose upload row is `COMPLETED`/`OFFLOADED`; an import deletes the copy it just staged when the core deduplicated it.
   Never delete other unreferenced staged files outside the 7-day prune: another import may not have enqueued yet.
-- **Card import** (`Ingest/AppleOtgIngestManager.swift`) starts an immediate sync after the first queued file and at
+- **Import budget** (`Ingest/ImportBudget.swift`): every camera-roll import (auto-import, gallery upload, "Import now",
+  "Later") stops copying when mobile data is disallowed, free space is under the floor or the staged copies are at
+  their limit. The rest stays in `pending_import`; what the user asked for is listed in `ImportApprovals`, hidden from
+  the undecided list and never skipped, and `resumeDeferred` imports it after a drain, on a usable network, when the
+  app is active. The background task alternates import and drain (`continueInBackground`) before the backfill. A
+  resumed pass starts a sync only for what it newly queued, and any pass blocked on staged copies starts one. `FAILED`
+  copies don't count against the importer's limit.
+- **Card import** (`Ingest/AppleOtgIngestManager.swift`) checks the whole card against free space first, starts an immediate sync after the first queued file and at
   the end, and holds a `UIApplication` background task while copying. It stores total/done/failed in
   `BranchDamKeys.otgImportSession`; a session still there when the manager is created is shown as "Import
   interrupted". `AppleOtgStaging.sweep` skips the session directory being copied into (a staged file keeps the card's
