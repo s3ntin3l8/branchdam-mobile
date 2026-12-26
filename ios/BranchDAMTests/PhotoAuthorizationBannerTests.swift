@@ -72,3 +72,26 @@ final class PhotoAuthorizationBannerTests: XCTestCase {
         XCTAssertFalse(PhotoAuthorizationBanner.isShown(for: .authorized))
     }
 }
+
+final class PhotoAccessGapBannerTests: XCTestCase {
+
+    @MainActor func testUnknownStartOffersTheWholeLibrary() {
+        let banner = PhotoAccessGapBanner(since: nil, onBackUp: { _ in }, onDismiss: {})
+        XCTAssertEqual(
+            banner.message,
+            "Photos taken while access was limited may not be backed up. Back up your whole camera roll? Originals stored only in iCloud are downloaded first."
+        )
+        _ = banner.body
+    }
+
+    @MainActor func testKnownStartNamesTheDate() {
+        let since = Date(timeIntervalSince1970: 1_700_000_000)
+        let banner = PhotoAccessGapBanner(since: since, onBackUp: { _ in }, onDismiss: {})
+        let date = since.formatted(date: .abbreviated, time: .omitted)
+        XCTAssertEqual(
+            banner.message,
+            "Photos taken while access was limited may not be backed up. Back up everything taken since \(date)? Originals stored only in iCloud are downloaded first."
+        )
+        _ = banner.body
+    }
+}

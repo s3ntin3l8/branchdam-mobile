@@ -114,6 +114,16 @@ final class CameraRollCursorTests: XCTestCase {
         XCTAssertEqual(gapSince, 6_000)
     }
 
+    func testAScanRecordsTheAccessItRanUnder() {
+        store(at: 1_000).observeAccess(.full)
+        let observer = PhotoKitObserver(cursor: store(at: 2_000), accessLevel: { .limited })
+
+        observer.scanForChanges()
+        observer.scanQueue.sync {}
+
+        XCTAssertEqual(gapSince, 1_000)
+    }
+
     func testAuthorizationStatusMapsToAccessLevel() {
         XCTAssertEqual(PhotoAccessLevel(.authorized), .full)
         XCTAssertEqual(PhotoAccessLevel(.limited), .limited)

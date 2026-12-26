@@ -28,7 +28,7 @@ extension PhotoAccessLevel {
         }
     }
 
-    static var current: PhotoAccessLevel {
+    public static var current: PhotoAccessLevel {
         PhotoAccessLevel(PHPhotoLibrary.authorizationStatus(for: .readWrite))
     }
 }
@@ -83,6 +83,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     /// on every launch.
     private let cursor: CameraRollCursorStore
     private let notifier: AppleCameraRollImportNotifier
+    private let accessLevel: @Sendable () -> PhotoAccessLevel
     @objc private dynamic var isObserving = false
     private let lineageQueue = DispatchQueue(label: "com.branchdam.mobile.lineage", qos: .utility)
 
@@ -103,10 +104,12 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
 
     public init(
         cursor: CameraRollCursorStore = CameraRollCursorStore(),
-        notifier: AppleCameraRollImportNotifier = .shared
+        notifier: AppleCameraRollImportNotifier = .shared,
+        accessLevel: @escaping @Sendable () -> PhotoAccessLevel = { .current }
     ) {
         self.cursor = cursor
         self.notifier = notifier
+        self.accessLevel = accessLevel
         super.init()
     }
 
@@ -182,7 +185,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     /// token.
     private func scan(sessionRemovals: [String]) {
         // Before the token can move past photos a limited grant hides.
-        cursor.observeAccess(.current)
+        cursor.observeAccess(accessLevel())
         guard Self.libraryReadable else { return }
         guard BranchDamCoreBridge.shared.isInitialized else {
             NSLog("PhotoKitObserver: engine bridge uninitialized, skipping asset discovery")
