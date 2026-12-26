@@ -557,6 +557,8 @@ public class GalleryViewModel: ObservableObject {
             return String(localized: "\(queued) queued, \(failed) failed")
         } else if queued > 0 {
             return String(localized: "\(queued) queued for upload")
+        } else if failed > 0 {
+            return String(localized: "\(failed) failed")
         } else {
             return String(localized: "Selected items already backed up")
         }
