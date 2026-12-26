@@ -202,6 +202,51 @@ extension CameraRollCursorStore {
     }
 }
 
+public enum PhotoAccessLevel: String, Sendable {
+    case none, limited, full
+}
+
+/// What limited ("Select Photos") access may have hidden. A scan under it
+/// moves the change token past photos outside the selection, and PhotoKit
+/// does not report them again once access widens: its history lists an
+/// insertion only while the photo is visible, and widening adds no change.
+/// So the app remembers when limited access began and offers a backfill
+/// from there.
+extension CameraRollCursorStore {
+    /// Instances share the defaults, so the read-modify-write below needs
+    /// one lock for all of them.
+    private static let accessLock = NSLock()
+
+    /// Call with the current access whenever it may have changed.
+    public func observeAccess(_ level: PhotoAccessLevel) {
+        Self.accessLock.lock()
+        defer { Self.accessLock.unlock() }
+        let time = now().timeIntervalSince1970
+        let gapKey = BranchDamKeys.photoAccessGapSince.rawValue
+        // An earlier gap that was not answered yet keeps its start.
+        if level == .limited, defaults.object(forKey: gapKey) == nil {
+            let lastFull = defaults.object(forKey: BranchDamKeys.photoAccessLastFull.rawValue) as? Double
+            // Nothing recorded at all: an install that was already limited
+            // before this was tracked, so the start is unknown (0). A change
+            // made while the app was not running happened some time after
+            // full access was last seen.
+            let tracked = defaults.string(forKey: BranchDamKeys.photoAccessLevel.rawValue) != nil
+            defaults.set(tracked ? lastFull ?? time - Self.initialLookback : 0, forKey: gapKey)
+        }
+        if level == .full {
+            defaults.set(time, forKey: BranchDamKeys.photoAccessLastFull.rawValue)
+        }
+        defaults.set(level.rawValue, forKey: BranchDamKeys.photoAccessLevel.rawValue)
+    }
+
+    /// The user accepted or dismissed the offer.
+    public func resolveAccessGap() {
+        Self.accessLock.lock()
+        defer { Self.accessLock.unlock() }
+        defaults.removeObject(forKey: BranchDamKeys.photoAccessGapSince.rawValue)
+    }
+}
+
 /// Records what one camera-roll scan found, in the only safe order: each
 /// asset's intent (a pending_import row, or for auto-import an upload
 /// row) is persisted before the scan position moves past it.

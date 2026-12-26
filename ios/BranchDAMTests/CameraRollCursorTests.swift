@@ -57,6 +57,80 @@ final class CameraRollCursorTests: XCTestCase {
         XCTAssertNil(CameraRollCursorStore(defaults: defaults).changeTokenData)
     }
 
+    private var gapSince: Double? {
+        defaults.object(forKey: BranchDamKeys.photoAccessGapSince.rawValue) as? Double
+    }
+
+    private func store(at seconds: TimeInterval) -> CameraRollCursorStore {
+        CameraRollCursorStore(defaults: defaults, now: { Date(timeIntervalSince1970: seconds) })
+    }
+
+    func testWideningLimitedAccessLeavesAGapFromWhenFullAccessWasLastSeen() {
+        store(at: 1_000_000).observeAccess(.full)
+        XCTAssertNil(gapSince)
+
+        store(at: 2_000_000).observeAccess(.limited)
+        store(at: 3_000_000).observeAccess(.limited)
+        store(at: 4_000_000).observeAccess(.full)
+
+        XCTAssertEqual(gapSince, 1_000_000)
+    }
+
+    func testALimitedFirstGrantLooksBackTheInitialWindow() {
+        store(at: 1_000_000).observeAccess(.none)
+        store(at: 1_000_060).observeAccess(.limited)
+
+        XCTAssertEqual(gapSince, 1_000_060 - CameraRollCursorStore.initialLookback)
+    }
+
+    func testAnInstallAlreadyLimitedHasAnUnknownStart() {
+        store(at: 2_000_000).observeAccess(.limited)
+        store(at: 3_000_000).observeAccess(.full)
+
+        XCTAssertEqual(gapSince, 0)
+    }
+
+    func testFullAccessThroughoutNeverLeavesAGap() {
+        store(at: 1_000).observeAccess(.full)
+        store(at: 2_000).observeAccess(.none)
+        store(at: 3_000).observeAccess(.full)
+
+        XCTAssertNil(gapSince)
+    }
+
+    func testAnUnansweredGapKeepsItsStartAndAResolvedOneIsNotRaisedAgain() {
+        store(at: 1_000).observeAccess(.full)
+        store(at: 2_000).observeAccess(.limited)
+        store(at: 3_000).observeAccess(.full)
+        store(at: 4_000).observeAccess(.limited)
+        XCTAssertEqual(gapSince, 1_000)
+
+        store(at: 5_000).observeAccess(.full)
+        store(at: 5_000).resolveAccessGap()
+        store(at: 6_000).observeAccess(.full)
+        XCTAssertNil(gapSince)
+
+        store(at: 7_000).observeAccess(.limited)
+        XCTAssertEqual(gapSince, 6_000)
+    }
+
+    func testAScanRecordsTheAccessItRanUnder() {
+        store(at: 1_000).observeAccess(.full)
+        let observer = PhotoKitObserver(cursor: store(at: 2_000), accessLevel: { .limited })
+
+        observer.scanForChanges()
+        observer.scanQueue.sync {}
+
+        XCTAssertEqual(gapSince, 1_000)
+    }
+
+    func testAuthorizationStatusMapsToAccessLevel() {
+        XCTAssertEqual(PhotoAccessLevel(.authorized), .full)
+        XCTAssertEqual(PhotoAccessLevel(.limited), .limited)
+        XCTAssertEqual(PhotoAccessLevel(.denied), .none)
+        XCTAssertEqual(PhotoAccessLevel(.notDetermined), .none)
+    }
+
     func testCursorUsesTheSharedObserverKey() {
         XCTAssertEqual(
             BranchDamKeys.cameraRollLastScannedTimestamp.rawValue,

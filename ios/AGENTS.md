@@ -120,6 +120,10 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
   only after new assets are staged in the core's `pending_import` table and deletions are recorded. An edit that cannot be
   recorded does not hold it back: its asset ID is persisted first (`BranchDamKeys.cameraRollUpdateRetries`), retried on
   later scans with backoff and counted on the Sync tab.
+- **Limited access gap:** `CameraRollCursorStore.observeAccess` (launch, activation, every scan) persists the access
+  level and, on entering `.limited`, when it began. PhotoKit's history omits insertions the app can't see and adds
+  none when access widens (checked on the iOS 26.5 simulator), so under full access `ContentView` offers a backfill
+  from that date (`CameraRollBackfill.startCovering`, which never narrows a running job).
 
 ## First run
 

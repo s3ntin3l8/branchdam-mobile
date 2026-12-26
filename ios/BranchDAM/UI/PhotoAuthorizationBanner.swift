@@ -159,3 +159,49 @@ public struct PhotoAuthorizationBanner: View {
         UIApplication.shared.open(url)
     }
 }
+
+/// Offers to back up what limited access hid, once full access is allowed.
+@MainActor
+struct PhotoAccessGapBanner: View {
+    /// When limited access began, or nil when that is unknown (back up the
+    /// whole library).
+    let since: Date?
+    let onBackUp: (Date?) -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Label("Full Photo Access Allowed", systemImage: "photo.badge.plus")
+                .font(.subheadline.bold())
+            Text(message)
+                .font(.caption)
+                .multilineTextAlignment(.center)
+            HStack(spacing: 12) {
+                Button(action: { onBackUp(since) }) {
+                    Text("Back Up")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(Color.accentColor)
+                        .foregroundColor(.white)
+                        .cornerRadius(8)
+                }
+                Button("Dismiss", action: onDismiss)
+                    .font(.caption)
+            }
+        }
+        .padding(12)
+        .background(Color(UIColor.secondarySystemBackground))
+        .cornerRadius(12)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+
+    var message: String {
+        guard let since else {
+            return String(localized: "Photos taken while access was limited may not be backed up. Back up your whole camera roll? Originals stored only in iCloud are downloaded first.")
+        }
+        let date = since.formatted(date: .abbreviated, time: .omitted)
+        return String(localized: "Photos taken while access was limited may not be backed up. Back up everything taken since \(date)? Originals stored only in iCloud are downloaded first.")
+    }
+}

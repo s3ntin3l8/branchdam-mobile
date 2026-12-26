@@ -19,6 +19,20 @@ enum PhotoKitAssetFetch {
     }
 }
 
+extension PhotoAccessLevel {
+    init(_ status: PHAuthorizationStatus) {
+        switch status {
+        case .authorized: self = .full
+        case .limited: self = .limited
+        default: self = .none
+        }
+    }
+
+    public static var current: PhotoAccessLevel {
+        PhotoAccessLevel(PHPhotoLibrary.authorizationStatus(for: .readWrite))
+    }
+}
+
 public struct DiscoveredAsset: Equatable, Sendable {
     public let localIdentifier: String
     public let filename: String
@@ -69,6 +83,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     /// on every launch.
     private let cursor: CameraRollCursorStore
     private let notifier: AppleCameraRollImportNotifier
+    private let accessLevel: @Sendable () -> PhotoAccessLevel
     @objc private dynamic var isObserving = false
     private let lineageQueue = DispatchQueue(label: "com.branchdam.mobile.lineage", qos: .utility)
 
@@ -89,10 +104,12 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
 
     public init(
         cursor: CameraRollCursorStore = CameraRollCursorStore(),
-        notifier: AppleCameraRollImportNotifier = .shared
+        notifier: AppleCameraRollImportNotifier = .shared,
+        accessLevel: @escaping @Sendable () -> PhotoAccessLevel = { .current }
     ) {
         self.cursor = cursor
         self.notifier = notifier
+        self.accessLevel = accessLevel
         super.init()
     }
 
@@ -167,6 +184,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     /// (and to this session's PHChange removals) when there is no usable
     /// token.
     private func scan(sessionRemovals: [String]) {
+        // Before the token can move past photos a limited grant hides.
+        cursor.observeAccess(accessLevel())
         guard Self.libraryReadable else { return }
         guard BranchDamCoreBridge.shared.isInitialized else {
             NSLog("PhotoKitObserver: engine bridge uninitialized, skipping asset discovery")

@@ -158,6 +158,29 @@ final class CameraRollBackfillTests: XCTestCase {
         XCTAssertEqual(requested.values, [from, from, nil])
     }
 
+    func testStartCoveringNeverNarrowsARunningJob() {
+        let early = Date(timeIntervalSince1970: 1_000)
+        let late = Date(timeIntervalSince1970: 2_000)
+        let backfill = makeBackfill([asset(1)], isNetworkAllowed: { false })
+
+        backfill.startCovering(from: late)
+        XCTAssertEqual(store.runningJob()?.from, late)
+        let first = store.runningJob()?.id
+
+        backfill.startCovering(from: early)
+        XCTAssertEqual(store.runningJob()?.from, early)
+        XCTAssertNotEqual(store.runningJob()?.id, first, "the library is listed again")
+
+        backfill.startCovering(from: late)
+        XCTAssertEqual(store.runningJob()?.from, early)
+
+        backfill.startCovering(from: nil)
+        backfill.startCovering(from: late)
+        XCTAssertEqual(store.state, .running)
+        XCTAssertNil(store.runningJob()?.from)
+        run(backfill)
+    }
+
     func testUnreadableStatusesPauseTheJob() {
         engine.failStatusReads = true
         store.start(from: nil)

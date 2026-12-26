@@ -49,6 +49,10 @@ struct BranchDAMApp: App {
         // paired.
         PairingStatus.migrateIfNeeded()
 
+        // Before the first grant or scan, so a limited grant made later is
+        // told apart from one this app never saw begin.
+        CameraRollCursorStore().observeAccess(.current)
+
         // Observes only if camera-roll access has already been granted.
         // WelcomeView handles the first-launch permission request flow.
         EngineLaunch.launch(status: PHPhotoLibrary.authorizationStatus(for: .readWrite))
@@ -88,6 +92,7 @@ struct BranchDAMApp: App {
                     AppleCameraRollImportNotifier.shared.resumeDeferredIfAppActive()
                 }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                CameraRollCursorStore().observeAccess(.current)
                 CameraRollBackfill.shared.resume()
                 AppleCameraRollImportNotifier.shared.resumeDeferred()
             }
