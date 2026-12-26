@@ -157,14 +157,31 @@ final class AppleDeleteSyncTests: XCTestCase {
         ]
         let items = removals(present: ["A", "B"]).pendingItems()
 
-        // B's own file was not trashed, so B is not offered for deletion.
+        // B's own file was not trashed, so B is kept and its removal declined.
         XCTAssertEqual(items, [ServerRemovalItem(assetID: "A", fileName: "a.heic", removalIDs: [1, 2])])
-        XCTAssertEqual(engine.recorded, [[3: "not_found"]])
+        XCTAssertEqual(engine.recorded, [[3: "not_found", 4: "declined"]])
+    }
+
+    func testCompanionOnlyRemovalsAreDeclinedWithoutDeleting() {
+        let version = "A/edit/" + String(repeating: "a", count: 64)
+        engine.removals = [
+            PendingRemoval(id: 1, localId: "A/pairedVideo", fileName: "a.mov"),
+            PendingRemoval(id: 2, localId: "A/alternatePhoto", fileName: "a.dng"),
+            PendingRemoval(id: 3, localId: "A/edit", fileName: "a_edit.jpg"),
+            PendingRemoval(id: 4, localId: version, fileName: "a_edit_2.jpg")
+        ]
+        let server = removals(present: ["A"]) { _ in XCTFail("Nothing to delete"); return [] }
+
+        XCTAssertEqual(server.pendingItems(), [])
+        XCTAssertEqual(engine.recorded, [[1: "declined", 2: "declined", 3: "declined", 4: "declined"]])
     }
 
     func testLimitedAccessDoesNotAnswerForUnseenPhotos() {
-        engine.removals = [PendingRemoval(id: 1, localId: "unseen", fileName: "u.jpg")]
-        XCTAssertEqual(removals(present: [], status: .limited).pendingItems(), [])
+        engine.removals = [
+            PendingRemoval(id: 1, localId: "unseen", fileName: "u.jpg"),
+            PendingRemoval(id: 2, localId: "seen/edit", fileName: "s_edit.jpg")
+        ]
+        XCTAssertEqual(removals(present: ["seen"], status: .limited).pendingItems(), [])
         XCTAssertEqual(engine.recorded, [])
     }
 
