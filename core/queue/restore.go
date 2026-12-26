@@ -27,6 +27,12 @@ func (q *Queue) MarkMediaRestored(eventType string, localIDs []string) error {
 	if err := markRestored(tx, eventType, localIDs); err != nil {
 		return err
 	}
+	// The server is not told here, so no later restore may report this delete.
+	for _, localID := range localIDs {
+		if _, err := tx.Exec(`UPDATE local_media_state SET deleted_scope = '' WHERE local_id = ?`, localID); err != nil {
+			return fmt.Errorf("clear deleted scope: %w", err)
+		}
+	}
 	return tx.Commit()
 }
 

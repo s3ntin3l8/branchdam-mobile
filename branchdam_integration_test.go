@@ -440,10 +440,6 @@ func TestEnqueueDeleteEventWithScope(t *testing.T) {
 	}
 }
 
-// TestEnqueueDeleteEvent_PayloadTooLarge: a localID that produces a
-// payload > queue.MaxEventPayloadBytes must be rejected with
-// INVALID_INPUT (NOT DB_ERROR — the queue never saw the row, so the
-// shell should fix the input, not retry on a transient DB failure).
 // TestEnqueueRestoreEvent: an item whose delete never reached the server has
 // nothing to report, and the unsent delete is dropped.
 func TestEnqueueRestoreEvent(t *testing.T) {
@@ -467,6 +463,10 @@ func TestEnqueueRestoreEvent(t *testing.T) {
 	}
 }
 
+// TestEnqueueDeleteEvent_PayloadTooLarge: a localID that produces a
+// payload > queue.MaxEventPayloadBytes must be rejected with
+// INVALID_INPUT (NOT DB_ERROR — the queue never saw the row, so the
+// shell should fix the input, not retry on a transient DB failure).
 func TestEnqueueDeleteEvent_PayloadTooLarge(t *testing.T) {
 	e, _ := newTestEngineWithServer(t)
 	// `{"localId":<id>}` is 13 bytes of overhead + len(id). Need

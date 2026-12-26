@@ -53,6 +53,7 @@ func (q *Queue) RecordLocalMediaWithBaseline(localID, nodeUUID, blake3Hash, life
 		server_state = CASE WHEN node_uuid = excluded.node_uuid THEN server_state ELSE '' END,
 		server_checked_unix = CASE WHEN node_uuid = excluded.node_uuid THEN server_checked_unix ELSE 0 END,
 		server_id = CASE WHEN node_uuid = excluded.node_uuid AND server_id != '' THEN server_id ELSE excluded.server_id END,
+		deleted_scope = CASE WHEN node_uuid = excluded.node_uuid THEN deleted_scope ELSE '' END,
 		node_uuid = excluded.node_uuid,
 		blake3_hash = excluded.blake3_hash,
 		lifecycle_state = excluded.lifecycle_state,

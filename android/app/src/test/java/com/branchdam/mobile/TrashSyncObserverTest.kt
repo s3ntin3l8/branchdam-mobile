@@ -518,11 +518,17 @@ class TrashSyncObserverTest {
         assertEquals(2, pending.items().size)
 
         // b was restored: only a is still in the bin.
-        TrashSyncObserver.pruneLeftBin(
-            TrashSyncObserver.TrashedBin(listOf(a), complete = true), ProcessedTrashStore(prefs), pending,
-            existsInLibrary = { true }, enqueueRestore = { "" },
+        val processed = ProcessedTrashStore(prefs)
+        processed.add(b.contentUri)
+        val asked = mutableListOf<String>()
+        val restores = TrashSyncObserver.pruneLeftBin(
+            TrashSyncObserver.TrashedBin(listOf(a), complete = true), processed, pending,
+            existsInLibrary = { true }, enqueueRestore = { asked.add(it); "" },
         )
 
+        // The core is asked and answers that the server needs to hear nothing.
+        assertEquals(listOf(b.contentUri), asked)
+        assertEquals(0, restores)
         assertEquals(listOf(a.contentUri), PendingServerTrashStore(prefs).items().map { it.contentUri })
     }
 
