@@ -947,7 +947,7 @@ func TestHandshakeRecordsDeleteDefault(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "a"})
-	if got := c.DeleteDefault(); got != "" {
+	if got := c.DeleteAction(); got != "" {
 		t.Fatalf("known before any handshake: %q", got)
 	}
 	for _, tc := range []struct{ body, want string }{
@@ -968,8 +968,15 @@ func TestHandshakeRecordsDeleteDefault(t *testing.T) {
 		if _, err := c.Handshake(context.Background(), ""); err != nil {
 			t.Fatal(err)
 		}
-		if got := c.DeleteDefault(); got != tc.want {
+		if got := c.DeleteAction(); got != tc.want {
 			t.Fatalf("%s: got %q, want %q", tc.body, got, tc.want)
+		}
+		legacy := tc.want
+		if legacy == "hide_and_review" {
+			legacy = "ask"
+		}
+		if got := c.DeleteDefault(); got != legacy {
+			t.Fatalf("%s: DeleteDefault = %q, want %q", tc.body, got, legacy)
 		}
 	}
 }

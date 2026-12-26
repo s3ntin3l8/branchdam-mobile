@@ -590,15 +590,15 @@ object EngineHolder {
     }
 
     /**
-     * The pairing's deleteDefault from the latest handshake
-     * (`Branchdam.bindingDeleteDefault`): "ignore", "trash", "ask" or
+     * The pairing's delete setting from the latest handshake
+     * (`Branchdam.bindingDeleteAction`): "ignore", "trash", "ask" or
      * "hide_and_review", or "" when unknown (no handshake yet, an older server, or the engine is
      * closed).
      */
     fun deleteDefault(): String {
         if (!nativeAvailable.get() || !isInitialized) return ""
         return try {
-            queryExecutor.submit(Callable { Branchdam.bindingDeleteDefault() }).get() ?: ""
+            queryExecutor.submit(Callable { Branchdam.bindingDeleteAction() }).get() ?: ""
         } catch (t: Throwable) {
             Log.w(TAG, "deleteDefault failed: $t")
             ""

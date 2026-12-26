@@ -349,14 +349,24 @@ type deleteSetting struct {
 	reviewScope bool
 }
 
-// DeleteDefault reports what the pairing does with a device delete, from the
+// DeleteAction reports what the pairing does with a device delete, from the
 // latest handshake of this process: "ignore", "trash", "ask" or
 // "hide_and_review" (deleteAction, else deleteDefault), or "" while unknown
 // (no handshake yet, or a server that sends neither or only values this
 // client does not know).
-func (c *Client) DeleteDefault() string {
+func (c *Client) DeleteAction() string {
 	v, _ := c.deleteSetting.Load().(deleteSetting)
 	return v.action
+}
+
+// DeleteDefault is DeleteAction limited to "ignore", "trash", "ask" or "":
+// "hide_and_review" reads as "ask", as the server's own deleteDefault does,
+// for a shell that does not handle the "review" scope.
+func (c *Client) DeleteDefault() string {
+	if a := c.DeleteAction(); a != "hide_and_review" {
+		return a
+	}
+	return "ask"
 }
 
 // ReviewScopeSupport reports whether the server of the latest handshake
