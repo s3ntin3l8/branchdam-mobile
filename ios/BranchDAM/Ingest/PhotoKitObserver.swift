@@ -19,6 +19,20 @@ enum PhotoKitAssetFetch {
     }
 }
 
+extension PhotoAccessLevel {
+    init(_ status: PHAuthorizationStatus) {
+        switch status {
+        case .authorized: self = .full
+        case .limited: self = .limited
+        default: self = .none
+        }
+    }
+
+    static var current: PhotoAccessLevel {
+        PhotoAccessLevel(PHPhotoLibrary.authorizationStatus(for: .readWrite))
+    }
+}
+
 public struct DiscoveredAsset: Equatable, Sendable {
     public let localIdentifier: String
     public let filename: String
@@ -167,6 +181,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     /// (and to this session's PHChange removals) when there is no usable
     /// token.
     private func scan(sessionRemovals: [String]) {
+        // Before the token can move past photos a limited grant hides.
+        cursor.observeAccess(.current)
         guard Self.libraryReadable else { return }
         guard BranchDamCoreBridge.shared.isInitialized else {
             NSLog("PhotoKitObserver: engine bridge uninitialized, skipping asset discovery")

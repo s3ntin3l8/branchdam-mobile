@@ -291,6 +291,14 @@ public final class CameraRollBackfill: @unchecked Sendable {
         resume()
     }
 
+    /// `start`, but a running job that reaches further back keeps doing so.
+    /// It starts over either way: its pass may have listed the library
+    /// before these photos were visible.
+    public func startCovering(from: Date?) {
+        guard let job = store.runningJob() else { return start(from: from) }
+        start(from: from.flatMap { new in job.from.map { min($0, new) } })
+    }
+
     /// Stops the job. What is already queued still uploads.
     public func cancel() {
         store.cancel()

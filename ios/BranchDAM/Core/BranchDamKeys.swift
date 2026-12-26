@@ -146,6 +146,20 @@ public enum BranchDamKeys: String {
     /// Deleted", with their removal time. iOS only.
     case cameraRollRemovedAssets = "branchdam_photokit_removed_assets"
 
+    /// The photo access last seen: "none", "limited" or "full". iOS only.
+    /// Written by `CameraRollCursorStore`.
+    case photoAccessLevel = "branchdam_photo_access_level"
+
+    /// When full photo access was last seen (seconds since epoch, a
+    /// Double). iOS only. Written by `CameraRollCursorStore`.
+    case photoAccessLastFull = "branchdam_photo_access_last_full_unix"
+
+    /// Photos taken from this moment (seconds since epoch, a Double; 0 when
+    /// unknown) may have been missed under limited access; absent when
+    /// there is nothing to offer. iOS only. Written by
+    /// `CameraRollCursorStore`, read by `ContentView`.
+    case photoAccessGapSince = "branchdam_photo_access_gap_since_unix"
+
     /// Photos deleted outside the app that wait for "Also trash on
     /// server?" (`PendingServerTrashStore`), JSON. iOS only.
     case pendingServerTrash = "branchdam_pending_server_trash"

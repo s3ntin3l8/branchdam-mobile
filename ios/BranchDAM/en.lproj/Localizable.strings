@@ -348,6 +348,11 @@
 "Limited Photo Access" = "Limited Photo Access";
 "Select More Photos" = "Select More Photos";
 "Not Now" = "Not Now";
+"Full Photo Access Allowed" = "Full Photo Access Allowed";
+"Back Up" = "Back Up";
+"Dismiss" = "Dismiss";
+"Photos taken while access was limited may not be backed up. Back up your whole camera roll? Originals stored only in iCloud are downloaded first." = "Photos taken while access was limited may not be backed up. Back up your whole camera roll? Originals stored only in iCloud are downloaded first.";
+"Photos taken while access was limited may not be backed up. Back up everything taken since %@? Originals stored only in iCloud are downloaded first." = "Photos taken while access was limited may not be backed up. Back up everything taken since %@? Originals stored only in iCloud are downloaded first.";
 "branchDAM can only see the photos you selected. Others are not detected or backed up." = "branchDAM can only see the photos you selected. Others are not detected or backed up.";
 "branchDAM needs camera roll access to detect RAW + JPEG pairs and preserve your lossless masters." = "branchDAM needs camera roll access to detect RAW + JPEG pairs and preserve your lossless masters.";
 

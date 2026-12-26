@@ -49,6 +49,8 @@ public struct ContentView: View {
     @State private var authorizationStatus: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     @State private var selectedTab: Int
     @State private var limitedBannerDismissed = false
+    /// -1 while there is nothing to offer (the key is absent).
+    @AppStorage(BranchDamKeys.photoAccessGapSince.rawValue) private var accessGapSince: Double = -1
 
     public init(initialTab: AppTab = .lineage) {
         _selectedTab = State(initialValue: initialTab.rawValue)
@@ -119,6 +121,22 @@ public struct ContentView: View {
                         status: authorizationStatus,
                         onDismiss: authorizationStatus == .limited ? { limitedBannerDismissed = true } : nil,
                         onAuthorizationChanged: { authorizationStatus = $0 }
+                    )
+                    Spacer()
+                }
+            }
+
+            // Full access again after a limited period: what was taken
+            // meanwhile was never detected.
+            if authorizationStatus == .authorized, accessGapSince >= 0 {
+                VStack {
+                    PhotoAccessGapBanner(
+                        since: accessGapSince > 0 ? Date(timeIntervalSince1970: accessGapSince) : nil,
+                        onBackUp: { since in
+                            CameraRollBackfill.shared.startCovering(from: since)
+                            CameraRollCursorStore().resolveAccessGap()
+                        },
+                        onDismiss: { CameraRollCursorStore().resolveAccessGap() }
                     )
                     Spacer()
                 }
