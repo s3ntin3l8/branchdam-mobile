@@ -876,6 +876,19 @@ func BindingRepairDeadlineUnix() (int64, error) {
 	return e.RepairDeadlineUnix()
 }
 
+// BindingFailedEventsCount returns how many events this device posted that
+// the server marked permanently FAILED (a server admin can re-queue them), or
+// 0 while unknown (no handshake yet, or an older server). It comes from the
+// latest handshake and is in memory only. See Engine.FailedEventsCount.
+func BindingFailedEventsCount() (int64, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	return e.FailedEventsCount()
+}
+
 // BindingRequiredClientVersion returns the server's minClientVersion (no
 // leading "v") while this app's version is below it, i.e. an update is
 // required, and "" otherwise. It comes from the latest handshake and is in

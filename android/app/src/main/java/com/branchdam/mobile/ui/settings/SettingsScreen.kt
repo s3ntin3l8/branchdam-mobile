@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -65,6 +66,7 @@ fun SettingsScreen(
             val isConnected by viewModel.isConnected.collectAsStateWithLifecycle()
             val serverUrl by viewModel.serverUrl.collectAsStateWithLifecycle()
             val repairDeadlineUnix by viewModel.repairDeadlineUnix.collectAsStateWithLifecycle()
+            val failedEventsCount by viewModel.failedEventsCount.collectAsStateWithLifecycle()
             val deleteDefault by viewModel.deleteDefault.collectAsStateWithLifecycle()
             val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
@@ -134,6 +136,10 @@ fun SettingsScreen(
                             deadlineUnix = repairDeadlineUnix,
                             onClick = { currentPage = SettingsPage.Connection },
                         )
+                    }
+
+                    if (SettingsViewModel.shouldShowFailedEvents(failedEventsCount)) {
+                        FailedEventsCard(count = failedEventsCount)
                     }
 
                     val deleteDefaultLabel = when (deleteDefault) {
@@ -327,6 +333,47 @@ private fun RepairPromptCard(deadlineUnix: Long, onClick: () -> Unit) {
         ) {
             Text(
                 text = stringResource(R.string.settings_repair_before, deadline),
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+/** Events this device sent that failed on the server; only an admin there can re-queue them. */
+@Composable
+private fun FailedEventsCard(count: Long) {
+    // Plural selection takes an Int; the text still shows the full count.
+    val quantity = count.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer
+        ),
+        shape = MaterialTheme.shapes.medium
+    ) {
+        ListItem(
+            supportingContent = {
+                Text(
+                    text = stringResource(R.string.settings_failed_events_detail),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            },
+            leadingContent = {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.size(20.dp),
+                )
+            },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+        ) {
+            Text(
+                text = pluralStringResource(R.plurals.settings_failed_events, quantity, count),
                 color = MaterialTheme.colorScheme.onErrorContainer,
                 fontWeight = FontWeight.Bold
             )

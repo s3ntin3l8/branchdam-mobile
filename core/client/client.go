@@ -57,6 +57,9 @@ type Client struct {
 	// pendingRemovals is the latest handshake's pendingRemovalsCount plus
 	// one: 0 unknown (no handshake yet, or a server without the field).
 	pendingRemovals atomic.Int64
+	// failedEvents is the latest handshake's failedEventsCount, 0 also
+	// while unknown.
+	failedEvents atomic.Int64
 	// ingestTarget is the latest handshake's ingestTarget (*IngestTarget),
 	// nil when unknown.
 	ingestTarget atomic.Pointer[IngestTarget]

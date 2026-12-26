@@ -56,6 +56,10 @@ type HandshakeResponse struct {
 	// device after an "everywhere" trash (branchDAM#1261). nil when the
 	// server does not say (an older server).
 	PendingRemovalsCount *int64 `json:"pendingRemovalsCount,omitempty"`
+	// FailedEventsCount is how many events this device posted that the
+	// server marked permanently FAILED; a server admin re-queuing them
+	// lowers it. nil when the server does not say (an older server).
+	FailedEventsCount *int64 `json:"failedEventsCount,omitempty"`
 }
 
 // Removal is one pending removal from GET /api/v1/agent/removals.

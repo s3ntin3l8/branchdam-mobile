@@ -41,6 +41,7 @@ func (c *Client) Handshake(ctx context.Context, lastProcessedEventUUID string) (
 	c.recordMinClientVersion(resp.MinClientVersion)
 	c.recordDeleteAction(resp.DeleteAction, resp.DeleteDefault)
 	c.recordPendingRemovals(resp.PendingRemovalsCount)
+	c.recordFailedEvents(resp.FailedEventsCount)
 	c.recordIngestTarget(resp.IngestTarget)
 	// A rotated key (branchDAM S13) is stored through the KeyStore,
 	// switched to and adopted right here; the confirming handshake's

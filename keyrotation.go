@@ -93,6 +93,16 @@ func (e *Engine) RepairDeadlineUnix() (int64, error) {
 	return e.client.RepairDeadlineUnix(), nil
 }
 
+// FailedEventsCount returns how many of this device's events the server has
+// marked permanently FAILED, from the latest handshake, or 0 while unknown.
+// See client.Client.FailedEvents.
+func (e *Engine) FailedEventsCount() (int64, error) {
+	if err := e.requireOpen(); err != nil {
+		return 0, err
+	}
+	return e.client.FailedEvents(), nil
+}
+
 // DeleteAction returns what the pairing does with a device delete, from the
 // latest handshake: "ignore", "trash", "ask" or "hide_and_review", or "" while
 // unknown (no handshake yet, or a server without the handshake fields).
