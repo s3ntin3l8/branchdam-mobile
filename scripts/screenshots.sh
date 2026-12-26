@@ -20,8 +20,7 @@ set -euo pipefail
 #      scripts/avd/config.ini (1170x2532 at 480 dpi) on the API 35
 #      google_apis x86_64 system image, built in a scratch ANDROID_AVD_HOME,
 #      so no AVD of the user's is read or written and every machine
-#      captures the same device. SELinux is permissive in that AVD, see
-#      start_emulator for why.
+#      captures the same device.
 #   3. Starts the branchDAM demo (`make demo`'s scripts/demo/instance.mjs)
 #      from the sibling checkout: synthetic media, scratch config/DB,
 #      127.0.0.1:3975, its clock fixed at DEMO_NOW. The emulator reaches it

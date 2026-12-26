@@ -325,11 +325,15 @@ func forgetRemoval(tx *sql.Tx, localID string, now int64) error {
 	if !removed {
 		return nil
 	}
-	// Older iOS builds queued events under "ph://<id>".
+	// Older iOS builds queued events under "ph://<id>", and older shells under
+	// the node UUID, which is read from the row before it goes.
 	if _, err := tx.Exec(`UPDATE event_queue SET status = ?, error_msg = ?, updated_at_unix = ?
 		WHERE event_type = 'EVENT_NODE_DELETED' AND status IN ('PENDING', 'IN_PROGRESS')
-		AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.localId') END IN (?, 'ph://' || ?)`,
-		string(EventSkipped), "delete not sent: removed because the server asked", now, localID, localID); err != nil {
+		AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.localId') END IN (
+			SELECT ? UNION ALL SELECT 'ph://' || ?
+			UNION ALL SELECT node_uuid FROM server_removal WHERE local_id = ? AND result = ? AND node_uuid != '')`,
+		string(EventSkipped), "delete not sent: removed because the server asked", now,
+		localID, localID, localID, RemovalRemoved); err != nil {
 		return fmt.Errorf("skip removal's queued delete failed: %w", err)
 	}
 	if _, err := tx.Exec(`DELETE FROM server_removal WHERE local_id = ? AND result = ? AND acked = 1`, localID, RemovalRemoved); err != nil {

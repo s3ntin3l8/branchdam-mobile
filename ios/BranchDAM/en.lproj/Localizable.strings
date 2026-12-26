@@ -292,7 +292,7 @@
 "QR scanning requires a device with a camera." = "QR scanning requires a device with a camera.";
 "branchDAM is not allowed to use the camera. Allow it in Settings, or enter the server details manually." = "branchDAM is not allowed to use the camera. Allow it in Settings, or enter the server details manually.";
 "The camera is restricted on this device, for example by Screen Time or device management. Enter the server details manually." = "The camera is restricted on this device, for example by Screen Time or device management. Enter the server details manually.";
-"The camera could not be started: %@" = "The camera could not be started: %@";
+"The camera could not be started. Try again, or enter the server details manually." = "The camera could not be started. Try again, or enter the server details manually.";
 "This is not a branchDAM pairing code." = "This is not a branchDAM pairing code.";
 
 /* SD card import */

@@ -204,7 +204,8 @@ struct ConnectionForm<Status: View>: View {
             agentId = PairingCredentialStore(store: AppleKeychain.shared).resolvedAgentID()
         }
         .sheet(isPresented: $showQrScanner) {
-            QrScanSheet { config in
+            // This form is the manual entry, so closing the scanner is enough.
+            QrScanSheet(onEnterManually: {}) { config in
                 serverUrl = config.serverUrl
                 apiKey = config.apiKey
                 agentId = config.agentId

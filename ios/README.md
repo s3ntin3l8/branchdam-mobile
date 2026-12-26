@@ -7,7 +7,7 @@ Native iOS companion module for branchDAM built with SwiftUI, Swift Concurrency,
 - **UI Layer:** SwiftUI views with dual-pane support and safe space reclaim audit queue.
 - **Background Ingest:** `PHPhotoLibraryChangeObserver` tracking camera roll mutations from a persisted position (a PhotoKit persistent change token, falling back to a creation-date cursor), with new assets staged in the core's `pending_import` table before the position advances. Additions become imports (or a confirmation notification whose actions reach `ImportNotificationDelegate`); removals become delete events.
 - **Background Sync:** a `BGProcessingTask` (`com.branchdam.mobile.sync`), scheduled when the app enters the background and after pairing, and rescheduled by each run. Uploads are streamed by the Go core's own HTTP client; there is no `URLSession` background uploader.
-- **Native Core:** Swift wrapper (`BranchDamCoreBridge.swift`) around the gomobile-bound `branchdam.xcframework` produced by `make mobile-build-ios`. Sub-issue A wires the bridge; sub-issue B fleshes out the engine API.
+- **Native Core:** Swift wrapper (`BranchDamCoreBridge.swift`) around the gomobile-bound `branchdam.xcframework` produced by `make mobile-build-ios`.
 
 ## Sideloading with Personal Apple ID
 

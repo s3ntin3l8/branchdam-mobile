@@ -16,7 +16,9 @@ import kotlinx.coroutines.flow.asStateFlow
  * caller saves config → [consumeApplyResult] / [onDismiss] re-arms
  * the scan gate so a second QR can be scanned.
  */
-class QrScanViewModel : ViewModel() {
+class QrScanViewModel(
+    private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000 },
+) : ViewModel() {
 
     sealed interface ApplyResult {
         data class Applied(val config: PairingConfig) : ApplyResult
@@ -36,10 +38,14 @@ class QrScanViewModel : ViewModel() {
 
     private val _foreignCode = MutableStateFlow(false)
 
+    /** When a foreign code was last read, or null since the last pairing code. */
+    private var foreignSeenAtMillis: Long? = null
+
     /**
      * True while the "Not a branchDAM code" message is up. The same
-     * code is read again on every frame; a state flag (rather than a
-     * one-shot event) keeps that from stacking or restarting messages.
+     * code is read again on every frame, so the message is raised once
+     * per episode: only after no foreign code was read for
+     * [FOREIGN_CODE_GAP_MILLIS].
      */
     val foreignCode: StateFlow<Boolean> = _foreignCode.asStateFlow()
 
@@ -67,10 +73,16 @@ class QrScanViewModel : ViewModel() {
     fun onQrCodeScanned(payload: String) {
         val config = QrParser.parseQrPayload(payload)
         if (config == null) {
-            _foreignCode.value = true
+            val now = nowMillis()
+            val seenAt = foreignSeenAtMillis
+            if (seenAt == null || now - seenAt >= FOREIGN_CODE_GAP_MILLIS) {
+                _foreignCode.value = true
+            }
+            foreignSeenAtMillis = now
             resetScan()
             return
         }
+        foreignSeenAtMillis = null
         _foreignCode.value = false
         _parsedConfig.value = config
         _showConfirm.value = true
@@ -93,5 +105,9 @@ class QrScanViewModel : ViewModel() {
     fun consumeApplyResult() {
         _applyResult.value = null
         resetScan()
+    }
+
+    companion object {
+        const val FOREIGN_CODE_GAP_MILLIS = 1_000L
     }
 }
