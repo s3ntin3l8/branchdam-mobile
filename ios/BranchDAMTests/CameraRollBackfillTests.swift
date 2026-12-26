@@ -66,6 +66,8 @@ final class CameraRollBackfillTests: XCTestCase {
             notifier: AppleCameraRollImportNotifier(
                 engine: engine,
                 stager: stager,
+                budget: .open(),
+                approvals: .ephemeral(),
                 afterImport: { _, _ in },
                 linkPairedVideo: { _, _, _, _ in }
             ),

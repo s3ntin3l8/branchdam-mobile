@@ -929,7 +929,7 @@ final class GalleryViewModelTests: XCTestCase {
             importAssets: { items, force, _, _ in
                 recorder.passedIDs = items.map(\.localId)
                 recorder.forceReupload = force
-                return items.count
+                return ImportOutcome(queued: items.count)
             },
             triggerSync: {}
         )
@@ -1057,7 +1057,7 @@ final class GalleryViewModelTests: XCTestCase {
                 onFirstQueued?()
                 progress?(2, items.count)
                 // Simulate 1 queued, 1 failed.
-                return 1
+                return ImportOutcome(queued: 1)
             },
             triggerSync: { syncCounter.increment() },
             loadMediaStatuses: { statusBox.get() },
@@ -1113,7 +1113,7 @@ final class GalleryViewModelTests: XCTestCase {
             importAssets: { items, _, progress, onFirstQueued in
                 progress?(items.count, items.count)
                 onFirstQueued?()
-                return items.count
+                return ImportOutcome(queued: items.count)
             },
             triggerSync: {},
             loadMediaStatuses: { nil },
@@ -1150,7 +1150,7 @@ final class GalleryViewModelTests: XCTestCase {
             defaults: makeDefaults(),
             importAssets: { items, _, _, _ in
                 recorder.names = items.map(\.filename)
-                return 1
+                return ImportOutcome(queued: 1)
             },
             triggerSync: {},
             loadMediaStatuses: { ["SAMENAME-1": "COMPLETED", "IMG_SAMENAME.JPG": "COMPLETED"] },

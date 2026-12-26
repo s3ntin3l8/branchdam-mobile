@@ -83,9 +83,13 @@ struct BranchDAMApp: App {
             .preferredColorScheme(resolvedColorScheme)
             // Picks up an unfinished camera-roll backfill, on launch and on
             // every return to the foreground.
-            .onAppear { CameraRollBackfill.shared.resumeIfAppActive() }
+            .onAppear {
+                    CameraRollBackfill.shared.resumeIfAppActive()
+                    AppleCameraRollImportNotifier.shared.resumeDeferredIfAppActive()
+                }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 CameraRollBackfill.shared.resume()
+                AppleCameraRollImportNotifier.shared.resumeDeferred()
             }
         }
         .onChange(of: scenePhase) { _, phase in

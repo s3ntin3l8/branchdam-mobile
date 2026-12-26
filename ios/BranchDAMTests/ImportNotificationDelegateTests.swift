@@ -178,7 +178,7 @@ final class ImportNotificationDelegateTests: XCTestCase {
 
     func testDelegateRoutesIntoTheNotifier() {
         let engine = FakePendingImportEngine()
-        let notifier = AppleCameraRollImportNotifier(engine: engine, stager: FakeAssetStager(), afterImport: { _, _ in })
+        let notifier = AppleCameraRollImportNotifier(engine: engine, stager: FakeAssetStager(), budget: .open(), approvals: .ephemeral(), afterImport: { _, _ in })
         _ = notifier.stagePendingAsset(DiscoveredAsset(localIdentifier: "A/L0/001", filename: "a.heic", creationDateUnix: 1))
         let delegate = ImportNotificationDelegate { action, stagedBefore, done in
             notifier.handleAction(action, stagedBeforeUnix: stagedBefore) { _ in done() }

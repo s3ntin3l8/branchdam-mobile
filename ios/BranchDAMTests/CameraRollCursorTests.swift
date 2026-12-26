@@ -166,7 +166,7 @@ final class CameraRollIntakeTests: XCTestCase {
 
     func testStagingIntoTheEngineBeforeTheCursorMoves() {
         let engine = FakePendingImportEngine()
-        let notifier = AppleCameraRollImportNotifier(engine: engine, stager: FakeAssetStager(), afterImport: { _, _ in })
+        let notifier = AppleCameraRollImportNotifier(engine: engine, stager: FakeAssetStager(), budget: .open(), approvals: .ephemeral(), afterImport: { _, _ in })
 
         let result = CameraRollIntake.commit(
             assets: [asset("a", 1_010)],

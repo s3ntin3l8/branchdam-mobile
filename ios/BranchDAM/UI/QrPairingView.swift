@@ -274,6 +274,7 @@ private struct SyncSettingsView: View {
                         }
                         if newValue {
                             CameraRollBackfill.shared.resume()
+                            AppleCameraRollImportNotifier.shared.resumeDeferred()
                         }
                     }
                 Text("On: syncs run on Wi-Fi or mobile data. Off: syncs run on Wi-Fi only.")

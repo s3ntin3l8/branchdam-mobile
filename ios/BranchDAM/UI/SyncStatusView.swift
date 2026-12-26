@@ -31,6 +31,8 @@ final class SyncStatusViewModel: ObservableObject {
     @Published var retryingEditCount = 0
     /// Assets awaiting an import decision; none while auto-import is on.
     @Published var pendingImports: [PendingImportItem] = []
+    /// Asked for by the user, not copied yet.
+    @Published var waitingImportCount = 0
     @Published var isApplyingImportAction = false
     /// Notifications are denied and auto-import is off, so new photos are
     /// not announced.
@@ -110,6 +112,11 @@ final class SyncStatusViewModel: ObservableObject {
         let rows: [PendingImportItem]? = await withCheckedContinuation { continuation in
             pendingImportsQueue.async { [importer] in
                 continuation.resume(returning: importer.listPendingAssets())
+            }
+        }
+        waitingImportCount = await withCheckedContinuation { continuation in
+            pendingImportsQueue.async { [importer] in
+                continuation.resume(returning: importer.waitingImportCount())
             }
         }
         if autoImportEnabled {
@@ -442,6 +449,11 @@ public struct SyncStatusView: View {
                         .accessibilityIdentifier("serverStorageFullBanner")
                     }
 
+                    if viewModel.waitingImportCount > 0 {
+                        Label("\(viewModel.waitingImportCount) waiting to be copied: needs Wi-Fi or free space, or for uploads to finish", systemImage: "clock")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
                     if !viewModel.pendingImports.isEmpty {
                         pendingImportsCard
                     }
