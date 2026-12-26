@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"strings"
 	"time"
@@ -12,16 +14,17 @@ import (
 	"github.com/s3ntin3l8/branchdam-mobile/core/queue"
 )
 
-// Event types the engine translates at dispatch time. Both are queued in a
-// device-local form keyed by local media IDs (LineageIntent, DeleteIntent)
-// because the server node UUIDs are usually not known yet when the shell
-// enqueues them; SyncEvents resolves the local IDs to node UUIDs through
-// local_media_state and sends the server's own payload schema
-// (EdgeAttachedPayload / NodeDeletedPayload in branchDAM's
-// internal/agent/types.go). Any other event type is sent verbatim.
+// Event types the engine translates at dispatch time. They are queued in a
+// device-local form keyed by local media IDs (LineageIntent, DeleteIntent,
+// RestoreIntent) because the server node UUIDs are usually not known yet when
+// the shell enqueues them; SyncEvents resolves the local IDs to node UUIDs
+// through local_media_state and sends the server's own payload schema
+// (EdgeAttachedPayload / NodeDeletedPayload / NodeRestoredPayload in
+// branchDAM's internal/agent/types.go). Any other event type is sent verbatim.
 const (
 	EventEdgeAttached = "EVENT_EDGE_ATTACHED"
 	EventNodeDeleted  = "EVENT_NODE_DELETED"
+	EventNodeRestored = "EVENT_NODE_RESTORED"
 )
 
 // LineageIntent is the queued, device-local form of an EVENT_EDGE_ATTACHED.
@@ -42,21 +45,27 @@ type LineageIntent struct {
 // DeleteIntent is the queued, device-local form of an EVENT_NODE_DELETED.
 type DeleteIntent struct {
 	LocalID string `json:"localId"`
-	// Scope is DeleteScopeHere, DeleteScopeEverywhere or empty (the server
-	// then applies the pairing's deleteDefault).
+	// Scope is DeleteScopeHere, DeleteScopeEverywhere, DeleteScopeReview or
+	// empty (the server then applies the pairing's setting).
 	Scope string `json:"scope,omitempty"`
 }
 
 // The scopes of a delete event (branchDAM#1260): "here" keeps the node on
-// the server, "everywhere" trashes it even when another device uploaded it.
+// the server, "everywhere" trashes it even when another device uploaded it,
+// "review" keeps the file, hides it from Immich and lists it for review.
 const (
 	DeleteScopeHere       = "here"
 	DeleteScopeEverywhere = "everywhere"
+	DeleteScopeReview     = "review"
 )
 
 // ValidDeleteScope reports whether s is a scope the server accepts, or empty.
 func ValidDeleteScope(s string) bool {
-	return s == "" || s == DeleteScopeHere || s == DeleteScopeEverywhere
+	switch s {
+	case "", DeleteScopeHere, DeleteScopeEverywhere, DeleteScopeReview:
+		return true
+	}
+	return false
 }
 
 // EncodeLineageIntent serialises a LineageIntent for the event queue.
@@ -174,6 +183,9 @@ type dispatchPlan struct {
 	action  dispatchAction
 	payload string
 	reason  string
+	// hidScope is the scope of a delete to be sent that hides the server
+	// node ("everywhere" or "review"), else "".
+	hidScope string
 }
 
 func sendPlan(payload string) dispatchPlan { return dispatchPlan{action: actionSend, payload: payload} }
@@ -190,6 +202,8 @@ func (e *Engine) planEvent(evt *queue.EventItem) dispatchPlan {
 		return e.planEdgeAttached(evt)
 	case EventNodeDeleted:
 		return e.planNodeDeleted(evt)
+	case EventNodeRestored:
+		return e.planNodeRestored(evt)
 	default:
 		return sendPlan(evt.PayloadJSON)
 	}
@@ -282,57 +296,137 @@ func (e *Engine) planEdgeAttached(evt *queue.EventItem) dispatchPlan {
 	return sendPlan(string(b))
 }
 
+// learnReviewScope handshakes, before a batch holding a "review" delete is
+// planned, when this process has not yet heard whether the server accepts
+// that scope. A failure leaves such events deferred for a later batch.
+func (e *Engine) learnReviewScope(ctx context.Context, events []*queue.EventItem) {
+	if e.c == nil {
+		return
+	}
+	if _, known := e.c.ReviewScopeSupport(); known {
+		return
+	}
+	for _, evt := range events {
+		var in DeleteIntent
+		if evt.EventType != EventNodeDeleted || json.Unmarshal([]byte(evt.PayloadJSON), &in) != nil || in.Scope != DeleteScopeReview {
+			continue
+		}
+		hctx, done := e.uploadContext(ctx, reachabilityProbeTimeout)
+		defer done()
+		if _, err := e.c.Handshake(hctx, ""); err != nil {
+			slog.Debug("engine: handshake before a review delete failed", "err", err)
+		}
+		return
+	}
+}
+
+// planNodeDeleted plans a delete event and, once it is decided, records that
+// the item is gone from the phone. A deferred or retried event records nothing,
+// so of several copies deleted together exactly the last one is sent.
 func (e *Engine) planNodeDeleted(evt *queue.EventItem) dispatchPlan {
+	plan, localID := e.decideNodeDeleted(evt)
+	if localID != "" && (plan.action == actionSend || plan.action == actionSkip) {
+		queued, err := e.q.SetMediaLocalDeleted(localID, evt.ID, plan.hidScope)
+		if err != nil {
+			return planf(actionRetry, "record delete of %q: %v", localID, err)
+		}
+		if !queued {
+			return planf(actionSkip, "delete not sent: %q was restored", localID)
+		}
+	}
+	return plan
+}
+
+// decideNodeDeleted returns the plan for a delete event and the
+// local_media_state row it is about ("" when there is none).
+func (e *Engine) decideNodeDeleted(evt *queue.EventItem) (dispatchPlan, string) {
 	var in DeleteIntent
 	if err := json.Unmarshal([]byte(evt.PayloadJSON), &in); err != nil {
-		return planf(actionFail, "malformed queued delete event: %v", err)
+		return planf(actionFail, "malformed queued delete event: %v", err), ""
 	}
 	if in.LocalID == "" {
-		return planf(actionFail, "malformed queued delete event: localId is required")
+		return planf(actionFail, "malformed queued delete event: localId is required"), ""
 	}
 	if !ValidDeleteScope(in.Scope) {
-		return planf(actionFail, "malformed queued delete event: unknown scope %q", in.Scope)
+		return planf(actionFail, "malformed queued delete event: unknown scope %q", in.Scope), ""
 	}
 	m, err := e.resolveLocalMedia(in.LocalID)
 	if err != nil {
-		return planf(actionRetry, "resolve %q: %v", in.LocalID, err)
+		return planf(actionRetry, "resolve %q: %v", in.LocalID, err), ""
 	}
 	if !m.known {
-		return planf(actionSkip, "delete not sent: %q was never enqueued for upload", in.LocalID)
+		return planf(actionSkip, "delete not sent: %q was never enqueued for upload", in.LocalID), ""
 	}
 	if m.offloaded {
 		// Reclaim deletes only the phone copy; the server master is now
 		// the only copy and must never be trashed by this device.
-		return planf(actionSkip, "delete not sent: %q was reclaimed (offloaded), the server master is kept", in.LocalID)
+		return planf(actionSkip, "delete not sent: %q was reclaimed (offloaded), the server master is kept", in.LocalID), m.localID
 	}
 	if m.downloaded {
 		// A copy saved from the server is not the master: deleting it
 		// removes the local file only.
-		return planf(actionSkip, "delete not sent: %q is a copy saved from the server, the server master is kept", in.LocalID)
+		return planf(actionSkip, "delete not sent: %q is a copy saved from the server, the server master is kept", in.LocalID), m.localID
 	}
 	removed, err := e.q.IsRemovedByServer(m.localID)
 	if err != nil {
-		return planf(actionRetry, "resolve %q: %v", in.LocalID, err)
+		return planf(actionRetry, "resolve %q: %v", in.LocalID, err), m.localID
 	}
 	if removed {
 		// The user removed it because the server trashed it everywhere:
 		// reporting the delete back would echo the server's own trash.
-		return planf(actionSkip, "delete not sent: %q was removed because the server asked", in.LocalID)
+		return planf(actionSkip, "delete not sent: %q was removed because the server asked", in.LocalID), m.localID
 	}
 	if m.nodeUUID == "" {
 		if m.uploadPending {
 			if !e.deferralExpired(evt) {
-				return planf(actionDefer, "waiting for the upload of %q to finish", in.LocalID)
+				return planf(actionDefer, "waiting for the upload of %q to finish", in.LocalID), m.localID
 			}
-			return planf(actionSkip, "delete not sent: the upload of %q did not complete within %s", in.LocalID, EventDeferralMaxAge)
+			return planf(actionSkip, "delete not sent: the upload of %q did not complete within %s", in.LocalID, EventDeferralMaxAge), m.localID
 		}
-		return planf(actionSkip, "delete not sent: %q was never uploaded", in.LocalID)
+		return planf(actionSkip, "delete not sent: %q was never uploaded", in.LocalID), m.localID
 	}
-	b, err := json.Marshal(nodeDeletedPayload{NodeUUID: m.nodeUUID, Scope: in.Scope})
+	shared, err := e.q.HasOtherLiveMediaOnNode(m.localID, m.nodeUUID)
 	if err != nil {
-		return planf(actionFail, "encode delete event: %v", err)
+		return planf(actionRetry, "resolve %q: %v", in.LocalID, err), m.localID
 	}
-	return sendPlan(string(b))
+	if shared {
+		return planf(actionSkip, "delete not sent: another item on this phone still uses the server copy of %q", in.LocalID), m.localID
+	}
+	held, err := e.q.HasUnsentRestoreBefore(EventNodeRestored, evt.ID, m.nodeUUID)
+	if err != nil {
+		return planf(actionRetry, "resolve %q: %v", in.LocalID, err), m.localID
+	}
+	if held {
+		return planf(actionDefer, "waiting for the earlier restore of %q to be sent", in.LocalID), m.localID
+	}
+	scope := in.Scope
+	if scope == DeleteScopeReview && e.c != nil {
+		// The shell may be following a setting it remembered from another
+		// or a newer server. One without the scope would reject the event,
+		// and no scope could trash the file there, so it is kept.
+		supported, known := e.c.ReviewScopeSupport()
+		if !known {
+			return planf(actionDefer, "waiting for a handshake to send the delete of %q for review", in.LocalID), m.localID
+		}
+		if !supported {
+			scope = DeleteScopeHere
+		}
+	}
+	b, err := json.Marshal(nodeDeletedPayload{NodeUUID: m.nodeUUID, Scope: scope})
+	if err != nil {
+		return planf(actionFail, "encode delete event: %v", err), m.localID
+	}
+	plan := sendPlan(string(b))
+	if scope == DeleteScopeEverywhere || scope == DeleteScopeReview {
+		plan.hidScope = scope
+	}
+	return plan, m.localID
+}
+
+// MarkMediaRestored records that a deleted item is back on the phone and
+// drops its unsent delete events.
+func (e *Engine) MarkMediaRestored(localID string) error {
+	return e.q.MarkMediaRestored(EventNodeDeleted, localIDCandidates(localID))
 }
 
 func (e *Engine) deferralExpired(evt *queue.EventItem) bool {
@@ -402,6 +496,15 @@ func (e *Engine) resolveLocalMedia(localID string) (resolvedMedia, error) {
 	}
 
 	out := resolvedMedia{known: true, localID: state.LocalID, nodeUUID: state.NodeUUID, offloaded: state.IsOffloaded}
+	// A node on another server says nothing to this one: the item reads as
+	// not uploaded, so an event about it waits for, or skips like, an upload.
+	other, err := e.q.IsMediaOnOtherServer(state.LocalID)
+	if err != nil {
+		return resolvedMedia{}, err
+	}
+	if other {
+		out.nodeUUID = ""
+	}
 	dl, err := e.q.IsDownloadedCopy(state.LocalID)
 	if err != nil {
 		return resolvedMedia{}, err
@@ -415,7 +518,13 @@ func (e *Engine) resolveLocalMedia(localID string) (resolvedMedia, error) {
 		if item != nil {
 			switch item.Status {
 			case queue.UploadCompleted:
-				out.nodeUUID = item.NodeUUID
+				other, err := e.q.IsUploadOnOtherServer(item.ID)
+				if err != nil {
+					return resolvedMedia{}, err
+				}
+				if !other {
+					out.nodeUUID = item.NodeUUID
+				}
 			case queue.UploadPending, queue.UploadInProgress:
 				out.uploadPending = true
 			}

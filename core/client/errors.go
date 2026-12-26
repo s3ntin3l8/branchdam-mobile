@@ -1,6 +1,7 @@
 package client
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -24,6 +25,9 @@ type ClientError struct {
 	// MaxErrorBodyBytes), kept so callers can record why the server
 	// rejected a request. Like Cause, it is not part of Error().
 	Body string
+	// ServerCode is the server's stable error code from that body (see
+	// ClassifyServerCode); "" when it carried none.
+	ServerCode string
 }
 
 // Error implements the error interface. The body/cause is intentionally
@@ -72,7 +76,44 @@ const (
 	// quota is full (branchDAM#1243). Retrying fails the same way until
 	// space is freed, so the engine pauses uploads without using a retry.
 	CodeStorageFull = "STORAGE_FULL"
+	// CodePathReserved: the server answered 400 PATH_RESERVED, the path
+	// names a file it keeps for itself (.trash/, *.part). Permanent.
+	CodePathReserved = "PATH_RESERVED"
+	// CodePathConflict: the server answered 409 PATH_CONFLICT, another
+	// live node already holds the path. Permanent.
+	CodePathConflict = "PATH_CONFLICT"
+	// CodeAccountDisabled: the server answered 403 ACCOUNT_DISABLED, the
+	// user who paired this device is disabled. Nothing is revoked: the
+	// device waits for an admin to re-enable the account; re-pairing does
+	// not help.
+	CodeAccountDisabled = "ACCOUNT_DISABLED"
 )
+
+// codeForResponse is CodeForStatus that first reads the "code" of the
+// server's problem+json body, passing through the codes the client acts on.
+// A body cut off mid-JSON reads as carrying no code, so callers pass the
+// whole body, or at least MaxErrorBodyBytes of it for the short 403 envelope.
+func codeForResponse(status int, body []byte) string {
+	var problem struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(body, &problem) == nil {
+		switch {
+		case status == http.StatusBadRequest && problem.Code == CodePathReserved,
+			status == http.StatusConflict && problem.Code == CodePathConflict,
+			status == http.StatusForbidden && problem.Code == CodeAccountDisabled:
+			return problem.Code
+		}
+	}
+	return CodeForStatus(status)
+}
+
+// IsAccountDisabledError reports whether err is (or wraps) a ClientError for
+// a disabled account.
+func IsAccountDisabledError(err error) bool {
+	var ce *ClientError
+	return errors.As(err, &ce) && ce.Code == CodeAccountDisabled
+}
 
 // CodeForStatus returns the ClientError code for a non-2xx HTTP status:
 // CodeAuthFailed for 401 and 403, CodeStorageFull for 507, CodeNetworkError
@@ -100,11 +141,13 @@ func IsAuthStatus(status int) bool {
 	return status == 401 || status == 403
 }
 
-// IsAuthError reports whether err is (or wraps) a ClientError for a
-// credential rejection.
+// IsAuthError reports whether err is (or wraps) a ClientError saying the
+// server refuses this device as a whole: rejected credentials or a disabled
+// account. A sync stops on either without using a retry; only the former
+// calls for re-pairing.
 func IsAuthError(err error) bool {
 	var ce *ClientError
-	return errors.As(err, &ce) && ce.Code == CodeAuthFailed
+	return errors.As(err, &ce) && (ce.Code == CodeAuthFailed || ce.Code == CodeAccountDisabled)
 }
 
 // IsNoResponseError reports whether err is (or wraps) a ClientError for a

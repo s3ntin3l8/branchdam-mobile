@@ -25,6 +25,8 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         AppleCameraRollImportNotifier(
             engine: engine,
             stager: FakeAssetStager(failing: failing),
+            budget: .open(),
+            approvals: .ephemeral(),
             afterImport: { [recorder = self.recorder!] action, queued in
                 recorder.record(action, queued)
             }
@@ -103,6 +105,8 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         let notifier = AppleCameraRollImportNotifier(
             engine: engine,
             stager: FakeAssetStager(livePhotos: ["A/L0/001"]),
+            budget: .open(),
+            approvals: .ephemeral(),
             afterImport: { _, _ in },
             linkPairedVideo: { still, video, stillName, videoName in
                 links.record("\(still) -> \(video) (\(stillName), \(videoName))")
@@ -125,18 +129,22 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         let failing = AppleCameraRollImportNotifier(
             engine: engine,
             stager: FakeAssetStager(livePhotos: ["A/L0/001"], failingVideos: ["A/L0/001"]),
+            budget: .open(),
+            approvals: .ephemeral(),
             afterImport: { _, _ in },
             linkPairedVideo: { _, _, _, _ in }
         )
 
         XCTAssertTrue(run(failing, .importNow))
         XCTAssertEqual(engine.enqueued.map { $0.localID }, ["A/L0/001"])
-        XCTAssertEqual(failing.getPendingAssets().map(\.localId), ["A/L0/001"],
+        XCTAssertEqual(engine.listPendingImports()?.map(\.localId), ["A/L0/001"],
                        "the row must survive until the motion track is queued")
 
         let working = AppleCameraRollImportNotifier(
             engine: engine,
             stager: FakeAssetStager(livePhotos: ["A/L0/001"]),
+            budget: .open(),
+            approvals: .ephemeral(),
             afterImport: { _, _ in },
             linkPairedVideo: { _, _, _, _ in }
         )
@@ -148,7 +156,7 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
 
     func testImportStagesAFewAssetsAtATime() {
         let stager = ConcurrencyProbeStager()
-        let notifier = AppleCameraRollImportNotifier(engine: engine, stager: stager, afterImport: { _, _ in })
+        let notifier = AppleCameraRollImportNotifier(engine: engine, stager: stager, budget: .open(), approvals: .ephemeral(), afterImport: { _, _ in })
         for i in 0..<10 {
             _ = notifier.stagePendingAsset(asset("A/L0/\(i)"))
         }
@@ -164,7 +172,7 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         let notifier = makeNotifier()
         let queued = await notifier.importAssets([
             PendingImportItem(localId: "G/L0/001", filename: "g.heic", capturedAtUnix: 1, createdAtUnix: 0)
-        ])
+        ]).queued
 
         XCTAssertEqual(queued, 1)
         XCTAssertEqual(engine.enqueued.map { $0.localID }, ["G/L0/001"])
@@ -189,8 +197,8 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         let notifier = makeNotifier()
         let item = PendingImportItem(localId: "G/L0/002", filename: "g.heic", capturedAtUnix: 1, createdAtUnix: 0)
 
-        let first = await notifier.importAssets([item])
-        let again = await notifier.importAssets([item])
+        let first = await notifier.importAssets([item]).queued
+        let again = await notifier.importAssets([item]).queued
 
         XCTAssertEqual(first, 1)
         XCTAssertEqual(again, 1, "an asset already in the upload queue is not a failure")
@@ -202,7 +210,7 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         let item = PendingImportItem(localId: "G/L0/003", filename: "g.heic", capturedAtUnix: 1, createdAtUnix: 0)
         engine.statusOverrides["G/L0/003"] = "FAILED"
 
-        let queued = await notifier.importAssets([item])
+        let queued = await notifier.importAssets([item]).queued
 
         XCTAssertEqual(queued, 1)
         XCTAssertEqual(engine.enqueued.map { $0.localID }, ["G/L0/003"],
@@ -215,7 +223,7 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         engine.failStatusReads = true
         let item = PendingImportItem(localId: "G/L0/004", filename: "g.heic", capturedAtUnix: 1, createdAtUnix: 0)
 
-        let queued = await notifier.importAssets([item])
+        let queued = await notifier.importAssets([item]).queued
 
         XCTAssertEqual(queued, 1)
         XCTAssertEqual(engine.enqueued.map { $0.localID }, ["G/L0/004"])
@@ -250,7 +258,7 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         let notifier = makeNotifier(failing: ["G/L0/005"])
         let item = PendingImportItem(localId: "G/L0/005", filename: "g.heic", capturedAtUnix: 1, createdAtUnix: 0)
 
-        let queued = await notifier.importAssets([item])
+        let queued = await notifier.importAssets([item]).queued
 
         XCTAssertEqual(queued, 0)
         XCTAssertTrue(engine.enqueued.isEmpty, "an asset whose staging failed is not in the upload queue")
@@ -299,7 +307,7 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
             items,
             progress: { done, total in recorder.record(done: done, total: total) },
             onFirstQueued: { recorder.recordFirstQueued() }
-        )
+        ).queued
 
         XCTAssertEqual(queued, 2)
         XCTAssertEqual(recorder.events.count, 3)
@@ -320,7 +328,7 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         let queued = await notifier.importAssets(
             items,
             onFirstQueued: { firstQueued.value += 1 }
-        )
+        ).queued
 
         XCTAssertEqual(queued, 0)
         XCTAssertEqual(firstQueued.value, 0)
@@ -380,6 +388,61 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         XCTAssertTrue(notifier.getPendingAssets().isEmpty)
     }
 
+    /// The background task waits here before draining (#613):
+    /// `importAllPending`'s completion returns at once while a pass runs.
+    func testWhenAutoImportIdleWaitsForTheRunningPassAndItsFollowUp() {
+        _ = engine.stagePendingImport(PendingImportItem(localId: "A/L0/001", filename: "a.heic", capturedAtUnix: 1, createdAtUnix: 1))
+        let stager = HeldStager()
+        let notifier = AppleCameraRollImportNotifier(engine: engine, stager: stager, budget: .open(), approvals: .ephemeral(), afterImport: { _, _ in })
+        let idle = HandledFlag()
+        let finished = expectation(description: "auto-import idle")
+
+        let firstStaging = expectation(description: "first pass staging")
+        stager.onStage = { firstStaging.fulfill() }
+        notifier.importAllPending()
+        waitForRunningTime(for: [firstStaging], timeout: 15.0)
+
+        // A second request while the first runs is folded into a follow-up
+        // pass, which re-offers the asset the first one failed on.
+        notifier.importAllPending()
+        notifier.whenAutoImportIdle {
+            idle.value = true
+            finished.fulfill()
+        }
+
+        let secondStaging = expectation(description: "follow-up pass staging")
+        stager.onStage = { secondStaging.fulfill() }
+        stager.release()
+        waitForRunningTime(for: [secondStaging], timeout: 15.0)
+        XCTAssertFalse(idle.value)
+
+        stager.release()
+        waitForRunningTime(for: [finished], timeout: 15.0)
+    }
+
+    /// The scan requests the import and then waits, with nothing running
+    /// yet: the waiter must not overtake the request.
+    func testWhenAutoImportIdleWaitsForAPassRequestedJustBefore() {
+        _ = engine.stagePendingImport(PendingImportItem(localId: "A/L0/001", filename: "a.heic", capturedAtUnix: 1, createdAtUnix: 1))
+        let stager = HeldStager()
+        let notifier = AppleCameraRollImportNotifier(engine: engine, stager: stager, budget: .open(), approvals: .ephemeral(), afterImport: { _, _ in })
+        let idle = HandledFlag()
+        let finished = expectation(description: "auto-import idle")
+        let staging = expectation(description: "pass staging")
+        stager.onStage = { staging.fulfill() }
+
+        notifier.importAllPending()
+        notifier.whenAutoImportIdle {
+            idle.value = true
+            finished.fulfill()
+        }
+
+        waitForRunningTime(for: [staging], timeout: 15.0)
+        XCTAssertFalse(idle.value)
+        stager.release()
+        waitForRunningTime(for: [finished], timeout: 15.0)
+    }
+
     func testStillPairPlanSelectionUsesUniformTypeNotOrder() {
         let dng = UTType.rawImage.identifier
         let jpg = UTType.jpeg.identifier
@@ -433,6 +496,8 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         let notifier = AppleCameraRollImportNotifier(
             engine: engine,
             stager: stager,
+            budget: .open(),
+            approvals: .ephemeral(),
             afterImport: { _, _ in },
             linkAlternatePhoto: { parent, child, parentName, childName in
                 links.record("\(parent) -> \(child) (\(parentName), \(childName))")
@@ -464,13 +529,15 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
                 alternatePhotos: ["R/L0/001": (filename: "IMG_0001.JPG", alternateIsRaw: false, shouldLinkAsProRawPair: true)],
                 failingAlternates: ["R/L0/001"]
             ),
+            budget: .open(),
+            approvals: .ephemeral(),
             afterImport: { _, _ in },
             linkAlternatePhoto: { parent, child, _, _ in links.record("\(parent) -> \(child)") }
         )
 
         XCTAssertTrue(run(failing, .importNow))
         XCTAssertEqual(engine.enqueued.map(\.localID), ["R/L0/001"])
-        XCTAssertEqual(failing.getPendingAssets().map(\.localId), ["R/L0/001"])
+        XCTAssertEqual(engine.listPendingImports()?.map(\.localId), ["R/L0/001"])
         XCTAssertTrue(links.entries.isEmpty)
 
         let working = AppleCameraRollImportNotifier(
@@ -478,6 +545,8 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
             stager: FakeAssetStager(
                 alternatePhotos: ["R/L0/001": (filename: "IMG_0001.JPG", alternateIsRaw: false, shouldLinkAsProRawPair: true)]
             ),
+            budget: .open(),
+            approvals: .ephemeral(),
             afterImport: { _, _ in },
             linkAlternatePhoto: { parent, child, _, _ in links.record("\(parent) -> \(child)") }
         )
@@ -492,6 +561,8 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         let notifier = AppleCameraRollImportNotifier(
             engine: engine,
             stager: FakeAssetStager(),
+            budget: .open(),
+            approvals: .ephemeral(),
             afterImport: { _, _ in },
             linkAlternatePhoto: { parent, child, _, _ in links.record("\(parent) -> \(child)") }
         )
@@ -600,6 +671,8 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         let notifier = AppleCameraRollImportNotifier(
             engine: engine,
             stager: stager,
+            budget: .open(),
+            approvals: .ephemeral(),
             afterImport: { _, _ in },
             linkEdit: { parent, child, parentName, childName in
                 links.record("\(parent) -> \(child) (\(parentName), \(childName))")
@@ -635,18 +708,22 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
                 editedAssets: ["E/L0/001": "FullSizeRender.jpg"],
                 failingEdits: ["E/L0/001"]
             ),
+            budget: .open(),
+            approvals: .ephemeral(),
             afterImport: { _, _ in },
             linkEdit: { parent, child, _, _ in links.record("\(parent) -> \(child)") }
         )
 
         XCTAssertTrue(run(failing, .importNow))
         XCTAssertEqual(engine.enqueued.map(\.localID), ["E/L0/001"])
-        XCTAssertEqual(failing.getPendingAssets().map(\.localId), ["E/L0/001"])
+        XCTAssertEqual(engine.listPendingImports()?.map(\.localId), ["E/L0/001"])
         XCTAssertTrue(links.entries.isEmpty)
 
         let working = AppleCameraRollImportNotifier(
             engine: engine,
             stager: FakeAssetStager(editedAssets: ["E/L0/001": "FullSizeRender.jpg"]),
+            budget: .open(),
+            approvals: .ephemeral(),
             afterImport: { _, _ in },
             linkEdit: { parent, child, _, _ in links.record("\(parent) -> \(child)") }
         )
@@ -665,6 +742,8 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         let notifier = AppleCameraRollImportNotifier(
             engine: engine,
             stager: FakeAssetStager(editedAssets: ["E/L0/001": "FullSizeRender.jpg"]),
+            budget: .open(),
+            approvals: .ephemeral(),
             afterImport: { _, _ in },
             linkEdit: { parent, child, _, _ in links.record("\(parent) -> \(child)") }
         )
@@ -678,6 +757,7 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         XCTAssertEqual(
             GalleryViewModel.effectiveBackupStatus(
                 id: "E/L0/001",
+                hasPairedVideo: false,
                 hasAlternatePhoto: false,
                 hasEdit: true,
                 primaryStatus: "COMPLETED",
@@ -688,6 +768,7 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         XCTAssertEqual(
             GalleryViewModel.effectiveBackupStatus(
                 id: "E/L0/001",
+                hasPairedVideo: false,
                 hasAlternatePhoto: false,
                 hasEdit: true,
                 primaryStatus: "COMPLETED",
@@ -698,6 +779,7 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         XCTAssertEqual(
             GalleryViewModel.effectiveBackupStatus(
                 id: "E/L0/001",
+                hasPairedVideo: false,
                 hasAlternatePhoto: true,
                 hasEdit: true,
                 primaryStatus: "OFFLOADED",
@@ -767,6 +849,31 @@ private final class ConcurrencyProbeStager: AssetStager, @unchecked Sendable {
             self.lock.unlock()
             completion("/staged/\(localIdentifier.replacingOccurrences(of: "/", with: "_"))")
         }
+    }
+}
+
+/// Holds each staging call until `release`, which then fails it.
+private final class HeldStager: AssetStager, @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: (@Sendable (String?) -> Void)?
+    private var _onStage: (() -> Void)?
+
+    var onStage: (() -> Void)? {
+        get { lock.withLock { _onStage } }
+        set { lock.withLock { _onStage = newValue } }
+    }
+
+    func stage(localIdentifier: String, filename: String, completion: @escaping @Sendable (String?) -> Void) {
+        lock.withLock { held = completion }
+        onStage?()
+    }
+
+    func release() {
+        let completion = lock.withLock {
+            defer { held = nil }
+            return held
+        }
+        completion?(nil)
     }
 }
 

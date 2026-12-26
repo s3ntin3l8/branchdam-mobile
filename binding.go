@@ -7,6 +7,7 @@ import (
 	"github.com/s3ntin3l8/branchdam-mobile/core/capturetime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/s3ntin3l8/branchdam-mobile/core/engine"
@@ -27,6 +28,11 @@ import (
 var (
 	bindingMu     sync.RWMutex
 	bindingEngine *Engine
+
+	// cancelTarget is bindingEngine published for the cancel bindings, which
+	// must not take bindingMu: a waiting BindingOpen/BindingClose blocks new
+	// readers, so a cancel would queue behind the very call it should end.
+	cancelTarget atomic.Pointer[Engine]
 )
 
 // acquireBindingEngine returns the current engine together with a release
@@ -63,6 +69,7 @@ func BindingOpen(dbPath, baseURL, apiKey, agentID, clientVersion, devCleartextHo
 	if bindingEngine != nil {
 		_ = bindingEngine.Close()
 		bindingEngine = nil
+		cancelTarget.Store(nil)
 	}
 
 	var hosts []string
@@ -87,6 +94,7 @@ func BindingOpen(dbPath, baseURL, apiKey, agentID, clientVersion, devCleartextHo
 		return err
 	}
 	bindingEngine = e
+	cancelTarget.Store(e)
 	return nil
 }
 
@@ -99,6 +107,7 @@ func BindingClose() error {
 	}
 	err := bindingEngine.Close()
 	bindingEngine = nil
+	cancelTarget.Store(nil)
 	return err
 }
 
@@ -212,8 +221,9 @@ func BindingEnqueueDeleteEvent(localID string) (string, error) {
 }
 
 // BindingEnqueueDeleteEventWithScope is BindingEnqueueDeleteEvent with a
-// scope: "here", "everywhere" or "" (the server applies the pairing's
-// default). Any other value is INVALID_INPUT.
+// scope: "here", "everywhere", "review" (hide from Immich and list for review;
+// sent as "here" to a server without that scope) or "" (the server applies
+// the pairing's setting). Any other value is INVALID_INPUT.
 func BindingEnqueueDeleteEventWithScope(localID, scope string) (string, error) {
 	e, release, err := acquireBindingEngine()
 	if err != nil {
@@ -298,17 +308,40 @@ func BindingSetMediaOffloaded(localID string, isOffloaded bool) error {
 	return e.SetMediaOffloaded(localID, isOffloaded)
 }
 
-// BindingSetCancelFlag requests cancellation of the current sync batch,
-// which still returns success. With no sync running, the next one's upload
-// phase does nothing. See Engine.SetCancelFlag.
-func BindingSetCancelFlag() error {
+// BindingMarkMediaRestored tells the engine that a deleted item is back on the
+// phone. See Engine.MarkMediaRestored.
+func BindingMarkMediaRestored(localID string) error {
 	e, release, err := acquireBindingEngine()
 	if err != nil {
 		return err
 	}
 	defer release()
-	e.SetCancelFlag()
-	return nil
+	return e.MarkMediaRestored(localID)
+}
+
+// BindingEnqueueRestoreEvent tells the engine that a deleted item is back on
+// the phone and queues the restore for the server when needed. It returns the
+// event's UUID, or "" when there is nothing to send. See
+// Engine.EnqueueRestoreEvent.
+func BindingEnqueueRestoreEvent(localID string) (string, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	return e.EnqueueRestoreEvent(localID)
+}
+
+// BindingSetCancelFlag requests cancellation of the current sync batch,
+// which still returns success. With no sync running, the next one's upload
+// phase does nothing. See Engine.SetCancelFlag. It takes no binding lock, so it
+// works while BindingOpen/BindingClose waits for that batch.
+func BindingSetCancelFlag() error {
+	e := cancelTarget.Load()
+	if e == nil {
+		return fmt.Errorf("engine not open")
+	}
+	return e.SetCancelFlag()
 }
 
 // BindingFetchNamingTemplate fetches the naming template from the server.
@@ -459,16 +492,12 @@ func BindingListServerAssets() (string, error) {
 // BindingCancelListServerAssets aborts the server asset listing in flight, if
 // any: that BindingListServerAssets[Page] call returns promptly with
 // CONTEXT_CANCELED. It is a no-op when no listing runs or the engine is not
-// open, and never affects another engine call. It takes the read lock like
-// every binding, and the cancelled call keeps its own read lock until it
-// leaves the engine, so BindingClose/BindingOpen still wait for it.
+// open, and never affects another engine call. It takes no binding lock, so it
+// works while BindingOpen/BindingClose waits for the listing.
 func BindingCancelListServerAssets() {
-	e, release, err := acquireBindingEngine()
-	if err != nil {
-		return
+	if e := cancelTarget.Load(); e != nil {
+		e.CancelListServerAssets()
 	}
-	defer release()
-	e.CancelListServerAssets()
 }
 
 // BindingListServerAssetsPage is BindingListServerAssets plus the truncation
@@ -766,7 +795,9 @@ func BindingGetServerStates() (string, error) {
 // BindingGetPendingRemovals returns a JSON array of the removals the server
 // queued for this phone after it trashed the photos "everywhere" and the user
 // has not decided on: {id, localId, fileName, trashedAtUnix}. A removal
-// cancelled on the server (restored) drops out on the next sync. The shell
+// cancelled on the server (restored) drops out on the next sync. Identical
+// photos share one removal on the server but get an entry each, with its own
+// id; the server is answered once all of them are. The shell
 // shows "Server trashed N photos. Remove from phone?" while it is not empty.
 func BindingGetPendingRemovals() (string, error) {
 	e, release, err := acquireBindingEngine()
@@ -790,7 +821,7 @@ func BindingIsRemovedByServer(localID string) (bool, error) {
 }
 
 // BindingRecordRemovalResults stores the user's answers and sends them to the
-// server. resultsJSON is an object of removal id -> "removed" (the system
+// server. resultsJSON is an object of pending-entry id -> "removed" (the system
 // delete went through; the removal is then never reported back as a delete
 // event), "declined" (the user kept it), "not_found" (the item is already
 // gone) or "kept_modified". Call it only after the system delete dialog was
@@ -845,10 +876,37 @@ func BindingRepairDeadlineUnix() (int64, error) {
 	return e.RepairDeadlineUnix()
 }
 
-// BindingDeleteDefault returns the pairing's default for a delete without a
-// scope from the latest handshake: "ignore", "trash" or "ask", or "" when
+// BindingRequiredClientVersion returns the server's minClientVersion (no
+// leading "v") while this app's version is below it, i.e. an update is
+// required, and "" otherwise. It comes from the latest handshake and is in
+// memory only. The server keeps serving an older app, so this is a notice,
+// not a block.
+func BindingRequiredClientVersion() (string, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	return e.RequiredClientVersion()
+}
+
+// BindingDeleteAction returns what the pairing does with a device delete,
+// from the latest handshake: "ignore", "trash", "ask" or "hide_and_review"
+// (the handshake's deleteAction, else its deleteDefault), or "" when
 // unknown (no handshake yet, or an older server). It decides what happens to
-// photos deleted in other apps, and Settings shows it read-only.
+// photos deleted in other apps, and Settings shows it read-only. A shell that
+// calls it must handle "hide_and_review".
+func BindingDeleteAction() (string, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	return e.DeleteAction()
+}
+
+// BindingDeleteDefault is BindingDeleteAction for a shell that does not
+// handle "hide_and_review" (iOS): that setting reads as "ask".
 func BindingDeleteDefault() (string, error) {
 	e, release, err := acquireBindingEngine()
 	if err != nil {
@@ -880,7 +938,8 @@ func BindingServerStorage() (string, error) {
 }
 
 // BindingCountFailedUploads returns the number of uploads that used up their
-// retries (not part of BindingCountPendingUploads).
+// retries (not part of BindingCountPendingUploads). The Android Sync screen
+// shows it; the iOS one is wired up in issue #614.
 func BindingCountFailedUploads() (int64, error) {
 	e, release, err := acquireBindingEngine()
 	if err != nil {
@@ -891,7 +950,8 @@ func BindingCountFailedUploads() (int64, error) {
 }
 
 // BindingCountFailedEvents returns the number of FAILED events: out of
-// retries, or refused by the server for good.
+// retries, or refused by the server for good. No shell reads it yet. (Issue
+// #647 shows the server's own failed-event count, which is a different one.)
 func BindingCountFailedEvents() (int64, error) {
 	e, release, err := acquireBindingEngine()
 	if err != nil {
@@ -910,6 +970,18 @@ func BindingResetFailedUploads() (int64, error) {
 	}
 	defer release()
 	return e.ResetFailedUploads()
+}
+
+// BindingRerootStagedPaths points queued uploads at the current
+// staged_media and otg_staging directories; call it after BindingOpen, before
+// any sync or staging cleanup. See Engine.RerootStagedPaths.
+func BindingRerootStagedPaths(stagedMediaRoot, otgStagingRoot string) (int64, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	return e.RerootStagedPaths(stagedMediaRoot, otgStagingRoot)
 }
 
 // BindingGetActiveUploadProgress returns JSON string of active upload metrics, or "" if none.

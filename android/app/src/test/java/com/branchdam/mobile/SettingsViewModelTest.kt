@@ -51,7 +51,7 @@ class SettingsViewModelTest {
 
     @Test
     fun testValidateUrlBlankFails() {
-        assertEquals("Server URL is required", SettingsViewModel.validateUrl("", isDebug = true))
+        assertEquals(R.string.connection_url_required, SettingsViewModel.validateUrl("", isDebug = true))
     }
 
     @Test

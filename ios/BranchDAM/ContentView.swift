@@ -49,6 +49,8 @@ public struct ContentView: View {
     @State private var authorizationStatus: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     @State private var selectedTab: Int
     @State private var limitedBannerDismissed = false
+    /// -1 while there is nothing to offer (the key is absent).
+    @AppStorage(BranchDamKeys.photoAccessGapSince.rawValue) private var accessGapSince: Double = -1
 
     public init(initialTab: AppTab = .lineage) {
         _selectedTab = State(initialValue: initialTab.rawValue)
@@ -124,6 +126,22 @@ public struct ContentView: View {
                 }
             }
 
+            // Full access again after a limited period: what was taken
+            // meanwhile was never detected.
+            if authorizationStatus == .authorized, accessGapSince >= 0 {
+                VStack {
+                    PhotoAccessGapBanner(
+                        since: accessGapSince > 0 ? Date(timeIntervalSince1970: accessGapSince) : nil,
+                        onBackUp: { since in
+                            CameraRollBackfill.shared.startCovering(from: since)
+                            CameraRollCursorStore().resolveAccessGap()
+                        },
+                        onDismiss: { CameraRollCursorStore().resolveAccessGap() }
+                    )
+                    Spacer()
+                }
+            }
+
             if case .awaitingConfirmation(let scanResult) = otgManager.state {
                 Color.black.opacity(0.4)
                     .edgesIgnoringSafeArea(.all)
@@ -145,7 +163,7 @@ public struct ContentView: View {
                     progress: progress,
                     onCancel: { otgManager.cancelImport() }
                 )
-            } else if case .completed(let importedCount, let totalBytes, let failures) = otgManager.state {
+            } else if case .completed(let importedCount, let totalBytes, let failures, let otherFiles) = otgManager.state {
                 Color.black.opacity(0.4)
                     .edgesIgnoringSafeArea(.all)
 
@@ -153,7 +171,8 @@ public struct ContentView: View {
                     importedCount: importedCount,
                     totalBytes: totalBytes,
                     onDismiss: { otgManager.reset() },
-                    failures: failures
+                    failures: failures,
+                    otherFiles: otherFiles
                 )
             } else if case .interrupted(let importedCount, let totalFiles, let failedCount) = otgManager.state {
                 Color.black.opacity(0.4)
@@ -177,16 +196,11 @@ public struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             authorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-            // If the user granted access in Settings while the app was
-            // backgrounded, start the engine + observer now.
-            if authorizationStatus == .authorized || authorizationStatus == .limited {
-                Task {
-                    await BranchDamCoreBridge.shared.startEngineIfNeededAsync()
-                    PhotoKitObserver.shared.startObserving()
-                    // startObserving() is a no-op once observing, and a
-                    // scan skipped while the engine was closed must run.
-                    PhotoKitObserver.shared.scanForChanges()
-                }
+            // Opens the engine whatever the access; if it was granted in
+            // Settings while backgrounded, starts the observer too.
+            let status = authorizationStatus
+            Task {
+                await EngineLaunch.foreground(status: status)
             }
         }
     }

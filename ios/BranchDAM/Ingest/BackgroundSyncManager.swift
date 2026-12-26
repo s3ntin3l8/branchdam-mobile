@@ -1,7 +1,13 @@
 import Foundation
+import os
 import Network
 @preconcurrency import BackgroundTasks
 @preconcurrency import UIKit
+
+extension Notification.Name {
+    /// A sync batch ended, whichever path started the drain.
+    static let branchdamSyncBatchFinished = Notification.Name("com.branchdam.mobile.syncBatchFinished")
+}
 
 public class BackgroundSyncManager: @unchecked Sendable {
     public static let shared = BackgroundSyncManager()
@@ -109,18 +115,31 @@ public class BackgroundSyncManager: @unchecked Sendable {
     }
 
     /// Persists whether the server rejected this device's credentials:
-    /// records `syncAuthFailedAt` on `AUTH_FAILED`, removes it on
-    /// `.success`, and leaves it untouched for other failures.
+    /// records `syncAuthFailedAt` on `AUTH_FAILED` and
+    /// `syncAccountDisabledAt` on `ACCOUNT_DISABLED` (each clearing the
+    /// other), removes both on `.success`, and leaves them untouched for
+    /// other failures. `lastSyncTime` is written only on `.success`. The
+    /// drain loop passes `recordsSyncTime: false` for each batch and records
+    /// the time once, so a run that ends in a failure does not count.
     static func recordOutcome(
         _ outcome: SyncBatchOutcome,
         defaults: UserDefaults = .standard,
-        now: Date = Date()
+        now: Date = Date(),
+        recordsSyncTime: Bool = true
     ) {
         switch outcome {
         case .success:
             defaults.removeObject(forKey: BranchDamKeys.syncAuthFailedAt.rawValue)
+            defaults.removeObject(forKey: BranchDamKeys.syncAccountDisabledAt.rawValue)
+            if recordsSyncTime {
+                defaults.set(now.timeIntervalSince1970, forKey: BranchDamKeys.lastSyncTime.rawValue)
+            }
         case .failed(code: CoreErrorCodes.authFailed):
             defaults.set(now.timeIntervalSince1970, forKey: BranchDamKeys.syncAuthFailedAt.rawValue)
+            defaults.removeObject(forKey: BranchDamKeys.syncAccountDisabledAt.rawValue)
+        case .failed(code: CoreErrorCodes.accountDisabled):
+            defaults.set(now.timeIntervalSince1970, forKey: BranchDamKeys.syncAccountDisabledAt.rawValue)
+            defaults.removeObject(forKey: BranchDamKeys.syncAuthFailedAt.rawValue)
         case .failed:
             break
         }
@@ -139,19 +158,53 @@ public class BackgroundSyncManager: @unchecked Sendable {
     var afterBatchSweep: @Sendable () -> Void = {
         _ = AppleOtgStaging.sweepAfterSync()
         PhotoKitObserver.sweepUploadedCopies(statuses: BranchDamCoreBridge.shared.loadAllMediaStatuses())
+        // The batch may have handshaken and stored new server removals.
+        AppleTrashSyncObserver.rememberDeleteDefault(BranchDamCoreBridge.shared.deleteAction())
+        NotificationCenter.default.post(name: .branchdamDeleteSyncChanged, object: nil)
+    }
+
+    /// Picks up new camera-roll assets (and imports them, with auto-import
+    /// on) before the background drain. Calls `completion` when done.
+    var scanCameraRoll: @Sendable (_ completion: @escaping @Sendable () -> Void) -> Void = { completion in
+        PhotoKitObserver.shared.scanAndImport(completion: completion)
     }
 
     /// Continues an unfinished camera-roll backfill after the background
     /// drain. Calls `completion` when there is nothing more to do (at once
     /// when no backfill is running) and returns what stops it on expiry.
     var continueBackfill: @Sendable (_ completion: @escaping @Sendable () -> Void) -> @Sendable () -> Void = { completion in
-        CameraRollBackfill.shared.continueInBackground(completion: completion)
+        // First what other imports left waiting, then the backfill.
+        let stopBackfill = OSAllocatedUnfairLock<(expired: Bool, stop: (@Sendable () -> Void)?)>(
+            initialState: (false, nil)
+        )
+        let stopImport = AppleCameraRollImportNotifier.shared.continueInBackground {
+            guard !stopBackfill.withLock({ $0.expired }) else {
+                completion()
+                return
+            }
+            let stop = CameraRollBackfill.shared.continueInBackground(completion: completion)
+            // An expiry since the check above found nothing to stop.
+            let expired = stopBackfill.withLock { state in
+                state.stop = stop
+                return state.expired
+            }
+            if expired { stop() }
+        }
+        return {
+            let stop = stopBackfill.withLock { state -> (@Sendable () -> Void)? in
+                state.expired = true
+                return state.stop
+            }
+            stopImport()
+            stop?()
+        }
     }
 
     /// Wakes a backfill that may be waiting: for uploads to make room, or
     /// for a network it may use.
     var wakeBackfill: @Sendable () -> Void = {
         CameraRollBackfill.shared.resumeIfAppActive()
+        AppleCameraRollImportNotifier.shared.resumeDeferredIfAppActive()
     }
 
     /// Schedules the next background sync run. Injectable (internal, so
@@ -205,8 +258,40 @@ public class BackgroundSyncManager: @unchecked Sendable {
         }
     }
 
+    /// Hands a request to the system scheduler. Injectable so tests can
+    /// make it refuse.
+    var submitTaskRequest: @Sendable (BGTaskRequest) throws -> Void = { request in
+        try BGTaskScheduler.shared.submit(request)
+    }
+
+    /// Whether the app is in the foreground. Injectable for tests.
+    var isAppActive: @Sendable () -> Bool = {
+        BackgroundSyncManager.onMainActorSync { UIApplication.shared.applicationState == .active }
+    }
+
     private let sessionLock = NSLock()
     private var activeSession: DrainSession?
+    /// Expired processing tasks whose scan is still running; guarded by
+    /// `sessionLock`.
+    private var expiredScans = 0
+
+    private func holdDrain(for run: ScanRun) {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
+        guard !run.finished, !run.held else { return }
+        run.held = true
+        expiredScans += 1
+    }
+
+    private func scanFinished(_ run: ScanRun) {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
+        run.finished = true
+        if run.held {
+            run.held = false
+            expiredScans -= 1
+        }
+    }
 
     private static let defaultBatchSize = 10
     private static let defaultTimeoutSecs = 120
@@ -335,9 +420,13 @@ public class BackgroundSyncManager: @unchecked Sendable {
     /// explicitly. [holdsBackgroundTask] is false for a caller that is
     /// already inside a `BGProcessingTask`, whose expiry cancels the drain:
     /// the short `UIApplication` background task must not cut it off.
+    /// [yieldsToExpiredScan] is true for an auto-import's own sync: while an
+    /// expired processing task's scan is still running it starts nothing,
+    /// unless the app is in the foreground. The rows stay queued.
     public func triggerImmediateSync(
         isOnCellular: Bool? = nil,
         holdsBackgroundTask: Bool = true,
+        yieldsToExpiredScan: Bool = false,
         completion: (@Sendable (Bool) -> Void)? = nil
     ) {
         let initialCellular = isOnCellular ?? self.isOnCellular
@@ -348,7 +437,16 @@ public class BackgroundSyncManager: @unchecked Sendable {
         }
 
         let cancelEngine = setEngineCancelFlag
+        // Read before the lock: it may block on the main thread.
+        let yields = yieldsToExpiredScan && !isAppActive()
+        // One critical section with the session's creation, so an expiry
+        // either stops this here or finds the session and cancels it.
         sessionLock.lock()
+        if yields && expiredScans > 0 {
+            sessionLock.unlock()
+            completion?(false)
+            return
+        }
         if let existing = activeSession {
             if let completion {
                 existing.addImmediateCompletion(completion)
@@ -376,7 +474,7 @@ public class BackgroundSyncManager: @unchecked Sendable {
         let endBg = endBackgroundTask
         let bgTracker = ForegroundBackgroundTaskTracker(endTask: endBg)
         let taskID = beginBg { [weak session] in
-            session?.cancel()
+            session?.cancelUnlessAdopted()
             bgTracker.endOnce()
         }
         bgTracker.setTaskID(taskID)
@@ -417,9 +515,12 @@ public class BackgroundSyncManager: @unchecked Sendable {
         )
 
         do {
-            try BGTaskScheduler.shared.submit(request)
+            try submitTaskRequest(request)
         } catch {
-            // Task scheduling logging
+            let refusal = error as NSError
+            AppleSyncLogger.shared.logError(
+                "Background sync not scheduled: \(refusal.domain) code \(refusal.code)"
+            )
         }
     }
 
@@ -477,33 +578,27 @@ public class BackgroundSyncManager: @unchecked Sendable {
             return skipExpirationHandler
         }
 
-        sessionLock.lock()
-        let session: DrainSession
-        let shouldStartLoop: Bool
-        if let existing = activeSession {
-            session = existing
-            session.addCancelHandler(cancel)
-            shouldStartLoop = false
-        } else {
-            session = DrainSession(
-                isOnCellularOverride: isOnCellular,
-                cancelHandler: cancel
-            )
-            activeSession = session
-            shouldStartLoop = true
-        }
-
+        let drain = ExpiringWork()
         let backfill = ExpiringWork()
         let continueBackfill = continueBackfill
-        let expirationHandler: @Sendable () -> Void = { [weak session] in
-            session?.cancel()
+        let scan = ScanRun()
+        let expirationHandler: @Sendable () -> Void = { [weak self] in
+            // Still scanning: keep the scan's auto-import from starting a
+            // drain, and stop one something else is running, as joining it
+            // would have.
+            if !drain.expire() {
+                self?.holdDrain(for: scan)
+                self?.cancelSync()
+            }
             backfill.expire()
             tracker.completeOnce {
                 complete(false)
                 scheduleNext(true)
             }
         }
-        session.addBackgroundFinish { workRemains in
+        install(expirationHandler)
+
+        let finish: @Sendable (_ workRemains: Bool) -> Void = { workRemains in
             backfill.start {
                 continueBackfill {
                     tracker.completeOnce {
@@ -513,15 +608,51 @@ public class BackgroundSyncManager: @unchecked Sendable {
                 }
             }
         }
-        sessionLock.unlock()
+        scanCameraRoll { [weak self] in
+            // After the import's `afterImport`, so the hold covered it.
+            self?.scanFinished(scan)
+            drain.start {
+                guard let self else { return {} }
+                return self.joinDrain(
+                    isOnCellular: isOnCellular, queue: queue, cancel: cancel, finish: finish
+                )
+            }
+        }
 
-        install(expirationHandler)
+        return expirationHandler
+    }
+
+    /// Attaches a background task to the running drain, or starts one, and
+    /// returns what cancels it.
+    private func joinDrain(
+        isOnCellular: Bool?,
+        queue: DispatchQueue,
+        cancel: @escaping @Sendable () -> Void,
+        finish: @escaping @Sendable (_ workRemains: Bool) -> Void
+    ) -> @Sendable () -> Void {
+        sessionLock.lock()
+        let session: DrainSession
+        let shouldStartLoop: Bool
+        if let existing = activeSession {
+            session = existing
+            session.adopt(cancelHandler: cancel)
+            shouldStartLoop = false
+        } else {
+            session = DrainSession(
+                isOnCellularOverride: isOnCellular,
+                cancelHandler: cancel
+            )
+            activeSession = session
+            shouldStartLoop = true
+        }
+        session.addBackgroundFinish(finish)
+        sessionLock.unlock()
 
         if shouldStartLoop {
             startDrainLoop(session: session, queue: queue)
         }
 
-        return expirationHandler
+        return { [weak session] in session?.cancel() }
     }
 
     private func startDrainLoop(
@@ -538,6 +669,10 @@ public class BackgroundSyncManager: @unchecked Sendable {
 
         queue.async { [weak self] in
             var anySent = false
+            var batchesRun = 0
+            // The last batch that ran to its end without a cancel: the core
+            // answers a cancelled batch with success, so that one says nothing.
+            var lastOutcome: SyncBatchOutcome?
 
             drainLoop: while true {
                 guard let self else { break drainLoop }
@@ -555,8 +690,15 @@ public class BackgroundSyncManager: @unchecked Sendable {
                 let pendingBefore = pendingCount()
                 let outcome = runBatch(timeout, batch)
                 session.endBatch()
+                batchesRun += 1
+                // A batch can handshake, so screens re-read what that told
+                // the core. Posted off the main thread.
+                NotificationCenter.default.post(name: .branchdamSyncBatchFinished, object: nil)
 
-                Self.recordOutcome(outcome)
+                if !session.isCancelled {
+                    lastOutcome = outcome
+                }
+                Self.recordOutcome(outcome, recordsSyncTime: false)
                 switch outcome {
                 case .success(let uploaded, let eventsSent):
                     AppleSyncLogger.shared.logSync(uploaded: uploaded, events: eventsSent)
@@ -567,8 +709,16 @@ public class BackgroundSyncManager: @unchecked Sendable {
 
                 switch outcome {
                 case .success(let uploaded, let eventsSent):
+                    // A cancel flag left over from an earlier drain makes
+                    // the first batch upload nothing and still succeed.
+                    // That batch consumed the flag, so one more runs
+                    // normally.
                     if uploaded + eventsSent > 0 {
                         anySent = true
+                    } else if batchesRun == 1, (pendingCount() ?? 0) > 0 {
+                        // It may have been skipped, so it records no time.
+                        lastOutcome = nil
+                        continue drainLoop
                     } else {
                         break drainLoop
                     }
@@ -589,6 +739,11 @@ public class BackgroundSyncManager: @unchecked Sendable {
                     self.activeSession = nil
                 }
                 self.sessionLock.unlock()
+            }
+
+            // Before the completions, which read the recorded time.
+            if let lastOutcome, case .success = lastOutcome {
+                Self.recordOutcome(lastOutcome)
             }
 
             onExit?()
@@ -612,6 +767,7 @@ private final class DrainSession: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
     private var batchInFlight = false
+    private var adopted = false
     private var cancelHandlers: [@Sendable () -> Void]
     private var immediateCompletions: [@Sendable (Bool) -> Void] = []
     private var backgroundFinishes: [@Sendable (_ workRemains: Bool) -> Void] = []
@@ -633,10 +789,20 @@ private final class DrainSession: @unchecked Sendable {
         lock.unlock()
     }
 
-    func addCancelHandler(_ handler: @escaping @Sendable () -> Void) {
+    /// A background processing task joins the drain: its expiry now bounds
+    /// it, not the short `UIApplication` task it may have started under.
+    func adopt(cancelHandler: @escaping @Sendable () -> Void) {
         lock.lock()
-        cancelHandlers.append(handler)
+        adopted = true
+        cancelHandlers.append(cancelHandler)
         lock.unlock()
+    }
+
+    func cancelUnlessAdopted() {
+        lock.lock()
+        let skip = adopted
+        lock.unlock()
+        if !skip { cancel() }
     }
 
     func addBackgroundFinish(_ finish: @escaping @Sendable (_ workRemains: Bool) -> Void) {
@@ -731,6 +897,13 @@ final class ForegroundBackgroundTaskTracker: @unchecked Sendable {
     }
 }
 
+/// One processing task's camera-roll scan; guarded by the manager's
+/// `sessionLock`.
+private final class ScanRun: @unchecked Sendable {
+    var finished = false
+    var held = false
+}
+
 /// Work started partway through a background task: not started once the
 /// task has expired, and stopped when it expires.
 private final class ExpiringWork: @unchecked Sendable {
@@ -753,12 +926,15 @@ private final class ExpiringWork: @unchecked Sendable {
         if expiredMeanwhile { stopper() }
     }
 
-    func expire() {
+    /// Returns whether the work had started (and so has now been stopped).
+    @discardableResult
+    func expire() -> Bool {
         lock.lock()
         expired = true
         let stopper = stop
         lock.unlock()
         stopper?()
+        return stopper != nil
     }
 }
 

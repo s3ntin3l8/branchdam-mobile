@@ -180,6 +180,7 @@
 "Pending Queue" = "Pending Queue";
 "Last Sync" = "Last Sync";
 "Retry Failed Uploads (%lld)" = "Retry Failed Uploads (%lld)";
+"The app tries again on its own. Check the free space on this device and the connection to iCloud." = "The app tries again on its own. Check the free space on this device and the connection to iCloud.";
 "Active Upload" = "Active Upload";
 "%@ / %@" = "%1$@ / %2$@";
 "Item %lld of %lld" = "Item %1$lld of %2$lld";
@@ -285,18 +286,13 @@
 "60 s" = "60 s";
 "120 s" = "120 s";
 "300 s" = "300 s";
-"Observer Debounce" = "Observer Debounce";
-"Delay before processing camera roll changes." = "Delay before processing camera roll changes.";
-"250 ms" = "250 ms";
-"500 ms" = "500 ms";
-"1000 ms" = "1000 ms";
 
 /* QR scanner */
 "Scanner Unavailable" = "Scanner Unavailable";
 "QR scanning requires a device with a camera." = "QR scanning requires a device with a camera.";
 "branchDAM is not allowed to use the camera. Allow it in Settings, or enter the server details manually." = "branchDAM is not allowed to use the camera. Allow it in Settings, or enter the server details manually.";
 "The camera is restricted on this device, for example by Screen Time or device management. Enter the server details manually." = "The camera is restricted on this device, for example by Screen Time or device management. Enter the server details manually.";
-"The camera could not be started: %@" = "The camera could not be started: %@";
+"The camera could not be started. Try again, or enter the server details manually." = "The camera could not be started. Try again, or enter the server details manually.";
 "This is not a branchDAM pairing code." = "This is not a branchDAM pairing code.";
 
 /* SD card import */
@@ -341,6 +337,7 @@
 "moved to server trash" = "moved to server trash";
 "ignored on server" = "ignored on server";
 "ask each time" = "ask each time";
+"Hidden from Immich, kept in the archive until you review it." = "Hidden from Immich, kept in the archive until you review it.";
 "Change this on the server's Companion page." = "Change this on the server's Companion page.";
 "The server rotated the API key of this device but cannot deliver the new key. Pair again with a new QR code before then, or syncing stops." = "The server rotated the API key of this device but cannot deliver the new key. Pair again with a new QR code before then, or syncing stops.";
 
@@ -351,6 +348,11 @@
 "Limited Photo Access" = "Limited Photo Access";
 "Select More Photos" = "Select More Photos";
 "Not Now" = "Not Now";
+"Full Photo Access Allowed" = "Full Photo Access Allowed";
+"Back Up" = "Back Up";
+"Dismiss" = "Dismiss";
+"Photos taken while access was limited may not be backed up. Back up your whole camera roll? Originals stored only in iCloud are downloaded first." = "Photos taken while access was limited may not be backed up. Back up your whole camera roll? Originals stored only in iCloud are downloaded first.";
+"Photos taken while access was limited may not be backed up. Back up everything taken since %@? Originals stored only in iCloud are downloaded first." = "Photos taken while access was limited may not be backed up. Back up everything taken since %@? Originals stored only in iCloud are downloaded first.";
 "branchDAM can only see the photos you selected. Others are not detected or backed up." = "branchDAM can only see the photos you selected. Others are not detected or backed up.";
 "branchDAM needs camera roll access to detect RAW + JPEG pairs and preserve your lossless masters." = "branchDAM needs camera roll access to detect RAW + JPEG pairs and preserve your lossless masters.";
 
@@ -380,6 +382,14 @@
 "Import now" = "Import now";
 "Later" = "Later";
 "Skip" = "Skip";
+
+/* Sync tab: the app is older than the server's minClientVersion (SyncStatusView) */
+"Update required: server needs v%@" = "Update required: server needs v%@";
+
+/* Sync tab: photos waiting for an import decision (SyncStatusView) */
+/* "%lld photos and videos are waiting to be imported" has plural forms: Localizable.stringsdict */
+"Notifications are off" = "Notifications are off";
+"You won't be told about new photos. Photos waiting for your decision are listed on this screen." = "You won't be told about new photos. Photos waiting for your decision are listed on this screen.";
 
 /* Not-paired prompts (SyncStatusView, AuditTriageView, SafeSpaceView) and pairing result (PairingResult) */
 "Pair this device" = "Pair this device";
@@ -467,3 +477,28 @@
 "Update the branchDAM server to download assets." = "Update the branchDAM server to download assets.";
 "This asset was not found on the server." = "This asset was not found on the server.";
 "The downloaded file did not match the server checksum." = "The downloaded file did not match the server checksum.";
+
+/* The account that paired this device is disabled (ACCOUNT_DISABLED) */
+"Account disabled" = "Account disabled";
+"Ask your branchDAM admin to re-enable it. Re-pairing will not help; syncing resumes once the account is enabled." = "Ask your branchDAM admin to re-enable it. Re-pairing will not help; syncing resumes once the account is enabled.";
+"Account disabled — ask your branchDAM admin to re-enable it" = "Account disabled — ask your branchDAM admin to re-enable it";
+
+/* Delete banners: photos deleted outside the app, and server removals */
+"Review" = "Review";
+"Keep on server" = "Keep on server";
+"Trash on server" = "Trash on server";
+"Remove" = "Remove";
+"Choose what to also trash on the server. Items you leave undecided stay in the list." = "Choose what to also trash on the server. Items you leave undecided stay in the list.";
+"Deleted photo" = "Deleted photo";
+"Server copy" = "Server copy";
+"Deleted on phone" = "Deleted on phone";
+"Apply" = "Apply";
+"Choose what to remove from this phone. Items you keep stay here." = "Choose what to remove from this phone. Items you keep stay here.";
+"Keep all" = "Keep all";
+
+/* Import budget */
+"%lld waiting for Wi-Fi" = "%lld waiting for Wi-Fi";
+"%lld waiting for free storage space" = "%lld waiting for free storage space";
+"%lld waiting for uploads to finish" = "%lld waiting for uploads to finish";
+"%lld waiting to be copied: needs Wi-Fi or free space, or for uploads to finish" = "%lld waiting to be copied: needs Wi-Fi or free space, or for uploads to finish";
+"Not enough free space to import this card. It holds %@, this iPhone has %@ free, and %@ must stay free." = "Not enough free space to import this card. It holds %1$@, this iPhone has %2$@ free, and %3$@ must stay free.";

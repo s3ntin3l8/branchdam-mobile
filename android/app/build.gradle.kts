@@ -198,9 +198,7 @@ dependencies {
     // `make mobile-build-android` (scripts/build-mobile.sh) and dropped into
     // app/libs/. File-tree dep is conditional so the project still builds
     // when the AAR hasn't been produced yet (e.g. unit-test runs on CI without
-    // ANDROID_NDK_HOME). Sub-issue D will switch the consumer to the
-    // gomobile-bound Engine API; until then, NativeBridge.kt's
-    // loadLibrary("branchdamcore") stub is the runtime path.
+    // ANDROID_NDK_HOME).
     val branchdamAar = file("libs/branchdam.aar")
     if (branchdamAar.exists()) {
         implementation(files(branchdamAar))

@@ -63,12 +63,23 @@ sealed class OtgState {
      * pick the card's folder through the Storage Access Framework.
      */
     data class NeedsCardAccess(val deviceLabel: String) : OtgState()
-    data class AwaitingConfirmation(val scanResult: OtgScanResult) : OtgState()
+    data class AwaitingConfirmation(
+        val scanResult: OtgScanResult,
+        /** Free space on the phone when the card was scanned. */
+        val freeBytes: Long,
+    ) : OtgState() {
+        /** Whether the whole card fits above the free-space floor. */
+        val fitsOnPhone: Boolean
+            get() = UploadStaging.fitsAboveFreeSpaceFloor(scanResult.totalSizeBytes, freeBytes)
+    }
     data class Ingesting(val progress: OtgIngestProgress) : OtgState()
     data class Completed(
         val importedCount: Int,
         val totalBytes: Long,
         val fileErrors: List<OtgIngestFileError> = emptyList(),
+        val otherFiles: OtgOtherFiles = OtgOtherFiles(),
+        /** Files not tried because the import stopped at the free-space floor. */
+        val notImportedForSpace: Int = 0,
     ) : OtgState()
 
     /**
@@ -185,6 +196,10 @@ class OtgIngestManager(
     private val onInterruptionDismissed: () -> Unit = {},
     /** Starts an upload run for what an import has queued. */
     private val syncTrigger: () -> Unit = {},
+    /** Usable bytes on the filesystem that holds the given staging directory. */
+    private val freeSpaceProvider: (File) -> Long = { dir ->
+        generateSequence(dir.absoluteFile) { it.parentFile }.firstOrNull { it.exists() }?.usableSpace ?: 0L
+    },
 ) {
     private val _state = MutableStateFlow<OtgState>(OtgState.Idle)
     val state: StateFlow<OtgState> = _state.asStateFlow()
@@ -239,7 +254,7 @@ class OtgIngestManager(
                 OtgCardScanner.scanDirectory(directory, deviceLabel)
             }
             if (result.candidates.isNotEmpty()) {
-                publishIfCurrent(thisRun, OtgState.AwaitingConfirmation(result))
+                publishIfCurrent(thisRun, awaitingConfirmation(result))
             } else {
                 publishIfCurrent(thisRun, OtgState.Idle)
             }
@@ -262,7 +277,10 @@ class OtgIngestManager(
     /**
      * Called when a SAF DocumentTree URI is provided by the user.
      */
-    fun onDocumentTreeSelected(treeUri: Uri, deviceLabel: String = "SD Card") {
+    fun onDocumentTreeSelected(
+        treeUri: Uri,
+        deviceLabel: String = text(R.string.otg_default_device_label, DEFAULT_DEVICE_LABEL),
+    ) {
         synchronized(jobLock) {
             // Picked in answer to a card event: that reader stays the one in use.
             if (_state.value !is OtgState.NeedsCardAccess) deviceId = null
@@ -283,9 +301,11 @@ class OtgIngestManager(
             publishIfCurrent(
                 thisRun,
                 if (result.candidates.isNotEmpty()) {
-                    OtgState.AwaitingConfirmation(result)
+                    awaitingConfirmation(result)
                 } else {
-                    OtgState.Error(text(R.string.otg_error_no_media_in_folder, NO_MEDIA_IN_FOLDER))
+                    val empty = text(R.string.otg_error_no_media_in_folder, NO_MEDIA_IN_FOLDER)
+                    val notice = context?.let { result.otherFiles.notice(it.resources) }
+                    OtgState.Error(listOfNotNull(empty, notice).joinToString("\n\n"))
                 },
             )
         }
@@ -299,6 +319,9 @@ class OtgIngestManager(
      * [OtgState.Completed.fileErrors]; the rest of the card still imports.
      * A sync is started after the first queued file, and again when the
      * run ends, however it ends, if anything was queued.
+     * The run stops at the first file that would leave less than
+     * [UploadStaging.MIN_FREE_SPACE_BYTES] free; it and the files after it
+     * are counted in [OtgState.Completed.notImportedForSpace].
      * [onFileStaged] runs after a successful enqueue.
      */
     fun confirmImport(
@@ -319,6 +342,7 @@ class OtgIngestManager(
             // Set on the IO thread: a run cancelled during the enqueue never
             // counts the file, but it is queued all the same.
             var queuedAny = false
+            var notImportedForSpace = 0
             val fileErrors = mutableListOf<OtgIngestFileError>()
 
             if (!destinationDir.exists()) {
@@ -353,6 +377,10 @@ class OtgIngestManager(
                             fileErrors += OtgIngestFileError(candidate, stageResult.message)
                             recordProgress(thisRun, importedCount, fileErrors.size)
                             continue
+                        }
+                        StageResult.OutOfSpace -> {
+                            notImportedForSpace = candidates.size - index
+                            break
                         }
                     }
                     val enqueueFailure = withContext(ioDispatcher) {
@@ -389,6 +417,8 @@ class OtgIngestManager(
                             importedCount = importedCount,
                             totalBytes = importedBytes,
                             fileErrors = fileErrors,
+                            otherFiles = scanResult.otherFiles,
+                            notImportedForSpace = notImportedForSpace,
                         ),
                     )
                 }
@@ -404,7 +434,11 @@ class OtgIngestManager(
                 // Ingesting.
                 clearIfCurrent(thisRun)
             } catch (e: Exception) {
-                finishIfCurrent(thisRun, OtgState.Error("Failed to import SD card media: ${e.message ?: "Unknown error"}"))
+                val reason = e.message ?: text(R.string.otg_error_unknown, UNKNOWN_ERROR)
+                finishIfCurrent(
+                    thisRun,
+                    OtgState.Error(text(R.string.otg_error_import_failed, IMPORT_FAILED, reason)),
+                )
             } finally {
                 // The run the first file started may already have drained
                 // the queue, so the files after it need their own.
@@ -687,11 +721,13 @@ class OtgIngestManager(
         context?.getString(id, *args)
             ?: if (args.isEmpty()) fallback else String.format(Locale.ROOT, fallback, *args)
 
-    private fun defaultSessionDir(): File {
-        val root = context?.let { OtgStaging.root(it) }
-            ?: File(System.getProperty("java.io.tmpdir"), "otg_staging")
-        return OtgStaging.newSessionDir(root)
-    }
+    private fun stagingRoot(): File = context?.let { OtgStaging.root(it) }
+        ?: File(System.getProperty("java.io.tmpdir"), "otg_staging")
+
+    private fun defaultSessionDir(): File = OtgStaging.newSessionDir(stagingRoot())
+
+    private suspend fun awaitingConfirmation(result: OtgScanResult): OtgState.AwaitingConfirmation =
+        OtgState.AwaitingConfirmation(result, withContext(ioDispatcher) { freeSpaceProvider(stagingRoot()) })
 
     /**
      * Internal sealed result of [copyCandidateToStage]. Surfaces the
@@ -702,6 +738,9 @@ class OtgIngestManager(
     private sealed class StageResult {
         data class Success(val stagedFile: File) : StageResult()
         data class Failure(val message: String) : StageResult()
+
+        /** The copy would break, or has hit, the free-space limit. */
+        object OutOfSpace : StageResult()
     }
 
     /**
@@ -717,11 +756,16 @@ class OtgIngestManager(
     private fun copyCandidateToStage(candidate: OtgMediaCandidate, stageDir: File): StageResult {
         if (candidate.sizeBytes > MAX_OTG_STAGE_BYTES) {
             return StageResult.Failure(
-                "File too large to ingest (${OtgMediaCandidate.formatBytes(candidate.sizeBytes)} > ${OtgMediaCandidate.formatBytes(MAX_OTG_STAGE_BYTES)} cap)"
+                text(
+                    R.string.otg_error_file_too_large,
+                    FILE_TOO_LARGE,
+                    OtgMediaCandidate.formatBytes(candidate.sizeBytes),
+                    OtgMediaCandidate.formatBytes(MAX_OTG_STAGE_BYTES),
+                ),
             )
         }
         if (candidate.sizeBytes < 0) {
-            return StageResult.Failure("Skipped file with invalid size metadata")
+            return StageResult.Failure(text(R.string.otg_error_invalid_size, INVALID_SIZE))
         }
 
         val targetFile = OtgStaging.stagedFile(stageDir, candidate.relativePath)
@@ -729,13 +773,22 @@ class OtgIngestManager(
                 text(R.string.otg_error_unsafe_path, UNSAFE_PATH, candidate.relativePath),
             )
         val partFile = OtgStaging.partFileFor(targetFile)
+        // Shared with the gallery and automatic-import staging, which may be copying now.
+        val claim = try {
+            UploadStaging.claimSpace(candidate.sizeBytes) { freeSpaceProvider(stageDir) }
+        } catch (e: UploadStaging.InsufficientSpaceException) {
+            Log.w(TAG, "no room for ${candidate.fileName}", e)
+            return StageResult.OutOfSpace
+        }
         targetFile.parentFile?.mkdirs()
 
         try {
             val input = when {
                 candidate.uri.startsWith("content://") && context != null ->
                     context.contentResolver.openInputStream(Uri.parse(candidate.uri))
-                        ?: return StageResult.Failure("Could not open stream for content URI: ${candidate.uri}")
+                        ?: return StageResult.Failure(
+                            text(R.string.otg_error_open_stream, OPEN_STREAM_FAILED, candidate.uri),
+                        )
                 candidate.uri.startsWith("file:/") -> File(java.net.URI(candidate.uri)).inputStream()
                 else -> File(candidate.uri).inputStream()
             }
@@ -743,7 +796,7 @@ class OtgIngestManager(
             // mid-copy never leaves a truncated file under the final name.
             val copiedBytes = input.use { stream ->
                 FileOutputStream(partFile).use { output ->
-                    val n = stream.copyTo(output, COPY_BUFFER)
+                    val n = UploadStaging.copyWithinFloor(stream, output, claim)
                     output.fd.sync()
                     n
                 }
@@ -752,7 +805,12 @@ class OtgIngestManager(
             if (copiedBytes != candidate.sizeBytes) {
                 partFile.delete()
                 return StageResult.Failure(
-                    "Copy failed mid-stream; SD card may be failing (got ${OtgMediaCandidate.formatBytes(copiedBytes)}, expected ${OtgMediaCandidate.formatBytes(candidate.sizeBytes)})"
+                    text(
+                        R.string.otg_error_copy_truncated,
+                        COPY_TRUNCATED,
+                        OtgMediaCandidate.formatBytes(copiedBytes),
+                        OtgMediaCandidate.formatBytes(candidate.sizeBytes),
+                    ),
                 )
             }
             if (!partFile.renameTo(targetFile)) {
@@ -764,7 +822,12 @@ class OtgIngestManager(
             if (targetFile.length() != candidate.sizeBytes) {
                 targetFile.delete()
                 return StageResult.Failure(
-                    "Staged file size mismatch (got ${OtgMediaCandidate.formatBytes(targetFile.length())}, expected ${OtgMediaCandidate.formatBytes(candidate.sizeBytes)})"
+                    text(
+                        R.string.otg_error_size_mismatch,
+                        SIZE_MISMATCH,
+                        OtgMediaCandidate.formatBytes(targetFile.length()),
+                        OtgMediaCandidate.formatBytes(candidate.sizeBytes),
+                    ),
                 )
             }
 
@@ -793,9 +856,7 @@ class OtgIngestManager(
                 // the staged file was still handed to the uploader.)
                 targetFile.delete()
                 return StageResult.Failure(
-                    "BLAKE3 mismatch: ${candidate.fileName} re-hashed to $freshHash " +
-                        "but the queue has $priorHash for the same localID — " +
-                        "SD card may be returning inconsistent bytes"
+                    text(R.string.otg_error_hash_mismatch, HASH_MISMATCH, candidate.fileName, freshHash, priorHash),
                 )
             }
 
@@ -807,15 +868,18 @@ class OtgIngestManager(
         } catch (e: Exception) {
             partFile.delete()
             targetFile.delete()
+            // Something else filled the phone while this file was copying.
+            if (UploadStaging.isOutOfSpaceError(e)) return StageResult.OutOfSpace
             return StageResult.Failure(
-                "Copy failed: ${e.message ?: e.javaClass.simpleName}"
+                text(R.string.otg_error_copy_failed, COPY_FAILED, e.message ?: e.javaClass.simpleName),
             )
+        } finally {
+            claim.release()
         }
     }
 
     companion object {
         private const val TAG = "OtgIngestManager"
-        private const val COPY_BUFFER = 64 * 1024
 
         // English text of the R.string.otg_error_* resources, for a
         // manager without a Context. OtgIngestManagerFallbackTest checks
@@ -833,6 +897,36 @@ class OtgIngestManager(
 
         /** R.string.otg_error_finish_copy_failed. */
         internal const val FINISH_COPY_FAILED = "Could not finish the staged copy"
+
+        /** R.string.otg_default_device_label. */
+        internal const val DEFAULT_DEVICE_LABEL = "SD Card"
+
+        /** R.string.otg_error_unknown. */
+        internal const val UNKNOWN_ERROR = "Unknown error"
+
+        /** R.string.otg_error_import_failed. */
+        internal const val IMPORT_FAILED = "Failed to import SD card media: %1\$s"
+
+        /** R.string.otg_error_file_too_large. */
+        internal const val FILE_TOO_LARGE = "File too large to ingest (%1\$s > %2\$s cap)"
+
+        /** R.string.otg_error_invalid_size. */
+        internal const val INVALID_SIZE = "Skipped file with invalid size metadata"
+
+        /** R.string.otg_error_open_stream. */
+        internal const val OPEN_STREAM_FAILED = "Could not open stream for content URI: %1\$s"
+
+        /** R.string.otg_error_copy_truncated. */
+        internal const val COPY_TRUNCATED = "Copy failed mid-stream; SD card may be failing (got %1\$s, expected %2\$s)"
+
+        /** R.string.otg_error_size_mismatch. */
+        internal const val SIZE_MISMATCH = "Staged file size mismatch (got %1\$s, expected %2\$s)"
+
+        /** R.string.otg_error_hash_mismatch. */
+        internal const val HASH_MISMATCH = "BLAKE3 mismatch: %1\$s re-hashed to %2\$s but the queue has %3\$s for the same localID — SD card may be returning inconsistent bytes"
+
+        /** R.string.otg_error_copy_failed. */
+        internal const val COPY_FAILED = "Copy failed: %1\$s"
 
         /**
          * Per-file size cap for staged copies. Chosen to comfortably

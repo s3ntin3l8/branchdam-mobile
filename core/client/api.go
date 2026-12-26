@@ -33,7 +33,13 @@ func (c *Client) Handshake(ctx context.Context, lastProcessedEventUUID string) (
 		return nil, wrapCallError("handshake failed", err)
 	}
 	c.markHandshake()
-	c.recordDeleteDefault(resp.DeleteDefault)
+	// Before any key rotation below. A request signed with a key that has
+	// since been replaced says nothing about the pairing.
+	if c.serverObserver != nil && usedKey == c.CurrentKey() {
+		c.serverObserver(resp.ServerID, usedKey)
+	}
+	c.recordMinClientVersion(resp.MinClientVersion)
+	c.recordDeleteAction(resp.DeleteAction, resp.DeleteDefault)
 	c.recordPendingRemovals(resp.PendingRemovalsCount)
 	c.recordIngestTarget(resp.IngestTarget)
 	// A rotated key (branchDAM S13) is stored through the KeyStore,
@@ -182,6 +188,7 @@ func wrapCallError(prefix string, err error) error {
 			Cause:      ce.Cause,
 			StatusCode: ce.StatusCode,
 			Body:       ce.Body,
+			ServerCode: ce.ServerCode,
 		}
 	}
 	return fmt.Errorf("%s: %w", prefix, err)
@@ -293,10 +300,11 @@ func (c *Client) sendOnce(ctx context.Context, method, path, apiKey string, body
 			body = body[:MaxErrorBodyBytes]
 		}
 		return resp.StatusCode, &ClientError{
-			Code:       CodeForStatus(resp.StatusCode),
+			Code:       codeForResponse(resp.StatusCode, respBody),
 			Message:    fmt.Sprintf("http error %d", resp.StatusCode),
 			StatusCode: resp.StatusCode,
 			Body:       strings.TrimSpace(strings.ToValidUTF8(string(body), "")),
+			ServerCode: parseServerCode(respBody),
 		}
 	}
 
@@ -434,6 +442,7 @@ func (c *Client) ListAssetsPage(ctx context.Context, cursor string, limit int, q
 				Cause:      ce.Cause,
 				StatusCode: ce.StatusCode,
 				Body:       ce.Body,
+				ServerCode: ce.ServerCode,
 			}
 		}
 		// A server without the route may answer 200 with its web app's
@@ -470,6 +479,7 @@ func (c *Client) ListCollections(ctx context.Context) ([]Collection, error) {
 				Cause:      ce.Cause,
 				StatusCode: ce.StatusCode,
 				Body:       ce.Body,
+				ServerCode: ce.ServerCode,
 			}
 		}
 		var ue *unmarshalError
@@ -553,6 +563,7 @@ func (c *Client) GetAssetDetail(ctx context.Context, nodeUUID string) (*AssetDet
 				Cause:      ce.Cause,
 				StatusCode: ce.StatusCode,
 				Body:       ce.Body,
+				ServerCode: ce.ServerCode,
 			}
 		}
 		var ue *unmarshalError
@@ -633,7 +644,7 @@ func (c *Client) fetchThumbnailOnce(ctx context.Context, path, apiKey string, w 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, MaxErrorBodyBytes))
 		return resp.StatusCode, false, &ClientError{
-			Code:       CodeForStatus(resp.StatusCode),
+			Code:       codeForResponse(resp.StatusCode, body),
 			Message:    fmt.Sprintf("http error %d", resp.StatusCode),
 			StatusCode: resp.StatusCode,
 			Body:       strings.TrimSpace(strings.ToValidUTF8(string(body), "")),

@@ -91,6 +91,15 @@ class SyncWorkerOutcomeTest {
     }
 
     @Test
+    fun testServerPathRejectionsAreNotRetried() {
+        for (code in listOf(CoreErrorCodes.PATH_RESERVED, CoreErrorCodes.PATH_CONFLICT)) {
+            val rejected = SyncBatchOutcome.Failed(code, "branchdam: $code: rejected")
+            assertEquals(code, coreErrorCode(rejected.message))
+            assertEquals(SyncWorker.Decision.FAILURE, SyncWorker.decide(rejected, 0, SyncWorker.MAX_ATTEMPTS))
+        }
+    }
+
+    @Test
     fun testCancelledBatchGetsOneAttemptBeyondTheTransientBudget() {
         val cancelled = SyncBatchOutcome.Failed(CoreErrorCodes.CONTEXT_CANCELED, "branchdam: CONTEXT_CANCELED: sync uploads cancelled")
         val max = SyncWorker.MAX_ATTEMPTS
@@ -278,7 +287,7 @@ class SyncWorkerDrainLoopTest {
             SyncBatchOutcome.Success(uploaded = 0, eventsSent = 0)
         }
         assertEquals(androidx.work.ListenableWorker.Result.success(), buildWorker().doWork())
-        assertEquals(1, zeroCalls)
+        assertEquals("one recheck, then the loop ends", 2, zeroCalls)
 
         var authCalls = 0
         SyncWorker.syncBatchFn = { _, _ ->
@@ -296,6 +305,44 @@ class SyncWorkerDrainLoopTest {
     }
 
     @Test
+    fun testLeftoverCancelFlagDoesNotEndTheRunBeforeTheQueueUploads() = kotlinx.coroutines.runBlocking {
+        var leftoverFlag = true
+        var pending = 3L
+        var failAfterFlag = false
+        var calls = 0
+        SyncWorker.pendingCountFn = { pending }
+        SyncWorker.syncBatchFn = { _, _ ->
+            calls++
+            when {
+                // The core consumes the flag and reports an empty success.
+                leftoverFlag -> {
+                    leftoverFlag = false
+                    SyncBatchOutcome.Success(uploaded = 0, eventsSent = 0)
+                }
+                failAfterFlag -> SyncBatchOutcome.Failed("NETWORK_ERROR", "branchdam: NETWORK_ERROR: down")
+                else -> {
+                    val uploaded = pending.toInt()
+                    pending = 0L
+                    SyncBatchOutcome.Success(uploaded = uploaded, eventsSent = 0)
+                }
+            }
+        }
+
+        assertEquals(androidx.work.ListenableWorker.Result.success(), buildWorker().doWork())
+        assertEquals(0L, pending)
+
+        // The batch after the skipped one decides what is recorded.
+        prefs.edit().putLong(BranchDamKeys.LAST_SYNC_TIME, 12_345L).commit()
+        leftoverFlag = true
+        failAfterFlag = true
+        pending = 3L
+        calls = 0
+        assertEquals(androidx.work.ListenableWorker.Result.retry(), buildWorker().doWork())
+        assertEquals(2, calls)
+        assertEquals(12_345L, prefs.getLong(BranchDamKeys.LAST_SYNC_TIME, 0L))
+    }
+
+    @Test
     fun testNetworkFailureAsksForRetryAndLeavesLastSyncTimeUnchanged() = kotlinx.coroutines.runBlocking {
         prefs.edit().putLong(BranchDamKeys.LAST_SYNC_TIME, 12_345L).commit()
         var calls = 0
@@ -308,6 +355,25 @@ class SyncWorkerDrainLoopTest {
         assertEquals(androidx.work.ListenableWorker.Result.retry(), buildWorker().doWork())
         assertEquals(1, calls)
         assertEquals(12_345L, prefs.getLong(BranchDamKeys.LAST_SYNC_TIME, 0L))
+    }
+
+    @Test
+    fun testAccountDisabledStopsWithoutRetryOrRepairFlag() = kotlinx.coroutines.runBlocking {
+        SyncWorker.recordOutcome(prefs, SyncWorker.Decision.AUTH_FAILED, 1_000L)
+        var calls = 0
+        SyncWorker.pendingCountFn = { 5L }
+        SyncWorker.syncBatchFn = { _, _ ->
+            calls++
+            SyncBatchOutcome.Failed(CoreErrorCodes.ACCOUNT_DISABLED, "branchdam: ACCOUNT_DISABLED: http error 403")
+        }
+
+        assertEquals(androidx.work.ListenableWorker.Result.failure(), buildWorker().doWork())
+        assertEquals(1, calls)
+        assertTrue(prefs.getLong(BranchDamKeys.SYNC_ACCOUNT_DISABLED_AT, 0L) > 0L)
+        assertEquals(0L, prefs.getLong(BranchDamKeys.SYNC_AUTH_FAILED_AT, 0L))
+
+        SyncWorker.recordOutcome(prefs, SyncWorker.Decision.SUCCESS, 2_000L)
+        assertEquals(0L, prefs.getLong(BranchDamKeys.SYNC_ACCOUNT_DISABLED_AT, 0L))
     }
 
     @Test

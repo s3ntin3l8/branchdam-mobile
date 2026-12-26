@@ -172,6 +172,29 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertTrue(GalleryViewModel.uploadTargets([restored], includeTrashed: true).isEmpty)
     }
 
+    func testEffectiveBackupStatus() {
+        func status(hasPairedVideo: Bool = true, still: String, video: String?) -> String {
+            var statuses = ["L/L0/001": still]
+            statuses["L/L0/001/pairedVideo"] = video
+            return GalleryViewModel.effectiveBackupStatus(
+                id: "L/L0/001",
+                hasPairedVideo: hasPairedVideo,
+                hasAlternatePhoto: false,
+                hasEdit: false,
+                primaryStatus: still,
+                allStatuses: statuses
+            )
+        }
+
+        XCTAssertEqual(status(still: "COMPLETED", video: "FAILED"), "FAILED")
+        XCTAssertEqual(status(still: "COMPLETED", video: nil), "NOT_ENQUEUED")
+        XCTAssertEqual(status(still: "COMPLETED", video: "PENDING"), "PENDING")
+        XCTAssertEqual(status(still: "COMPLETED", video: "IN_PROGRESS"), "IN_PROGRESS")
+        XCTAssertEqual(status(still: "COMPLETED", video: "COMPLETED"), "COMPLETED")
+        XCTAssertEqual(status(still: "OFFLOADED", video: "OFFLOADED"), "OFFLOADED")
+        XCTAssertEqual(status(hasPairedVideo: false, still: "COMPLETED", video: nil), "COMPLETED")
+    }
+
     func testEffectiveServerStateReadsCompanionsAndMissingAsUnknown() {
         XCTAssertEqual(GalleryViewModel.effectiveServerState(id: "a", states: ["a": "live"]), "live")
         XCTAssertEqual(GalleryViewModel.effectiveServerState(id: "a", states: ["a": "live", "a/alternatePhoto": "trashed"]), "trashed")
@@ -906,7 +929,7 @@ final class GalleryViewModelTests: XCTestCase {
             importAssets: { items, force, _, _ in
                 recorder.passedIDs = items.map(\.localId)
                 recorder.forceReupload = force
-                return items.count
+                return ImportOutcome(queued: items.count)
             },
             triggerSync: {}
         )
@@ -1034,7 +1057,7 @@ final class GalleryViewModelTests: XCTestCase {
                 onFirstQueued?()
                 progress?(2, items.count)
                 // Simulate 1 queued, 1 failed.
-                return 1
+                return ImportOutcome(queued: 1)
             },
             triggerSync: { syncCounter.increment() },
             loadMediaStatuses: { statusBox.get() },
@@ -1090,7 +1113,7 @@ final class GalleryViewModelTests: XCTestCase {
             importAssets: { items, _, progress, onFirstQueued in
                 progress?(items.count, items.count)
                 onFirstQueued?()
-                return items.count
+                return ImportOutcome(queued: items.count)
             },
             triggerSync: {},
             loadMediaStatuses: { nil },
@@ -1115,10 +1138,64 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertEqual(vm.items.first(where: { $0.id == "b" })?.backupStatus, "PENDING")
     }
 
+    @MainActor
+    func testSameFilenameDoesNotShareBackupStatus() async {
+        final class Recorder: @unchecked Sendable {
+            var names: [String] = []
+        }
+        let recorder = Recorder()
+        // The ids share their first 8 characters, so both resolve to the same
+        // fallback filename, "IMG_SAMENAME.JPG".
+        let vm = GalleryViewModel(
+            defaults: makeDefaults(),
+            importAssets: { items, _, _, _ in
+                recorder.names = items.map(\.filename)
+                return ImportOutcome(queued: 1)
+            },
+            triggerSync: {},
+            loadMediaStatuses: { ["SAMENAME-1": "COMPLETED", "IMG_SAMENAME.JPG": "COMPLETED"] },
+            loadServerStates: { nil }
+        )
+        vm.items = [item("SAMENAME-1"), item("SAMENAME-2")]
+        vm.selectedIds = ["SAMENAME-1", "SAMENAME-2"]
+
+        let task = vm.batchUpload()
+        let deadline = Date().addingTimeInterval(5)
+        while vm.batchStatusMessage != "1 queued, 1 failed" && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        task?.cancel()
+
+        XCTAssertEqual(recorder.names, ["IMG_SAMENAME.JPG", "IMG_SAMENAME.JPG"])
+        XCTAssertEqual(vm.items.map(\.backupStatus), ["COMPLETED", "NOT_ENQUEUED"])
+        XCTAssertEqual(GalleryViewModel.applyFilters(vm.items, GalleryFilters(statuses: [.notBackedUp])).map(\.id),
+                       ["SAMENAME-2"])
+        XCTAssertEqual(GalleryViewModel.uploadTargets(vm.items, includeTrashed: false).map(\.id), ["SAMENAME-2"])
+    }
+
+    func testPrimaryBackupStatusIgnoresFilenames() {
+        let statuses = ["a": "COMPLETED", "ph://b": "PENDING", "IMG_0001.JPG": "COMPLETED"]
+        XCTAssertEqual(GalleryViewModel.primaryBackupStatus(id: "a", allStatuses: statuses), "COMPLETED")
+        XCTAssertEqual(GalleryViewModel.primaryBackupStatus(id: "b", allStatuses: statuses), "PENDING")
+        XCTAssertEqual(GalleryViewModel.primaryBackupStatus(id: "c", allStatuses: statuses), "NOT_ENQUEUED")
+    }
+
     func testUploadFinishedMessageCounts() {
         XCTAssertEqual(GalleryViewModel.uploadFinishedMessage(queued: 62, total: 62), "62 queued for upload")
         XCTAssertEqual(GalleryViewModel.uploadFinishedMessage(queued: 60, total: 62), "60 queued, 2 failed")
-        XCTAssertEqual(GalleryViewModel.uploadFinishedMessage(queued: 0, total: 2), "Selected items already backed up")
+        XCTAssertEqual(GalleryViewModel.uploadFinishedMessage(queued: 0, total: 2), "2 failed")
+        XCTAssertEqual(
+            GalleryViewModel.uploadResultMessage(ImportOutcome(queued: 2, waiting: 3, waitReason: .uploads), total: 5),
+            "2 queued for upload. 3 waiting for uploads to finish"
+        )
+        XCTAssertEqual(
+            GalleryViewModel.uploadResultMessage(ImportOutcome(queued: 2, waiting: 2, waitReason: .mobileData), total: 5),
+            "2 queued, 1 failed. 2 waiting for Wi-Fi"
+        )
+        XCTAssertEqual(
+            GalleryViewModel.uploadResultMessage(ImportOutcome(queued: 0, waiting: 2, waitReason: .lowSpace), total: 3),
+            "1 failed. 2 waiting for free storage space"
+        )
     }
 
     @MainActor

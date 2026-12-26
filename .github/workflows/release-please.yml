@@ -58,6 +58,23 @@ jobs:
           # triggering commit.
           ref: ${{ (needs.release-please.outputs.tag_name || inputs.release-tag) && format('refs/tags/{0}', needs.release-please.outputs.tag_name || inputs.release-tag) || github.sha }}
 
+      - name: Resolve the release version
+        # Tags look like branchdam-mobile-vX.Y.Z (a plain vX.Y.Z is accepted
+        # too). versionName, versionCode and the asset names need X.Y.Z: a
+        # prefixed value parses as major 0 in android/app/build.gradle.kts.
+        # No tag (build-only test) leaves the output empty.
+        id: version
+        env:
+          TAG_NAME: ${{ needs.release-please.outputs.tag_name || inputs.release-tag }}
+        run: |
+          VER="${TAG_NAME#branchdam-mobile-}"
+          VER="${VER#v}"
+          if [ -n "$TAG_NAME" ] && ! [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+)?$ ]]; then
+            echo "::error::cannot read a X.Y.Z version from release tag '$TAG_NAME'"
+            exit 1
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -82,8 +99,8 @@ jobs:
         # with "Unresolved reference 'Branchdam'". This job never built it —
         # see #104. Uses the same script as mobile-bind.yml's Android job so
         # the gomobile invocation isn't duplicated; built here rather than
-        # downloaded from that workflow's artifact because both trigger off
-        # the same push and there's no ordering guarantee between them.
+        # downloaded from that workflow's artifact because mobile-bind.yml
+        # does not run on pushes, so there is no artifact to download.
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/25.1.8937393
         run: ./scripts/build-mobile.sh --android-only
@@ -124,7 +141,7 @@ jobs:
       - name: Build Release APK and App Bundle
         working-directory: android
         env:
-          APP_VERSION_NAME: ${{ needs.release-please.outputs.tag_name || inputs.release-tag || '0.2.0' }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.version || '0.2.0' }}
           KEYSTORE_FILE: /home/runner/.android/release.keystore
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -139,14 +156,10 @@ jobs:
 
       - name: Collect and Package Artifacts
         env:
-          TAG_NAME: ${{ needs.release-please.outputs.tag_name || inputs.release-tag }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p dist
-          # Strip the leading 'v' so v0.5.1 → 0.5.1, matching how the
-          # version is recorded in the APK / AAB manifest (Gradle does the
-          # same via appVersionName.removePrefix("v")).
-          VER="${TAG_NAME#v}"
-          if [ -z "$VER" ]; then VER="0.0.0"; fi
+          VER="${VERSION:-0.0.0}"
 
           APK_PATH=$(find android/app/build/outputs/apk/release -name "*-release.apk" 2>/dev/null | head -n 1)
           if [ -z "$APK_PATH" ]; then
@@ -195,7 +208,7 @@ jobs:
     name: Build Release iOS Framework
     needs: [release-please]
     if: ${{ needs.release-please.outputs.release_created == 'true' || github.event_name == 'workflow_dispatch' }}
-    runs-on: macos-15
+    runs-on: macos-26
     env:
       GOTOOLCHAIN: auto
     steps:
@@ -214,6 +227,9 @@ jobs:
           go-version-file: core/go.mod
           cache: true
           cache-dependency-path: core/go.sum
+
+      - name: Select Xcode 26.6
+        run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
 
       - name: Build branchdam.xcframework
         run: ./scripts/build-mobile.sh --ios-only

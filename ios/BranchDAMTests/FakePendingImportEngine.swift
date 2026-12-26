@@ -117,6 +117,23 @@ final class FakePendingImportEngine: PendingImportEngine, @unchecked Sendable {
     }
 }
 
+extension ImportBudget {
+    /// Never in the way, whatever the test host's disk and network are.
+    static func open() -> ImportBudget {
+        ImportBudget(freeSpace: { .max }, isNetworkAllowed: { true }, isOffline: { false })
+    }
+}
+
+extension ImportApprovals {
+    /// Backed by a suite of its own, so tests don't share approvals.
+    static func ephemeral() -> ImportApprovals {
+        let name = "ImportApprovals.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return ImportApprovals(defaults: defaults)
+    }
+}
+
 /// `AssetStager` that "copies" an asset to a fake path, or fails for the
 /// identifiers in `failing`.
 struct FakeAssetStager: AssetStager {

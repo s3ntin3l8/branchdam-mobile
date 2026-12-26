@@ -947,7 +947,7 @@ func TestHandshakeRecordsDeleteDefault(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := New(Config{BaseURL: srv.URL, APIKey: "k", AgentID: "a"})
-	if got := c.DeleteDefault(); got != "" {
+	if got := c.DeleteAction(); got != "" {
 		t.Fatalf("known before any handshake: %q", got)
 	}
 	for _, tc := range []struct{ body, want string }{
@@ -955,6 +955,12 @@ func TestHandshakeRecordsDeleteDefault(t *testing.T) {
 		{`{"ok":true,"deleteDefault":"trash"}`, "trash"},
 		{`{"ok":true,"deleteDefault":"ignore"}`, "ignore"},
 		{`{"ok":true,"deleteDefault":"bogus"}`, ""}, // unknown value: treated as unknown
+		{`{"ok":true,"deleteDefault":"ignore","deleteAction":"ignore"}`, "ignore"},
+		{`{"ok":true,"deleteDefault":"trash","deleteAction":"trash"}`, "trash"},
+		{`{"ok":true,"deleteDefault":"ask","deleteAction":"ask"}`, "ask"},
+		{`{"ok":true,"deleteDefault":"ask","deleteAction":"hide_and_review"}`, "hide_and_review"},
+		{`{"ok":true,"deleteDefault":"trash","deleteAction":"bogus"}`, "trash"},
+		{`{"ok":true,"deleteDefault":"hide_and_review"}`, ""}, // only deleteAction carries it
 		{`{"ok":true,"deleteDefault":"ask"}`, "ask"},
 		{`{"ok":true}`, ""}, // an older server: unknown again
 	} {
@@ -962,8 +968,15 @@ func TestHandshakeRecordsDeleteDefault(t *testing.T) {
 		if _, err := c.Handshake(context.Background(), ""); err != nil {
 			t.Fatal(err)
 		}
-		if got := c.DeleteDefault(); got != tc.want {
+		if got := c.DeleteAction(); got != tc.want {
 			t.Fatalf("%s: got %q, want %q", tc.body, got, tc.want)
+		}
+		legacy := tc.want
+		if legacy == "hide_and_review" {
+			legacy = "ask"
+		}
+		if got := c.DeleteDefault(); got != legacy {
+			t.Fatalf("%s: DeleteDefault = %q, want %q", tc.body, got, legacy)
 		}
 	}
 }

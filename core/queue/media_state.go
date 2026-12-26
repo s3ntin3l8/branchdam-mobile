@@ -36,6 +36,9 @@ func (q *Queue) RecordLocalMedia(localID, nodeUUID, blake3Hash, lifecycleState s
 // server copy and is now enqueued from a real local file is an uploaded
 // item again, so IsDownloadedCopy must read false (otherwise the system
 // trash path would keep skipping its delete event).
+//
+// For the same reason it forgets an accepted server removal of localID (see
+// forgetRemoval), so a later delete of the item is reported again.
 func (q *Queue) RecordLocalMediaWithBaseline(localID, nodeUUID, blake3Hash, lifecycleState string, sizeBytes, modifiedUnix int64) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -44,25 +47,40 @@ func (q *Queue) RecordLocalMediaWithBaseline(localID, nodeUUID, blake3Hash, life
 	query := `
 	INSERT INTO local_media_state (
 		local_id, node_uuid, blake3_hash, lifecycle_state, is_offloaded,
-		created_at_unix, updated_at_unix, size_bytes, modified_unix
-	) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)
+		created_at_unix, updated_at_unix, size_bytes, modified_unix, server_id
+	) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8, CASE WHEN ?2 != '' THEN ` + currentServerIDSQL + ` ELSE '' END)
 	ON CONFLICT(local_id) DO UPDATE SET
 		server_state = CASE WHEN node_uuid = excluded.node_uuid THEN server_state ELSE '' END,
 		server_checked_unix = CASE WHEN node_uuid = excluded.node_uuid THEN server_checked_unix ELSE 0 END,
+		server_id = CASE WHEN node_uuid = excluded.node_uuid AND server_id != '' THEN server_id ELSE excluded.server_id END,
+		deleted_scope = CASE WHEN node_uuid = excluded.node_uuid THEN deleted_scope ELSE '' END,
 		node_uuid = excluded.node_uuid,
 		blake3_hash = excluded.blake3_hash,
 		lifecycle_state = excluded.lifecycle_state,
 		is_offloaded = excluded.is_offloaded,
 		downloaded = 0,
+		local_deleted = 0,
 		updated_at_unix = excluded.updated_at_unix,
 		size_bytes = excluded.size_bytes,
 		modified_unix = excluded.modified_unix
 	`
-	_, err := q.db.Exec(query, localID, nodeUUID, blake3Hash, lifecycleState, now, now, sizeBytes, modifiedUnix)
-	return err
+	tx, err := q.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin record local media failed: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(query, localID, nodeUUID, blake3Hash, lifecycleState, now, now, sizeBytes, modifiedUnix); err != nil {
+		return err
+	}
+	if err := forgetRemoval(tx, localID, now); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // SetMediaOffloaded flags a local media asset as offloaded (safe local delete).
+// Clearing the flag (a reclaim that failed and was reverted) also clears
+// local_deleted: the item is still on the phone.
 func (q *Queue) SetMediaOffloaded(localID string, isOffloaded bool) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -80,6 +98,7 @@ func (q *Queue) SetMediaOffloaded(localID string, isOffloaded bool) error {
 	) VALUES (?, '', '', 'ARCHIVED', ?, ?, ?)
 	ON CONFLICT(local_id) DO UPDATE SET
 		is_offloaded = excluded.is_offloaded,
+		local_deleted = CASE WHEN excluded.is_offloaded = 0 THEN 0 ELSE local_deleted END,
 		updated_at_unix = excluded.updated_at_unix
 	`
 	_, err := q.db.Exec(query, localID, offloadedInt, now, now)
@@ -161,6 +180,54 @@ func (q *Queue) IsNodeOffloaded(nodeUUID string) (bool, error) {
 	return exists == 1, nil
 }
 
+// SetMediaLocalDeleted records that localID's delete event eventID has been
+// acted on. It records nothing and returns false when the event is gone,
+// because the item was restored after the event was claimed. Enqueueing the
+// item again (RecordLocalMediaWithBaseline), reverting its offload flag
+// (SetMediaOffloaded false) or restoring it (MarkMediaRestored) clears it.
+//
+// hidScope is the scope of a delete about to be sent that hides the server
+// node, "" for any other outcome. "" keeps an earlier scope: a later delete
+// that only keeps the node does not undo the one that hid it.
+func (q *Queue) SetMediaLocalDeleted(localID string, eventID int64, hidScope string) (bool, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	var exists int
+	if err := q.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM event_queue WHERE id = ?)`, eventID).Scan(&exists); err != nil {
+		return false, err
+	}
+	if exists == 0 {
+		return false, nil
+	}
+	_, err := q.db.Exec(`UPDATE local_media_state SET local_deleted = 1,
+		deleted_scope = COALESCE(NULLIF(?, ''), deleted_scope), updated_at_unix = ? WHERE local_id = ?`,
+		hidScope, nowUnix(), localID)
+	return err == nil, err
+}
+
+// HasOtherLiveMediaOnNode reports whether an item other than localID still
+// relies on nodeUUID as its backup: not reclaimed, not a saved server copy and
+// not deleted. A row with the same content that has no node yet counts too,
+// even when its own upload has failed for good: the node is then the only
+// server copy of that content, so it is kept although deleting that row later
+// sends nothing either.
+func (q *Queue) HasOtherLiveMediaOnNode(localID, nodeUUID string) (bool, error) {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+
+	var exists int
+	err := q.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM local_media_state
+		WHERE local_id != ?1
+		  AND (node_uuid = ?2 OR (node_uuid = '' AND blake3_hash != ''
+		       AND blake3_hash = (SELECT blake3_hash FROM local_media_state WHERE local_id = ?1)))
+		  AND is_offloaded = 0 AND downloaded = 0 AND local_deleted = 0)`, localID, nodeUUID).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("query other media for node failed: %w", err)
+	}
+	return exists == 1, nil
+}
+
 // UpdateLocalMediaNodeUUID updates local media state with the server node UUID.
 func (q *Queue) UpdateLocalMediaNodeUUID(blake3Hash, nodeUUID string) error {
 	q.mu.Lock()
@@ -172,7 +239,7 @@ func (q *Queue) UpdateLocalMediaNodeUUID(blake3Hash, nodeUUID string) error {
 	query := `UPDATE local_media_state SET
 		server_state = CASE WHEN node_uuid = ? THEN server_state ELSE '' END,
 		server_checked_unix = CASE WHEN node_uuid = ? THEN server_checked_unix ELSE 0 END,
-		node_uuid = ?, updated_at_unix = ? WHERE blake3_hash = ?`
+		node_uuid = ?, server_id = ` + currentServerIDSQL + `, updated_at_unix = ? WHERE blake3_hash = ?`
 	_, err := q.db.Exec(query, nodeUUID, nodeUUID, nodeUUID, now, blake3Hash)
 	return err
 }
@@ -230,12 +297,13 @@ func (q *Queue) GetMediaStatus(localID string) (string, error) {
 	// 1. Check local_media_state
 	var nodeUUID string
 	var isOffloadedInt int
-	err := q.db.QueryRow(`SELECT node_uuid, is_offloaded FROM local_media_state WHERE local_id = ?`, localID).Scan(&nodeUUID, &isOffloadedInt)
+	var otherServer bool
+	err := q.db.QueryRow(`SELECT node_uuid, is_offloaded, `+otherServerSQL+` FROM local_media_state WHERE local_id = ?`, localID).Scan(&nodeUUID, &isOffloadedInt, &otherServer)
 	if err == nil {
 		if isOffloadedInt == 1 {
 			return "OFFLOADED", nil
 		}
-		if nodeUUID != "" {
+		if nodeUUID != "" && !otherServer {
 			return "COMPLETED", nil
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -249,9 +317,10 @@ func (q *Queue) GetMediaStatus(localID string) (string, error) {
 	var statusStr string
 	query := `
 	SELECT status FROM upload_queue
-	WHERE source_path_hash = ?
+	WHERE (source_path_hash = ?
 	   OR local_path = ?
-	   OR blake3_hash = (SELECT blake3_hash FROM local_media_state WHERE local_id = ?)
+	   OR blake3_hash = (SELECT blake3_hash FROM local_media_state WHERE local_id = ?))
+	  AND NOT (status = 'COMPLETED' AND ` + otherServerSQL + `)
 	ORDER BY id DESC LIMIT 1
 	`
 	err = q.db.QueryRow(query, srcPathHash, localID, localID).Scan(&statusStr)
@@ -273,7 +342,7 @@ func (q *Queue) GetMediaStatus(localID string) (string, error) {
 	return "NOT_ENQUEUED", nil
 }
 
-// GetAllMediaStatuses returns a map of localID/localPath/filename/srcPathHash -> status
+// GetAllMediaStatuses returns a map of localID/localPath/srcPathHash/blake3Hash -> status
 // ("COMPLETED", "PENDING", "IN_PROGRESS", "FAILED", "OFFLOADED") for all items in local_media_state and upload_queue.
 //
 // A failed upload_queue read is an error, not a partial map: the
@@ -285,6 +354,13 @@ func (q *Queue) GetMediaStatus(localID string) (string, error) {
 // cannot decode) loses the same keys as a query that never ran, so the
 // iteration is checked as well. A failed local_media_state read only
 // costs the per-item keys, so it stays best effort.
+//
+// An item that completed on another server than the current one reads as not
+// uploaded. Its local_path key is kept, as NOT_ENQUEUED: a staged copy under
+// it was delivered, and a shell may reap it as unreferenced.
+//
+// The target filename is never a key: camera names repeat, so it would
+// report a photo as backed up because another one of the same name is.
 func (q *Queue) GetAllMediaStatuses() (map[string]string, error) {
 	q.mu.RLock()
 	defer q.mu.RUnlock()
@@ -292,13 +368,14 @@ func (q *Queue) GetAllMediaStatuses() (map[string]string, error) {
 	result := make(map[string]string)
 
 	// 1. Query upload_queue for all upload items
-	rows, err := q.db.Query(`SELECT source_path_hash, local_path, target_filename, blake3_hash, status FROM upload_queue ORDER BY id ASC`)
+	rows, err := q.db.Query(`SELECT source_path_hash, local_path, blake3_hash, status, ` + otherServerSQL + ` FROM upload_queue ORDER BY id ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("query upload queue failed: %w", err)
 	}
 	for rows.Next() {
-		var srcHash, localPath, filename, blake3Hash, statusStr string
-		if err := rows.Scan(&srcHash, &localPath, &filename, &blake3Hash, &statusStr); err != nil {
+		var srcHash, localPath, blake3Hash, statusStr string
+		var otherServer bool
+		if err := rows.Scan(&srcHash, &localPath, &blake3Hash, &statusStr, &otherServer); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("read upload queue failed: %w", err)
 		}
@@ -313,17 +390,21 @@ func (q *Queue) GetAllMediaStatuses() (map[string]string, error) {
 		case UploadFailed:
 			st = "FAILED"
 		}
-		if srcHash != "" {
-			result[srcHash] = st
+		// A completion on another server does not count, under any key:
+		// the Android Gallery reads the local_path key too, where it is the
+		// MediaStore path. It does not hide another row's unfinished upload.
+		elsewhere := otherServer && st == "COMPLETED"
+		if elsewhere {
+			st = "NOT_ENQUEUED"
 		}
-		if localPath != "" {
-			result[localPath] = st
-		}
-		if filename != "" {
-			result[filename] = st
-		}
-		if blake3Hash != "" {
-			result[blake3Hash] = st
+		for _, key := range []string{localPath, srcHash, blake3Hash} {
+			if key == "" {
+				continue
+			}
+			if prev, ok := result[key]; elsewhere && ok && prev != "COMPLETED" {
+				continue
+			}
+			result[key] = st
 		}
 	}
 	// A result set that stops before its last row (an unreadable page, a
@@ -336,19 +417,20 @@ func (q *Queue) GetAllMediaStatuses() (map[string]string, error) {
 	rows.Close()
 
 	// 2. Query local_media_state
-	rowsState, err := q.db.Query(`SELECT local_id, node_uuid, blake3_hash, is_offloaded FROM local_media_state`)
+	rowsState, err := q.db.Query(`SELECT local_id, node_uuid, blake3_hash, is_offloaded, ` + otherServerSQL + ` FROM local_media_state`)
 	if err == nil {
 		for rowsState.Next() {
 			var localID, nodeUUID, blake3Hash string
 			var isOffloadedInt int
-			if err := rowsState.Scan(&localID, &nodeUUID, &blake3Hash, &isOffloadedInt); err == nil && localID != "" {
+			var otherServer bool
+			if err := rowsState.Scan(&localID, &nodeUUID, &blake3Hash, &isOffloadedInt, &otherServer); err == nil && localID != "" {
 				h := sha256.Sum256([]byte(localID))
 				srcHash := hex.EncodeToString(h[:])
 
 				if isOffloadedInt == 1 {
 					result[localID] = "OFFLOADED"
 					result[srcHash] = "OFFLOADED"
-				} else if nodeUUID != "" {
+				} else if nodeUUID != "" && !otherServer {
 					result[localID] = "COMPLETED"
 					result[srcHash] = "COMPLETED"
 				} else {
@@ -383,7 +465,7 @@ func (q *Queue) GetServerAssets() ([]ServerAssetRow, error) {
 	rowsState, err := q.db.Query(`
 	SELECT local_id, node_uuid, blake3_hash, lifecycle_state, is_offloaded, size_bytes, created_at_unix, modified_unix
 	FROM local_media_state
-	WHERE is_offloaded = 1 OR node_uuid != ''
+	WHERE is_offloaded = 1 OR (node_uuid != '' AND NOT ` + otherServerSQL + `)
 	ORDER BY modified_unix ASC, created_at_unix ASC
 	`)
 	if err != nil {
@@ -434,7 +516,7 @@ func (q *Queue) GetServerAssets() ([]ServerAssetRow, error) {
 	rowsUpload, err := q.db.Query(`
 	SELECT local_path, node_uuid, blake3_hash, target_filename, size_bytes, captured_at_unix, status
 	FROM upload_queue
-	WHERE status = 'COMPLETED' OR node_uuid != ''
+	WHERE (status = 'COMPLETED' OR node_uuid != '') AND NOT ` + otherServerSQL + `
 	ORDER BY captured_at_unix ASC, id ASC
 	`)
 	if err != nil {
@@ -576,8 +658,8 @@ func (q *Queue) RecordDownloadedMedia(localID, nodeUUID, blake3Hash string, size
 		_, err = q.db.Exec(`
 		INSERT INTO local_media_state (
 			local_id, node_uuid, blake3_hash, lifecycle_state, is_offloaded, downloaded,
-			created_at_unix, updated_at_unix, size_bytes, modified_unix
-		) VALUES (?, ?, ?, 'ACTIVE', 0, 1, ?, ?, ?, ?)`,
+			created_at_unix, updated_at_unix, size_bytes, modified_unix, server_id
+		) VALUES (?, ?, ?, 'ACTIVE', 0, 1, ?, ?, ?, ?, `+currentServerIDSQL+`)`,
 			localID, nodeUUID, blake3Hash, now, now, sizeBytes, modifiedUnix)
 		return err
 	case err != nil:
@@ -630,6 +712,7 @@ const (
 // ListNodesForServerRefresh returns up to limit distinct node UUIDs of
 // uploaded items (a node_uuid is set, the local copy is not a saved server
 // download), the least recently checked first. Never-checked rows come first.
+// Nodes recorded on another server than the current one are left out.
 func (q *Queue) ListNodesForServerRefresh(limit int) ([]string, error) {
 	if limit <= 0 {
 		return nil, nil
@@ -639,7 +722,7 @@ func (q *Queue) ListNodesForServerRefresh(limit int) ([]string, error) {
 
 	rows, err := q.db.Query(`
 	SELECT node_uuid FROM local_media_state
-	WHERE node_uuid != '' AND downloaded = 0
+	WHERE node_uuid != '' AND downloaded = 0 AND NOT `+otherServerSQL+`
 	GROUP BY node_uuid
 	ORDER BY MIN(server_checked_unix) ASC, node_uuid ASC
 	LIMIT ?`, limit)
@@ -673,7 +756,7 @@ func (q *Queue) SetServerStateByNode(nodeUUID, state string) error {
 func (q *Queue) GetServerStates() (map[string]string, error) {
 	q.mu.RLock()
 	defer q.mu.RUnlock()
-	rows, err := q.db.Query(`SELECT local_id, server_state FROM local_media_state WHERE server_state != ''`)
+	rows, err := q.db.Query(`SELECT local_id, server_state FROM local_media_state WHERE server_state != '' AND NOT ` + otherServerSQL)
 	if err != nil {
 		return nil, fmt.Errorf("query server states failed: %w", err)
 	}

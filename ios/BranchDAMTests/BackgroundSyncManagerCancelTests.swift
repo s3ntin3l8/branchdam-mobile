@@ -54,6 +54,24 @@ final class BackgroundSyncManagerCancelTests: XCTestCase {
         BackgroundSyncManager.shared.scheduleBackgroundSync()
     }
 
+    /// A refused submit must reach the exported log with its error code.
+    func testRefusedSubmitLogsErrorCode() throws {
+        let manager = BackgroundSyncManager.shared
+        let original = manager.submitTaskRequest
+        defer { manager.submitTaskRequest = original }
+        // Unique, so a line left by an earlier run cannot satisfy the test.
+        let code = Int.random(in: 100_000...999_999)
+        manager.submitTaskRequest = { _ in
+            throw NSError(domain: "BranchDAMTests.scheduler", code: code)
+        }
+
+        manager.scheduleBackgroundSync()
+
+        AppleSyncLogger.shared.flush()
+        let log = try String(contentsOf: AppleSyncLogger.shared.logFileURL, encoding: .utf8)
+        XCTAssertTrue(log.contains("BranchDAMTests.scheduler code \(code)"))
+    }
+
     /// The scheduleBackgroundSync method with a non-default
     /// requiresExternalPower parameter (used for AC-powered
     /// archival windows). Verify the overload exists.

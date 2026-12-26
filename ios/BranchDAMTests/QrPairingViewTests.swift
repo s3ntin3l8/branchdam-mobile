@@ -1,4 +1,6 @@
 import AVFoundation
+import SwiftUI
+import VisionKit
 import XCTest
 @testable import BranchDAM
 
@@ -143,11 +145,21 @@ final class QrPairingViewTests: XCTestCase {
         XCTAssertNotNil(QrPairingView.deleteDefaultText("trash"))
         XCTAssertNotNil(QrPairingView.deleteDefaultText("ignore"))
         XCTAssertNotNil(QrPairingView.deleteDefaultText("ask"))
+        XCTAssertNotNil(QrPairingView.deleteDefaultText("hide_and_review"))
         XCTAssertNil(QrPairingView.deleteDefaultText(""))
         XCTAssertNil(QrPairingView.deleteDefaultText("something-new"))
     }
 
     // MARK: - QrScanSheetState
+
+    func testScanStartFailureMessageIsReadable() {
+        XCTAssertEqual(
+            QrScanSheetState.startFailureMessage(for: DataScannerViewController.ScanningUnavailable.unsupported),
+            LocalizedStringKey("QR scanning requires a device with a camera."))
+        XCTAssertEqual(
+            QrScanSheetState.startFailureMessage(for: NSError(domain: "test", code: 1)),
+            LocalizedStringKey("The camera could not be started. Try again, or enter the server details manually."))
+    }
 
     func testScanSheetStateFollowsCameraAuthorization() {
         let expected: [(AVAuthorizationStatus, QrScanSheetState)] = [

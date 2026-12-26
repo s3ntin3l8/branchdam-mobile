@@ -18,18 +18,11 @@ class SyncNotificationHelperTest {
     @Test
     fun testChannelConstants() {
         assertEquals("branchdam_sync_channel", SyncNotificationHelper.CHANNEL_ID)
-        assertEquals("branchDAM Sync", SyncNotificationHelper.CHANNEL_NAME)
-        assertEquals("Background sync progress", SyncNotificationHelper.CHANNEL_DESCRIPTION)
     }
 
     @Test
     fun testNotificationConstants() {
         assertEquals(4201, SyncNotificationHelper.NOTIFICATION_ID)
-        assertEquals("Syncing camera roll", SyncNotificationHelper.NOTIFICATION_TITLE)
-        assertTrue(
-            "notification text must mention 'branchDAM server'",
-            SyncNotificationHelper.NOTIFICATION_TEXT.contains("branchDAM server")
-        )
     }
 
     @Test

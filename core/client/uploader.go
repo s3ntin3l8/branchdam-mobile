@@ -114,7 +114,10 @@ func (c *Client) UploadStream(ctx context.Context, r io.Reader, sizeBytes int64,
 	// was the source of "asset permanently orphaned" reports. Now:
 	//  - 409 + parseable NodeUUID  -> DedupError (existing soft case)
 	//  - 409 + empty NodeUUID      -> DEDUP_NO_NODE_UUID (new hard error)
-	if resp.StatusCode == http.StatusConflict {
+	// A 409 PATH_CONFLICT is not a dedup answer: it falls through to the
+	// generic rejection below, which keeps its code.
+	code := codeForResponse(resp.StatusCode, respBody)
+	if resp.StatusCode == http.StatusConflict && code != CodePathConflict {
 		var dedupResp UploadResponse
 		_ = json.Unmarshal(respBody, &dedupResp)
 		if dedupResp.NodeUUID == "" {
@@ -144,11 +147,17 @@ func (c *Client) UploadStream(ctx context.Context, r io.Reader, sizeBytes int64,
 			}
 			slog.Warn("client: upload rejected by server", "status", resp.StatusCode, "response", logMsg)
 		}
+		serverCode := parseServerCode(respBody)
+		if serverCode == serverCodeReadOnlyTarget {
+			// Not a rejected credential: re-pairing would not help.
+			code = CodeNetworkError
+		}
 		return nil, &ClientError{
-			Code:       CodeForStatus(resp.StatusCode),
+			Code:       code,
 			Message:    fmt.Sprintf("upload rejected with status %d", resp.StatusCode),
 			StatusCode: resp.StatusCode,
 			Body:       bodyMsg,
+			ServerCode: serverCode,
 		}
 	}
 

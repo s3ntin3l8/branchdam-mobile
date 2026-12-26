@@ -66,6 +66,8 @@ final class CameraRollBackfillTests: XCTestCase {
             notifier: AppleCameraRollImportNotifier(
                 engine: engine,
                 stager: stager,
+                budget: .open(),
+                approvals: .ephemeral(),
                 afterImport: { _, _ in },
                 linkPairedVideo: { _, _, _, _ in }
             ),
@@ -154,6 +156,29 @@ final class CameraRollBackfillTests: XCTestCase {
         store.start(from: nil)
         run(makeBackfill([asset(1)], requested: requested))
         XCTAssertEqual(requested.values, [from, from, nil])
+    }
+
+    func testStartCoveringNeverNarrowsARunningJob() {
+        let early = Date(timeIntervalSince1970: 1_000)
+        let late = Date(timeIntervalSince1970: 2_000)
+        let backfill = makeBackfill([asset(1)], isNetworkAllowed: { false })
+
+        backfill.startCovering(from: late)
+        XCTAssertEqual(store.runningJob()?.from, late)
+        let first = store.runningJob()?.id
+
+        backfill.startCovering(from: early)
+        XCTAssertEqual(store.runningJob()?.from, early)
+        XCTAssertNotEqual(store.runningJob()?.id, first, "the library is listed again")
+
+        backfill.startCovering(from: late)
+        XCTAssertEqual(store.runningJob()?.from, early)
+
+        backfill.startCovering(from: nil)
+        backfill.startCovering(from: late)
+        XCTAssertEqual(store.state, .running)
+        XCTAssertNil(store.runningJob()?.from)
+        run(backfill)
     }
 
     func testUnreadableStatusesPauseTheJob() {
@@ -362,7 +387,11 @@ final class CameraRollBackfillTests: XCTestCase {
         let savedSweep = manager.afterBatchSweep
         let savedBackfill = manager.continueBackfill
         let savedSchedule = manager.schedule
+        let savedScan = manager.scanCameraRoll
+        // The real scan reads the photo library.
+        manager.scanCameraRoll = { $0() }
         defer {
+            manager.scanCameraRoll = savedScan
             manager.runSyncBatch = savedBatch
             manager.afterBatchSweep = savedSweep
             manager.continueBackfill = savedBackfill
@@ -404,7 +433,11 @@ final class CameraRollBackfillTests: XCTestCase {
         let savedSweep = manager.afterBatchSweep
         let savedBackfill = manager.continueBackfill
         let savedSchedule = manager.schedule
+        let savedScan = manager.scanCameraRoll
+        // The real scan reads the photo library.
+        manager.scanCameraRoll = { $0() }
         defer {
+            manager.scanCameraRoll = savedScan
             manager.runSyncBatch = savedBatch
             manager.afterBatchSweep = savedSweep
             manager.continueBackfill = savedBackfill

@@ -14,10 +14,8 @@
 // `BranchdamCore.BranchdamBindingOpen`, etc.
 //
 // The actual implementation lives in github.com/s3ntin3l8/branchdam-mobile/core
-// (subpackages client, engine, hasher, queue). Sub-issue A shipped a stub
-// engine; sub-issue B fleshes out the full Engine API (sync, lineage,
-// reclaim, etc.) and replaces the hand-written core/bindings C-ABI surface
-// with this typed gomobile surface.
+// (subpackages client, engine, hasher, queue). This package is the typed
+// gomobile surface over its Engine API (sync, lineage, reclaim, etc.).
 package branchdam
 
 import (
@@ -147,12 +145,21 @@ const (
 	CodeContextCanceled  = "CONTEXT_CANCELED"
 	CodeIOError          = "IO_ERROR"
 	CodePayloadTooLarge  = "PAYLOAD_TOO_LARGE"
+	// CodePathReserved and CodePathConflict are the server's permanent
+	// path rejections (see client.CodePathReserved): do not retry.
+	CodePathReserved = client.CodePathReserved
+	CodePathConflict = client.CodePathConflict
 	// CodeAuthFailed: the server rejected this device's credentials (HTTP
 	// 401 or 403: key revoked or rotated, pairing removed, agent ID
 	// mismatch). Retrying cannot help; the shell should ask the user to
 	// re-pair. NETWORK_ERROR stays reserved for transport failures and
 	// other HTTP errors (5xx and the like).
 	CodeAuthFailed = "AUTH_FAILED"
+	// CodeAccountDisabled: the server answered 403 ACCOUNT_DISABLED: the
+	// user who paired this device is disabled. The shell should say so and
+	// wait, not ask to re-pair. Same string as client.CodeAccountDisabled,
+	// which errToError passes through.
+	CodeAccountDisabled = "ACCOUNT_DISABLED"
 	// CodeServerUnsupported: the server answered 404, or a non-JSON 2xx
 	// (e.g. its web app's HTML), on the asset list route (ListServerAssets),
 	// the thumbnail route, the asset detail route (BindingGetServerAssetDetail),
@@ -201,6 +208,8 @@ func errToError(err error) *Error {
 //     IO_ERROR) → INTERNAL (transient; shell should retry)
 //   - Credential rejection (client.ClientError with AUTH_FAILED) →
 //     AUTH_FAILED (the device must be re-paired; not a verdict)
+//   - A disabled account (ACCOUNT_DISABLED) → ACCOUNT_DISABLED (not a
+//     verdict either; the file is kept)
 //   - engine.ErrLocalFlagSetFailed (typed sentinel from
 //     core/engine) → DB_ERROR (transient; the local flag write
 //     failed, shell should retry)
@@ -225,6 +234,9 @@ func reclaimErrorToBranchdamError(err error) *Error {
 		}
 		if ce.Code == client.CodeAuthFailed {
 			return newError(CodeAuthFailed, "reclaim: %s", err.Error())
+		}
+		if ce.Code == client.CodeAccountDisabled {
+			return newError(CodeAccountDisabled, "reclaim: %s", err.Error())
 		}
 	}
 
@@ -641,7 +653,9 @@ func (e *Engine) EnqueueDeleteEvent(localID string) (string, error) {
 
 // EnqueueDeleteEventWithScope is EnqueueDeleteEvent with a scope: "here"
 // (the server keeps the node), "everywhere" (it trashes the node even when
-// another device uploaded it) or "" (the pairing's deleteDefault applies).
+// another device uploaded it), "review" (it hides the node from Immich and
+// lists it for review; sent as "here" to a server without that scope) or ""
+// (the pairing's setting applies).
 // Any other scope is INVALID_INPUT.
 func (e *Engine) EnqueueDeleteEventWithScope(localID, scope string) (string, error) {
 	if err := e.requireOpen(); err != nil {
@@ -651,7 +665,7 @@ func (e *Engine) EnqueueDeleteEventWithScope(localID, scope string) (string, err
 		return "", newError(CodeInvalidInput, "LocalID is required")
 	}
 	if !engine.ValidDeleteScope(scope) {
-		return "", newError(CodeInvalidInput, "scope must be \"here\", \"everywhere\" or empty")
+		return "", newError(CodeInvalidInput, "scope must be \"here\", \"everywhere\", \"review\" or empty")
 	}
 	payload, err := engine.EncodeDeleteIntent(engine.DeleteIntent{LocalID: localID, Scope: scope})
 	if err != nil {
@@ -843,7 +857,7 @@ func (e *Engine) IsRemovedByServer(localID string) (bool, error) {
 }
 
 // RecordRemovalResults stores the user's answers to pending removals, a JSON
-// object of removal id -> "removed" | "declined" | "not_found" |
+// object of pending-entry id -> "removed" | "declined" | "not_found" |
 // "kept_modified", and sends them to the server (see
 // BindingRecordRemovalResults).
 func (e *Engine) RecordRemovalResults(resultsJSON string) error {
@@ -948,6 +962,27 @@ func (e *Engine) ResetFailedUploads() (int64, error) {
 		return 0, err
 	}
 	return e.engine.ResetFailedUploads()
+}
+
+// RerootStagedPaths rewrites the stored paths of staged copies to the
+// current staging directories, for a shell whose app data path moved. Every
+// row that is not IN_PROGRESS, whose file is gone and whose path contains
+// /staged_media/ or /otg_staging/, is pointed at the same relative path under
+// stagedMediaRoot or otgStagingRoot if a file exists there, and a row that
+// FAILED only because the file was missing is reset. An empty root is
+// skipped. It returns the number of rows repointed.
+func (e *Engine) RerootStagedPaths(stagedMediaRoot, otgStagingRoot string) (int64, error) {
+	if err := e.requireOpen(); err != nil {
+		return 0, err
+	}
+	n, err := e.engine.RerootStagedPaths(map[string]string{
+		"staged_media": stagedMediaRoot,
+		"otg_staging":  otgStagingRoot,
+	})
+	if err != nil {
+		return 0, newError(CodeDBError, "%v", err)
+	}
+	return n, nil
 }
 
 // GetActiveUploadProgress returns current active upload metrics, or nil if no upload active.
@@ -1519,7 +1554,13 @@ func NewEngine(opts EngineOptions) (*Engine, error) {
 	})
 
 	// Rotated API keys go to the shell's secure storage (keyrotation.go).
-	httpClient.SetKeyStore(storeRotatedKey)
+	// A stored key is the same pairing, not a re-pair (queue.NoteServer).
+	httpClient.SetKeyStore(func(ctx context.Context, apiKey string) error {
+		if err := q.AcceptPairingKey(apiKey); err != nil {
+			slog.Warn("branchdam: recording the rotated key failed", "err", err)
+		}
+		return storeRotatedKey(ctx, apiKey)
+	})
 
 	eng := engine.New(q, httpClient)
 

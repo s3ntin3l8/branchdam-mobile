@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.branchdam.mobile.BranchDamKeys
 import com.branchdam.mobile.EngineHolder
 import com.branchdam.mobile.FakeMediaStoreProvider
+import com.branchdam.mobile.R
 import com.branchdam.mobile.observer.MediaItem
 import com.branchdam.mobile.triage.MediaStoreDeleter
 import com.branchdam.mobile.ui.gallery.CollectionsState
@@ -112,6 +113,50 @@ internal class GalleryViewModelTest : GalleryViewModelTestSupport() {
         assertEquals(1, viewModel.countSavedCopies(listOf(galleryItem(10L), galleryItem(20L))))
         assertEquals(2, viewModel.countSavedCopies(listOf(galleryItem(10L), galleryItem(20L), galleryItem(30L))))
     }
+    @Test
+    fun testPairBackupStatusNeedsBothFiles() {
+        fun item(id: Long, name: String, mime: String) = MediaItem(
+            id = id, contentUri = "content://images/$id",
+            filePath = "/sdcard/DCIM/$name", displayName = name,
+            mimeType = mime, sizeBytes = 1000L,
+            dateTakenUnix = 1724000000L, isRaw = mime != "image/jpeg",
+        )
+        val jpeg = item(1L, "PXL_1.jpg", "image/jpeg")
+        val raw = item(2L, "PXL_1.dng", "image/x-adobe-dng")
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+
+        // (JPEG, RAW, expected); null means the file has no queue row.
+        val matrix = listOf(
+            Triple("COMPLETED", "COMPLETED", "COMPLETED"),
+            Triple("OFFLOADED", "OFFLOADED", "OFFLOADED"),
+            Triple("COMPLETED", "OFFLOADED", "COMPLETED"),
+            Triple("COMPLETED", null, "NOT_ENQUEUED"),
+            Triple("OFFLOADED", null, "NOT_ENQUEUED"),
+            Triple("COMPLETED", "PENDING", "PENDING"),
+            Triple("COMPLETED", "IN_PROGRESS", "IN_PROGRESS"),
+            Triple("OFFLOADED", "FAILED", "FAILED"),
+            Triple("PENDING", "IN_PROGRESS", "IN_PROGRESS"),
+            Triple("PENDING", "FAILED", "FAILED"),
+            Triple("PENDING", null, "PENDING"),
+            Triple(null, null, "NOT_ENQUEUED"),
+        )
+        for ((first, second, expected) in matrix) {
+            // Either half can be the one in either state.
+            for ((jpegStatus, rawStatus) in listOf(first to second, second to first)) {
+                val statuses = buildMap {
+                    jpegStatus?.let { put(jpeg.contentUri, it) }
+                    rawStatus?.let { put(raw.contentUri, it) }
+                }
+                val pair = viewModel.processMediaItems(listOf(jpeg, raw), statuses).first.single()
+                val case = "jpeg=$jpegStatus raw=$rawStatus"
+                assertTrue(case, pair.isPair)
+                assertEquals(case, expected, pair.backupStatus)
+                assertEquals(case, expected == "OFFLOADED", pair.isOffloaded)
+                assertEquals(case, expected == "COMPLETED" || expected == "OFFLOADED", pair.isBackedUp)
+            }
+        }
+    }
+
     @Test
     fun testGetItemById() {
         val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
@@ -550,6 +595,35 @@ internal class GalleryViewModelTest : GalleryViewModelTestSupport() {
             provider.shutdown()
         }
     }
+    @Test
+    fun testLoadFailureWithoutMessageShowsTheLoadFailedString() = runTest(testDispatcher) {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        failMediaStoreQueries(RuntimeException())
+        val viewModel = GalleryViewModel(app)
+        advanceUntilIdle()
+
+        assertEquals("Failed to load media", app.getString(R.string.gallery_load_failed))
+        assertEquals(app.getString(R.string.gallery_load_failed), viewModel.loadError.value)
+    }
+    @Test
+    fun testLoadFailureShowsTheThrowableMessage() = runTest(testDispatcher) {
+        failMediaStoreQueries(RuntimeException("boom"))
+        val viewModel = GalleryViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+
+        assertEquals("boom", viewModel.loadError.value)
+    }
+
+    private fun failMediaStoreQueries(failure: RuntimeException) {
+        val provider = mock<android.content.ContentProvider> {
+            on { query(anyOrNull(), anyOrNull(), anyOrNull<android.os.Bundle>(), anyOrNull()) }.thenThrow(failure)
+        }
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(
+            android.provider.MediaStore.AUTHORITY,
+            provider,
+        )
+    }
+
     @Test
     fun testMotionPhotoChipShowsOnlyDetectedItems() = runTest(testDispatcher) {
         galleryPrefs().edit().clear().commit()

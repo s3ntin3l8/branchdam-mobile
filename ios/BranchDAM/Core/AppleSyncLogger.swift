@@ -31,6 +31,13 @@ public class AppleSyncLogger: @unchecked Sendable {
         log("ERROR \(message)")
     }
 
+    /// Blocks until every line logged before this call has been written.
+    /// Tests use it: the queue runs at background priority, which a loaded
+    /// machine can leave waiting for longer than any reasonable timeout.
+    func flush() {
+        queue.sync {}
+    }
+
     private func write(_ message: String) {
         let formatter = ISO8601DateFormatter()
         let timestamp = formatter.string(from: Date())

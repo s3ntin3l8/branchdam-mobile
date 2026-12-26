@@ -69,6 +69,13 @@ object BranchDamKeys {
     const val SYNC_AUTH_FAILED_AT = "branchdam_sync_auth_failed_at"
 
     /**
+     * When the last sync was refused because the account that paired this
+     * device is disabled (core error ACCOUNT_DISABLED), or absent/0. Cleared
+     * by a successful sync or connection check.
+     */
+    const val SYNC_ACCOUNT_DISABLED_AT = "branchdam_sync_account_disabled_at"
+
+    /**
      * Trash sync: newline-separated content URIs of recycle-bin items
      * whose delete event was already handled. Read and written by
      * [com.branchdam.mobile.triage.ProcessedTrashStore].
@@ -91,7 +98,8 @@ object BranchDamKeys {
     const val GALLERY_DELETE_JOURNAL = "branchdam_gallery_delete_journal"
 
     /**
-     * The last non-empty `deleteDefault` (`ignore`, `trash` or `ask`) a
+     * The last non-empty `deleteDefault` (`ignore`, `trash`, `ask` or
+     * `hide_and_review`) a
      * handshake reported. The engine keeps it in memory only, so this lets a
      * system-gallery delete right after a process start still follow it.
      */

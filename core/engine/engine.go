@@ -318,7 +318,19 @@ type SafeSpaceVerdict struct {
 	Reason   string
 }
 
+// New also records which server c talks to in q: every successful handshake
+// updates it (see queue.NoteServer).
 func New(q *queue.Queue, c *client.Client) *Engine {
+	if q != nil && c != nil {
+		if err := q.SeedPairingKey(c.CurrentKey()); err != nil {
+			slog.Warn("engine: recording the pairing failed", "err", err)
+		}
+		c.SetServerObserver(func(serverID, apiKey string) {
+			if err := q.NoteServer(serverID, apiKey); err != nil {
+				slog.Warn("engine: recording the server id failed", "err", err)
+			}
+		})
+	}
 	return &Engine{
 		q: q,
 		c: c,
@@ -424,11 +436,25 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 		}
 	}
 
+	// The item localPath belongs to. A new upload row records it as its
+	// owner, and so does a row repointed at localPath, so that a later change
+	// to the file moves only this item (see queue.UpdateUploadContent).
+	if srcPathHash == "" {
+		if localID != "" {
+			// Stable across iOS app launches where sandbox container UUID changes
+			h := sha256.Sum256([]byte(localID))
+			srcPathHash = hex.EncodeToString(h[:])
+		} else if localPath != "" {
+			h := sha256.Sum256([]byte(localPath))
+			srcPathHash = hex.EncodeToString(h[:])
+		}
+	}
+
 	e.uploadRecordMu.Lock()
 	defer e.uploadRecordMu.Unlock()
 
 	// Reset any previous FAILED entry for this file so re-enqueueing recovers it
-	_ = e.q.ResetUploadByBlake3Hash(fullHash, localPath, sizeBytes, mtime)
+	_ = e.q.ResetUploadByBlake3Hash(fullHash, localPath, srcPathHash, sizeBytes, mtime)
 
 	// A confirmed "upload again" of an item the server trashed.
 	forced := false
@@ -439,20 +465,25 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 	// Dedup gate: check if this blake3Hash is already queued or uploaded
 	if existing, err := e.q.GetUploadItemByBlake3Hash(fullHash); err == nil && existing != nil {
 		recordNode := existing.NodeUUID
-		if forced && existing.Status != queue.UploadInProgress {
-			// The local row already says COMPLETED, so without this the
-			// gate would return it and nothing would be sent.
-			staleTusURL := existing.TusUploadURL
-			if err := e.q.ForceRequeueUpload(existing.ID, localPath, sizeBytes, mtime); err != nil {
-				return nil, fmt.Errorf("requeue upload: %w", err)
+		requeued, err := e.requeueIfNeeded(existing, forced, localPath, srcPathHash, sizeBytes, mtime)
+		if err != nil {
+			return nil, err
+		}
+		if requeued != nil {
+			existing, recordNode = requeued, ""
+		}
+		// A queued row whose file is gone (the staged copy was removed, or
+		// its directory moved) would fail every attempt: send this copy
+		// instead. A copy that still opens is kept.
+		if existing.Status == queue.UploadPending && !opensAsRegularFile(existing.LocalPath) {
+			if err := e.q.RepointPendingUpload(existing.ID, localPath, srcPathHash, sizeBytes, mtime); err != nil {
+				return nil, err
 			}
-			// The requeue forgot the saved URL; drop the partial upload on
-			// the server so it does not hold one of the device's slots.
-			e.deleteTusUpload(context.Background(), staleTusURL)
-			if refreshed, err := e.q.GetUploadItem(existing.ID); err == nil && refreshed != nil {
-				existing = refreshed
+			refreshed, err := e.q.GetUploadItem(existing.ID)
+			if err != nil {
+				return nil, fmt.Errorf("read repointed upload: %w", err)
 			}
-			recordNode = ""
+			existing = refreshed
 		}
 		if localID != "" {
 			if err := e.q.RecordLocalMediaWithBaseline(localID, recordNode, fullHash, "ACTIVE", baseline.SizeBytes, baseline.ModifiedUnix); err != nil {
@@ -460,17 +491,6 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 			}
 		}
 		return existing, nil
-	}
-
-	if srcPathHash == "" {
-		if localID != "" {
-			// Stable across iOS app launches where sandbox container UUID changes
-			h := sha256.Sum256([]byte(localID))
-			srcPathHash = hex.EncodeToString(h[:])
-		} else if localPath != "" {
-			h := sha256.Sum256([]byte(localPath))
-			srcPathHash = hex.EncodeToString(h[:])
-		}
 	}
 
 	item := &queue.UploadItem{
@@ -696,8 +716,8 @@ func (e *Engine) SyncUploads(ctx context.Context, batchSize int) (int, error) {
 // back to PENDING without using a retry; the batch context's deadline only
 // stops new uploads from starting (an upload in flight runs under its own
 // budget, see UploadBudget). A 401/403 from the server stops the batch the
-// same way and is returned as a client.ClientError with CodeAuthFailed:
-// the device must be re-paired, and no row should exhaust its retries in
+// same way and is returned as a client.ClientError with CodeAuthFailed (the
+// device must be re-paired) or CodeAccountDisabled (its owner is disabled), and no row should exhaust its retries in
 // the meantime. A server that cannot be reached at all stops it the same way,
 // as a NETWORK_ERROR wrapping ErrServerUnreachable (see checkReachable).
 func (e *Engine) SyncUploadsWithPolicy(ctx context.Context, batchSize int, policy SyncPolicy) (_ int, retErr error) {
@@ -722,6 +742,10 @@ func (e *Engine) SyncUploadsWithPolicy(ctx context.Context, batchSize int, polic
 	}
 
 	e.reclaimStaleClaims()
+
+	if ok, err := e.confirmPairing(ctx); !ok {
+		return 0, err
+	}
 
 	// A full server disk holds every upload back, with the queue untouched.
 	if e.uploadsPausedForSpace(ctx) {
@@ -939,7 +963,7 @@ func (e *Engine) uploadPendingItem(ctx context.Context, item *queue.UploadItem, 
 		} else if done {
 			return uploadCompleted, nil
 		}
-		e.failUpload(ctx, item, fmt.Sprintf("file stat failed: %v", statErr), p)
+		e.failUpload(ctx, item, fmt.Sprintf("%s%v", queue.MissingFileErrorPrefix, statErr), p)
 		return uploadFailed, statErr
 	}
 
@@ -1103,6 +1127,10 @@ func (e *Engine) handleUploadError(ctx context.Context, item *queue.UploadItem, 
 		slog.Warn("engine: server rejected device credentials; stopping upload batch", "id", item.ID)
 		e.releaseUploads([]*queue.UploadItem{item})
 		return uploadAuthFailed, uploadErr
+	}
+	if client.IsPermanentError(uploadErr) {
+		e.rejectUpload(ctx, item, uploadErr.Error())
+		return uploadFailed, uploadErr
 	}
 	// B.2.6: handle the new structured dedup / hash-mismatch
 	// codes by surfacing them as typed errors; the engine
@@ -1374,7 +1402,8 @@ func (e *Engine) resolveTusResult(ctx, uploadCtx context.Context, item *queue.Up
 }
 
 // failUpload records a failed attempt on item's row (MarkUploadFailed). It
-// is the one place an upload row is marked failed. On the attempt that
+// is where an attempt is marked failed (a permanent server answer goes to
+// rejectUpload instead). On the attempt that
 // uses up the last retry, the row moves to FAILED and nothing will resume
 // its tus upload, so the upload is DELETEd and its URL cleared first. The
 // row is still claimed by this attempt, so no other attempt uses that URL.
@@ -1435,7 +1464,7 @@ func (e *Engine) SyncEvents(ctx context.Context, batchSize int) (int, error) {
 // event (FAILED with the status and response body), so one bad payload
 // cannot jam the queue; transport errors, 5xx, 408 and 429 are retried.
 // A 401/403 stops the batch and is returned as a client.ClientError with
-// CodeAuthFailed; a server that cannot be reached at all stops it with a
+// CodeAuthFailed or CodeAccountDisabled; a server that cannot be reached at all stops it with a
 // NETWORK_ERROR wrapping ErrServerUnreachable (see checkReachable); and
 // cancellation or the batch deadline stops it too: in
 // those cases the event in flight and every event not yet reached go back
@@ -1459,10 +1488,16 @@ func (e *Engine) SyncEventsWithPolicy(ctx context.Context, batchSize int, policy
 
 	e.reclaimStaleClaims()
 
+	if ok, err := e.confirmPairing(ctx); !ok {
+		return 0, err
+	}
+
 	events, err := e.q.ClaimPendingEvents(batchSize, p.RetryBackoffSecs, p.MaxRetries)
 	if err != nil {
 		return 0, fmt.Errorf("claim events failed: %w", err)
 	}
+
+	e.learnReviewScope(ctx, events)
 
 	sentCount := 0
 	for i, evt := range events {
@@ -1491,9 +1526,14 @@ func (e *Engine) SyncEventsWithPolicy(ctx context.Context, batchSize int, policy
 
 		_, err := e.c.SubmitEvent(ctx, evt.EventUUID, evt.EventType, plan.payload)
 		if err != nil {
-			reachErr := e.checkReachable(ctx, err)
 			// Cancelled, or out of batch time, mid-request: not the
-			// event's fault.
+			// event's fault, and nothing to probe for.
+			if e.cancelRequested.Load() || ctx.Err() != nil {
+				e.releaseEvents(events[i:])
+				return sentCount, ctx.Err()
+			}
+			reachErr := e.checkReachable(ctx, err)
+			// Cancelled during the probe.
 			if e.cancelRequested.Load() || ctx.Err() != nil {
 				e.releaseEvents(events[i:])
 				return sentCount, ctx.Err()
@@ -1508,7 +1548,8 @@ func (e *Engine) SyncEventsWithPolicy(ctx context.Context, batchSize int, policy
 				return sentCount, reachErr
 			}
 			var ce *client.ClientError
-			if errors.As(err, &ce) && ce.StatusCode != 0 && !client.IsRetryableStatus(ce.StatusCode) {
+			if errors.As(err, &ce) && ce.StatusCode != 0 &&
+				(client.IsPermanentError(err) || !client.IsRetryableStatus(ce.StatusCode)) {
 				reason := fmt.Sprintf("server rejected event: http %d", ce.StatusCode)
 				if ce.Body != "" {
 					reason += ": " + ce.Body

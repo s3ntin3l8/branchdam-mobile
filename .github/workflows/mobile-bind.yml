@@ -66,7 +66,7 @@ jobs:
   mobile-bind-ios:
     name: iOS xcframework
     if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'mobile-bind')
-    runs-on: macos-15
+    runs-on: macos-26
     env:
       GOTOOLCHAIN: auto
     steps:
@@ -78,10 +78,10 @@ jobs:
           go-version-file: core/go.mod
           cache-dependency-path: core/go.sum
 
-      - name: Select Xcode 16.4
-        run: sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+      - name: Select Xcode 26.6
+        run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
 
-      - name: Build BranchDam.xcframework
+      - name: Build branchdam.xcframework
         run: ./scripts/build-mobile.sh --ios-only
 
       - name: Upload xcframework

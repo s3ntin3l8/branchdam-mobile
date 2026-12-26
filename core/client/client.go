@@ -48,14 +48,32 @@ type Client struct {
 	httpClient    *http.Client
 	uploadClient  *http.Client
 	keys          keyState
-	// deleteDefault is the latest handshake's deleteDefault ("" unknown).
-	deleteDefault atomic.Value
+	// minClientVersion is the latest handshake's minClientVersion
+	// (string).
+	minClientVersion atomic.Value
+	// deleteSetting is the latest handshake's deleteSetting (unset until
+	// one succeeds).
+	deleteSetting atomic.Value
 	// pendingRemovals is the latest handshake's pendingRemovalsCount plus
 	// one: 0 unknown (no handshake yet, or a server without the field).
 	pendingRemovals atomic.Int64
 	// ingestTarget is the latest handshake's ingestTarget (*IngestTarget),
 	// nil when unknown.
 	ingestTarget atomic.Pointer[IngestTarget]
+	// serverObserver is told each handshake's serverId (SetServerObserver).
+	serverObserver func(serverID, apiKey string)
+}
+
+// CurrentKey is the API key requests are signed with now.
+func (c *Client) CurrentKey() string {
+	return c.currentKey()
+}
+
+// SetServerObserver installs f, called after every successful handshake with
+// the server's id ("" from a server without one) and the API key the request
+// was signed with. Install it before the client is used.
+func (c *Client) SetServerObserver(f func(serverID, apiKey string)) {
+	c.serverObserver = f
 }
 
 func New(cfg Config) *Client {

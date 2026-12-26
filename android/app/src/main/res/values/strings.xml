@@ -11,6 +11,7 @@
 
     <!-- Gallery -->
     <string name="gallery_title">Gallery</string>
+    <string name="gallery_load_failed">Failed to load media</string>
     <string name="gallery_delete_title">Delete Photo(s) Permanently?</string>
     <string name="gallery_selected_count">%1$d selected</string>
     <string name="gallery_clear_selection">Clear selection</string>
@@ -127,6 +128,7 @@
     <string name="settings_delete_default_ignore">ignored on server</string>
     <string name="settings_delete_default_trash">moved to server trash</string>
     <string name="settings_delete_default_ask">ask each time</string>
+    <string name="settings_delete_default_hide_and_review">Hidden from Immich, kept in the archive until you review it.</string>
     <string name="settings_delete_default_hint">Change this on the server\'s Companion page.</string>
     <string name="gallery_badge_backed_up">Backed Up</string>
     <string name="gallery_badge_trashed_on_server">Trashed on server</string>
@@ -262,6 +264,7 @@
     <string name="sync_worker_state">Worker State</string>
     <string name="sync_all_backed_up">0 items (All backed up)</string>
     <string name="sync_server_free_space">Server: %1$s free</string>
+    <string name="sync_update_required">Update required: server needs v%1$s</string>
     <string name="sync_server_storage_full">Server storage full: uploads paused</string>
     <string name="sync_server_storage_full_hint">Uploads resume on their own once the server has room. Sync now retries right away.</string>
     <string name="sync_pending_uploads_label">Pending Uploads</string>
@@ -531,6 +534,8 @@
     <string name="otg_jpegs_heics">JPEGs / HEICs</string>
     <string name="otg_videos">Videos</string>
     <string name="otg_confirm_body">Confirm import to copy full-resolution masters into branchDAM local queue for sync.</string>
+    <string name="otg_free_space">%1$s free on this phone.</string>
+    <string name="otg_not_enough_space">Not enough space for the whole card. The import stops before less than 1 GB would be left free.</string>
     <string name="otg_import_button">Import to branchDAM</string>
     <string name="otg_importing_title">Importing Media</string>
     <string name="otg_percent">%1$d%%</string>
@@ -545,6 +550,10 @@
     <plurals name="otg_staged_items">
         <item quantity="one">Successfully staged %1$d item (%2$s) to branchDAM queue.</item>
         <item quantity="other">Successfully staged %1$d items (%2$s) to branchDAM queue.</item>
+    </plurals>
+    <plurals name="otg_stopped_low_space">
+        <item quantity="one">Stopped: not enough free space. %1$d file was not imported. Free up space, then import the card again.</item>
+        <item quantity="other">Stopped: not enough free space. %1$d files were not imported. Free up space, then import the card again.</item>
     </plurals>
     <plurals name="otg_skipped_items">
         <item quantity="one">%1$d item skipped:</item>
@@ -562,6 +571,9 @@
     <string name="sync_state_cancelled">Cancelled</string>
     <string name="sync_repair_required">Device not authorised — re-pair it in Settings</string>
     <string name="sync_error_timed_out">Connection timed out</string>
+    <string name="sync_account_disabled">Account disabled — ask your branchDAM admin to re-enable it</string>
+    <string name="sync_account_disabled_title">Account disabled</string>
+    <string name="sync_account_disabled_hint">Ask your branchDAM admin to re-enable it. Re-pairing will not help; syncing resumes once the account is enabled.</string>
     <string name="sync_error_http_401">Authentication Failed (HTTP 401) — Check API Key in Settings</string>
     <string name="sync_error_http_403">Access Denied (HTTP 403) — Forbidden by server</string>
     <string name="sync_error_http_404">Endpoint Not Found (HTTP 404) — Check Server URL</string>
@@ -622,4 +634,48 @@
     <string name="otg_error_enqueue_failed">Could not add to the upload queue</string>
     <string name="otg_error_unsafe_path">Skipped file with an unsafe path: %1$s</string>
     <string name="otg_error_finish_copy_failed">Could not finish the staged copy</string>
+
+    <!-- OTG card import: more errors -->
+    <string name="otg_default_device_label">SD Card</string>
+    <string name="otg_card_reader_label">%1$s Card Reader</string>
+    <string name="otg_usb_card_label">USB-C SD Card</string>
+    <string name="otg_error_unknown">Unknown error</string>
+    <string name="otg_error_import_failed">Failed to import SD card media: %1$s</string>
+    <string name="otg_error_file_too_large">File too large to ingest (%1$s &gt; %2$s cap)</string>
+    <string name="otg_error_invalid_size">Skipped file with invalid size metadata</string>
+    <string name="otg_error_open_stream">Could not open stream for content URI: %1$s</string>
+    <string name="otg_error_copy_truncated">Copy failed mid-stream; SD card may be failing (got %1$s, expected %2$s)</string>
+    <string name="otg_error_size_mismatch">Staged file size mismatch (got %1$s, expected %2$s)</string>
+    <string name="otg_error_hash_mismatch">BLAKE3 mismatch: %1$s re-hashed to %2$s but the queue has %3$s for the same localID — SD card may be returning inconsistent bytes</string>
+    <string name="otg_error_copy_failed">Copy failed: %1$s</string>
+
+    <!-- Connection errors -->
+    <string name="connection_error_http_401">Authentication Failed (HTTP 401) — Check API Key</string>
+    <string name="connection_engine_init_failed">Engine initialization failed</string>
+    <string name="connection_url_required">Server URL is required</string>
+    <string name="connection_url_https">URL must use HTTPS</string>
+    <string name="connection_url_https_or_dev_host">URL must use HTTPS or a local development host</string>
+
+    <!-- Diagnostic log sharing -->
+    <string name="diagnostic_log_clip_label">Diagnostic Log</string>
+    <string name="diagnostic_log_chooser_title">Share Sync Log</string>
+    <string name="diagnostic_log_no_share_app">No app available to handle share intent</string>
+
+    <!-- Notifications: background sync -->
+    <string name="sync_channel_name">branchDAM Sync</string>
+    <string name="sync_channel_description">Background sync progress</string>
+    <string name="sync_notification_title">Syncing camera roll</string>
+    <string name="sync_notification_text">Syncing camera roll to branchDAM server</string>
+
+    <!-- Safe Space: results -->
+    <string name="safespace_check_failed">Couldn\'t check archive status with the branchDAM server. Nothing will be removed until it can be verified.</string>
+    <string name="safespace_nothing_removed">Nothing was removed from this device.</string>
+    <string name="safespace_nothing_removed_server">The server could not confirm any item is safely archived; nothing was removed.</string>
+    <string name="safespace_nothing_removed_local">Nothing was removed: the items changed on this device since they were uploaded, or have no recorded state to check them against.</string>
+    <string name="safespace_nothing_removed_mixed">Nothing was removed: the server could not confirm some items are safely archived, and others changed on this device since upload or have no recorded state to check them against.</string>
+    <string name="safespace_delete_in_progress">Another delete is still waiting for confirmation.</string>
+    <plurals name="safespace_reclaimed">
+        <item quantity="one">Reclaimed %1$d of %2$d item, freed ~%3$d MB</item>
+        <item quantity="other">Reclaimed %1$d of %2$d items, freed ~%3$d MB</item>
+    </plurals>
 </resources>

@@ -11,6 +11,7 @@ Android shell (Kotlin, Jetpack Compose, WorkManager) over the gomobile-bound Go 
   an NDK under `$ANDROID_HOME/ndk`) first, and again after any change to the root Go package or `core/`.
 - `make android-test` (`testDebugUnitTest` + `compileReleaseKotlin`) is the Android gate; `make check` does not run
   it. `make android` assembles a debug APK.
+- CI also runs `./gradlew lintDebug` (the `lint-android` job), with no baseline: any lint error fails it.
 - CI additionally checks 16 KB ELF alignment of the `.so` files inside the AAR (`verify-elf-alignment`). The NDK
   version (`25.1.8937393`) is pinned in `ci.yml`, `mobile-bind.yml` and `release-please.yml`; change all of them together.
 
@@ -24,8 +25,8 @@ Android shell (Kotlin, Jetpack Compose, WorkManager) over the gomobile-bound Go 
   `apply()`, with no plaintext fallback. `StoreAPIKey` is called on a Go thread and must not block on the engine
   executor (deadlock). Credentials live in EncryptedSharedPreferences; `PrefKeyMigration` moves plain prefs into it.
 - **Errors:** gomobile hands Kotlin only the message, so the code is parsed from `branchdam: <CODE>: ...` by
-  `EngineHolder.coreErrorCode` (skill §5). `DB_ERROR`/`INTERNAL` are transient (retry), `AUTH_FAILED` means re-pair, `SERVER_UNSUPPORTED` means the server is too old for the asset list, collections, the thumbnail route, the asset detail route or the content download (update it; `BindingListServerCollections` returns it for a 404 or non-JSON 200, `BindingFetchServerThumbnail` returns it for a non-image 200, and `false` for a plain 404; `BindingDownloadServerAsset` returns it for a non-JSON 404 or an HTML 200, and `NOT_FOUND` for a 404 with the JSON error envelope; `BindingGetServerAssetDetail` returns it for a non-JSON 404 or 200, and `INVALID_INPUT` `asset not found` for a JSON-envelope 404),
-  `VERIFIED_REQUIRED` is an ineligible verdict. Don't match on any other part of the message.
+  `EngineHolder.coreErrorCode` (skill §5). `DB_ERROR`/`INTERNAL` are transient (retry), `AUTH_FAILED` means re-pair, `ACCOUNT_DISABLED` means wait for an admin (no retry, no re-pair), `SERVER_UNSUPPORTED` means the server is too old for the asset list, collections, the thumbnail route, the asset detail route or the content download (update it; `BindingListServerCollections` returns it for a 404 or non-JSON 200, `BindingFetchServerThumbnail` returns it for a non-image 200, and `false` for a plain 404; `BindingDownloadServerAsset` returns it for a non-JSON 404 or an HTML 200, and `NOT_FOUND` for a 404 with the JSON error envelope; `BindingGetServerAssetDetail` returns it for a non-JSON 404 or 200, and `INVALID_INPUT` `asset not found` for a JSON-envelope 404),
+  `VERIFIED_REQUIRED` is an ineligible verdict. The one other part read is a failed handshake's trailing `http error <status>` (`coreHttpStatus`, pinned by `TestHandshakeErrorMessageEndsWithTheHTTPStatus`); don't match on anything else.
 - **`EngineHolder` mocks only when `!nativeAvailable`.** When the native library is loaded but the engine isn't open
   yet, return the failure value (0 / `""` / `false`), as `enqueueMedia` does. Returning a fake UUID or `true` makes
   callers (e.g. `TrashSyncObserver`) mark the item processed and the event is lost.
@@ -67,8 +68,10 @@ Android shell (Kotlin, Jetpack Compose, WorkManager) over the gomobile-bound Go 
   foreground-promoted), appending one `APPEND_OR_REPLACE` continuation on budget exhaustion after progress with the
   originating run's constraints. `SyncWorker` must rethrow `CancellationException` and run the engine through
   `runCancellingEngine`, so losing the Wi-Fi constraint stops the Go upload.
-- **Deletes:** only the gallery's user delete and `TrashSyncObserver` (a delete in another app) queue `EVENT_NODE_DELETED`, each with a scope (`here` keeps the server master, `everywhere` trashes it; a copy saved from the server, `downloaded=1`, only ever loses the local file). The gallery dialog asks each time; the observer follows the pairing's `deleteDefault` (`trash` -> `everywhere`, `ignore` -> `here`, `ask` -> `PendingServerTrashStore` + gallery banner, never-uploaded items are not asked about; the last known value is kept in prefs for a cold start); reclaim
-  never does. The gallery delete is written to `triage/GalleryDeleteJournal` before the system dialog; `MainActivity`
+- **Deletes:** only the gallery's user delete and `TrashSyncObserver` (a delete in another app) queue `EVENT_NODE_DELETED`, each with a scope (`here` keeps the server master, `everywhere` trashes it, `review` hides it from Immich for review; a copy saved from the server, `downloaded=1`, only ever loses the local file). The gallery dialog asks each time; the observer follows the pairing's delete setting (`bindingDeleteAction`; iOS reads `bindingDeleteDefault`, where `hide_and_review` is `ask`) (`trash` -> `everywhere`, `ignore` -> `here`, `hide_and_review` -> `review`, which the core sends as `here` to a server without `deleteAction`; `ask` -> `PendingServerTrashStore` + gallery banner, never-uploaded items are not asked about; the last known value is kept in prefs for a cold start); reclaim
+  never does. An item that leaves the system bin and is still in MediaStore is reported with
+  `BindingEnqueueRestoreEvent`; the core queues `EVENT_NODE_RESTORED` only when an `everywhere` or `review` delete it
+  sent hid the node. The gallery delete is written to `triage/GalleryDeleteJournal` before the system dialog; `MainActivity`
   settles what a dead process left on resume (never while the dialog is up), and only with both media permissions is a
   missing row a deletion. After a reclaim, reset `is_offloaded` to `false` for every approved item that wasn't deleted.
 - **Strings:** all `values*/strings*.xml` merge into one table, so a name must be unique across files, and a string

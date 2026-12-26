@@ -24,16 +24,30 @@ data class OtgMediaCandidate(
     companion object {
         private val RAW_EXTENSIONS = setOf(
             "dng", "cr3", "cr2", "arw", "nef", "nrw",
-            "orf", "rw2", "pef", "raf", "3fr"
+            "orf", "rw2", "pef", "raf", "3fr", "srw"
         )
 
         private val IMAGE_EXTENSIONS = setOf(
-            "jpg", "jpeg", "heic", "heif", "png", "webp", "tif", "tiff"
+            "jpg", "jpeg", "heic", "heif", "png", "webp", "tif", "tiff", "gif", "bmp"
         )
 
         private val VIDEO_EXTENSIONS = setOf(
-            "mp4", "mov", "m4v", "avi", "mkv"
+            "mp4", "mov", "m4v", "avi", "mkv", "webm", "wmv", "mts", "m2ts", "ts",
+            "3gp", "flv", "mpg", "mpeg", "lrf", "braw", "r3d", "crm", "ari", "mxf"
         )
+
+        /**
+         * Files cameras write next to the media (thumbnails, proxies, index
+         * and playlist files). Not imported, and not worth telling the user about.
+         */
+        private val HOUSEKEEPING_EXTENSIONS = setOf(
+            "thm", "lrv", "ctg", "bdm", "cpi", "mpl", "dat", "idx"
+        )
+
+        fun isHousekeepingFile(fileName: String): Boolean {
+            val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            return ext in HOUSEKEEPING_EXTENSIONS
+        }
 
         fun isRawExtension(fileName: String): Boolean {
             val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
@@ -60,6 +74,20 @@ data class OtgMediaCandidate(
     }
 }
 
+/**
+ * The files a scan found but will not import, so the user does not format
+ * a card believing everything on it was copied.
+ */
+data class OtgOtherFiles(
+    val count: Int = 0,
+    /** Distinct lowercased extensions, sorted, without the dot. */
+    val extensions: List<String> = emptyList()
+) {
+    /** The extensions as shown to the user, e.g. ".wav, .xyz". */
+    val extensionList: String
+        get() = extensions.joinToString(", ") { ".$it" }
+}
+
 data class OtgScanResult(
     val deviceLabel: String,
     val rootUri: String,
@@ -67,7 +95,8 @@ data class OtgScanResult(
     val totalSizeBytes: Long = candidates.sumOf { it.sizeBytes },
     val rawCount: Int = candidates.count { it.isRaw },
     val videoCount: Int = candidates.count { it.isVideo },
-    val jpegCount: Int = candidates.count { !it.isRaw && !it.isVideo }
+    val jpegCount: Int = candidates.count { !it.isRaw && !it.isVideo },
+    val otherFiles: OtgOtherFiles = OtgOtherFiles()
 ) {
     val totalCount: Int
         get() = candidates.size

@@ -10,7 +10,9 @@ import (
 )
 
 // PendingRemoval is a removal waiting for the user: the server trashed the
-// item "everywhere" and asks this phone to remove its copy.
+// item "everywhere" and asks this phone to remove its copy. A removal whose
+// node several phone items share has one PendingRemoval for each, with its own
+// ID.
 type PendingRemoval struct {
 	ID            int64  `json:"id"`
 	LocalID       string `json:"localId"`
@@ -70,7 +72,8 @@ func (e *Engine) fetchRemovals(ctx context.Context) error {
 }
 
 // AckRemovals sends the server every stored answer it does not have (a
-// removal with no local item goes out as not_found). The server ignores an
+// removal with no local item goes out as not_found). A removal with several
+// items goes out once all of them are answered. The server ignores an
 // id that is no longer pending, so an answer sent twice is harmless; rows
 // are marked sent only after the request succeeded.
 func (e *Engine) AckRemovals(ctx context.Context) error {
@@ -88,8 +91,8 @@ func (e *Engine) AckRemovals(ctx context.Context) error {
 		results := make([]client.RemovalResult, 0, len(rows))
 		ids := make([]int64, 0, len(rows))
 		for _, r := range rows {
-			results = append(results, client.RemovalResult{ID: r.ID, Result: r.Result})
-			ids = append(ids, r.ID)
+			results = append(results, client.RemovalResult{ID: r.RemovalID, Result: r.Result})
+			ids = append(ids, r.RemovalID)
 		}
 		if err := e.c.AckRemovals(ctx, results); err != nil {
 			return err
@@ -116,7 +119,7 @@ func (e *Engine) GetPendingRemovals() ([]PendingRemoval, error) {
 	return out, nil
 }
 
-// RecordRemovalResults stores the user's answers (removal id -> removed,
+// RecordRemovalResults stores the user's answers (PendingRemoval.ID -> removed,
 // declined, not_found or kept_modified) and then tries to send them. Call
 // it only after the delete consent has been answered: nothing is recorded
 // for a cancelled dialog, so the removal stays pending. A result that is

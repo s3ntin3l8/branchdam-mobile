@@ -21,11 +21,18 @@ CREATE TABLE IF NOT EXISTS upload_queue (
     updated_at_unix     INTEGER NOT NULL,
     mtime_unix_nano     INTEGER NOT NULL DEFAULT 0,
     tus_upload_url      TEXT    NOT NULL DEFAULT '',
-    force_reupload      INTEGER NOT NULL DEFAULT 0
+    force_reupload      INTEGER NOT NULL DEFAULT 0,
+    server_id           TEXT    NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_upload_queue_status_retry
 ON upload_queue(status, last_attempt_unix);
+
+-- Not UNIQUE: several rows can carry the same hash. TelemetryStats looks up
+-- uploads by hash once per backed-up item without a recorded size (every item
+-- on iOS), which is quadratic without this index.
+CREATE INDEX IF NOT EXISTS idx_upload_queue_blake3_hash
+ON upload_queue(blake3_hash);
 
 CREATE TABLE IF NOT EXISTS event_queue (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -56,7 +63,10 @@ CREATE TABLE IF NOT EXISTS local_media_state (
     downloaded          INTEGER NOT NULL DEFAULT 0,
     server_state        TEXT    NOT NULL DEFAULT '',
     server_checked_unix INTEGER NOT NULL DEFAULT 0,
-    reupload_requested  INTEGER NOT NULL DEFAULT 0
+    reupload_requested  INTEGER NOT NULL DEFAULT 0,
+    local_deleted       INTEGER NOT NULL DEFAULT 0,
+    deleted_scope       TEXT    NOT NULL DEFAULT '',
+    server_id           TEXT    NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_local_media_node_uuid
@@ -102,7 +112,8 @@ CREATE TABLE IF NOT EXISTS lineage_review (
 -- e.g. when the last telemetry report was tried.
 CREATE TABLE IF NOT EXISTS device_state (
     key                 TEXT    PRIMARY KEY,
-    value_unix          INTEGER NOT NULL DEFAULT 0
+    value_unix          INTEGER NOT NULL DEFAULT 0,
+    value_text          TEXT    NOT NULL DEFAULT ''
 );
 
 -- A report remains pending until its server acknowledges a terminal state.
@@ -115,14 +126,18 @@ CREATE TABLE IF NOT EXISTS import_run (
 );
 
 -- server_removal holds a removal the server queued for this device after an
--- "everywhere" trash (branchDAM#1261). removal_id is the server's id. local_id
--- is the phone item the node maps to ('' when none: result is then
--- 'not_found' from the start). result is '' while the user has not decided,
--- else removed / declined / not_found / kept_modified; acked is 1 once the
--- server has been told. A 'removed' row is kept after its ack so the delete
--- it caused is never reported back (no EVENT_NODE_DELETED echo).
+-- "everywhere" trash (branchDAM#1261), one row per phone item the removal's
+-- node maps to (identical photos share a node). removal_id is the server's id,
+-- item_id the id the shells answer by. local_id is '' when there is no such
+-- item: result is then 'not_found' from the start. result is '' while the user
+-- has not decided, else removed / declined / not_found / kept_modified. The
+-- server is told once every row of a removal has a result, and acked is then 1.
+-- A 'removed' row is kept after its ack so the delete it caused is never
+-- reported back (no EVENT_NODE_DELETED echo), until the item is enqueued for
+-- upload again.
 CREATE TABLE IF NOT EXISTS server_removal (
-    removal_id          INTEGER PRIMARY KEY,
+    item_id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    removal_id          INTEGER NOT NULL,
     node_uuid           TEXT    NOT NULL DEFAULT '',
     local_id            TEXT    NOT NULL DEFAULT '',
     file_name           TEXT    NOT NULL DEFAULT '',
@@ -135,4 +150,7 @@ CREATE TABLE IF NOT EXISTS server_removal (
 
 CREATE INDEX IF NOT EXISTS idx_server_removal_local_id
 ON server_removal(local_id);
+
+CREATE INDEX IF NOT EXISTS idx_server_removal_removal_id
+ON server_removal(removal_id);
 `

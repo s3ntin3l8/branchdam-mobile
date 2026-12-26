@@ -83,12 +83,12 @@ func (e *Engine) ReportTelemetry(ctx context.Context, force bool) error {
 	}
 	e.telemetry.mu.Unlock()
 
-	stats, err := e.q.TelemetryStats()
+	ctx, cancel := context.WithTimeout(ctx, telemetryTimeout)
+	defer cancel()
+	stats, err := e.q.TelemetryStats(ctx)
 	if err != nil {
 		return fmt.Errorf("telemetry: read queue stats: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, telemetryTimeout)
-	defer cancel()
 	used := dev.TotalBytes - dev.FreeBytes
 	if used < 0 {
 		used = 0

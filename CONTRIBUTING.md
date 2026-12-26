@@ -62,11 +62,6 @@ ever addresses its own `emulator-$EMU_PORT` and refuses to run if that
 serial is already attached. A full run takes 10-20 minutes, most of it the
 demo's build and media scan.
 
-The throwaway emulator boots with `-selinux permissive`. That stops zygote
-from applying the per-app seccomp filter, which kills the x86_64 build of the
-Go core (raw `lstat` in `modernc.org/libc`, see #211). The arm64 build can't
-stand in for it, because it crashes under the image's ARM translation.
-
 Pairing is automated without a camera: the script creates a pairing via
 `POST /api/v1/companion/pairings` (with `X-Forwarded-Host: 10.0.2.2:3975`,
 the emulator's address for the host) and writes the resulting server, key

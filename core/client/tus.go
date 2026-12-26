@@ -102,6 +102,14 @@ func (c *Client) TusOffset(ctx context.Context, uploadURL string) (int64, error)
 	}
 	resp, err := c.tusSend(ctx, c.uploadClient, http.MethodHead, target, nil, true, nil)
 	if err != nil {
+		// A HEAD answer has no body to tell a disabled account from a
+		// rejected upload, so ask the handshake.
+		var ce *ClientError
+		if errors.As(err, &ce) && ce.StatusCode == http.StatusForbidden {
+			if _, herr := c.Handshake(ctx, ""); IsAccountDisabledError(herr) {
+				return 0, herr
+			}
+		}
 		return 0, err
 	}
 	raw := resp.Header.Get("Upload-Offset")
@@ -281,8 +289,10 @@ func (c *Client) tusSend(ctx context.Context, hc *http.Client, method, target st
 
 // tusStatusError maps a non-2xx tus answer. Unlike CodeForStatus, a 403 is
 // not AUTH_FAILED: on this mount rejected credentials are always 401, and
-// 403 only means a read-only or non-Tier-3 target.
+// 403 only means a read-only or non-Tier-3 target, or a disabled account
+// (the ACCOUNT_DISABLED envelope, which leaves the upload intact).
 func tusStatusError(method string, status int, body []byte) error {
+	serverCode := parseServerCode(body)
 	if len(body) > MaxErrorBodyBytes {
 		body = body[:MaxErrorBodyBytes]
 	}
@@ -291,6 +301,7 @@ func tusStatusError(method string, status int, body []byte) error {
 		Message:    fmt.Sprintf("tus %s rejected with status %d", method, status),
 		StatusCode: status,
 		Body:       strings.TrimSpace(strings.ToValidUTF8(string(body), "")),
+		ServerCode: serverCode,
 	}
 	switch status {
 	case http.StatusUnauthorized:
@@ -303,7 +314,13 @@ func tusStatusError(method string, status int, body []byte) error {
 		// The plain-text body is "STORAGE_FULL: ...". The upload (if one
 		// exists) is intact: it resumes once space is freed.
 		ce.Code = CodeStorageFull
-	case http.StatusBadRequest, http.StatusForbidden, http.StatusRequestEntityTooLarge:
+	case http.StatusForbidden:
+		if codeForResponse(status, body) == CodeAccountDisabled {
+			ce.Code = CodeAccountDisabled
+		} else {
+			ce.Cause = ErrTusUploadRejected
+		}
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
 		ce.Cause = ErrTusUploadRejected
 	}
 	return ce

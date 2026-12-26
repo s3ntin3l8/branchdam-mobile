@@ -93,14 +93,32 @@ func (e *Engine) RepairDeadlineUnix() (int64, error) {
 	return e.client.RepairDeadlineUnix(), nil
 }
 
-// DeleteDefault returns the pairing's default for a delete event without a
-// scope, from the latest handshake: "ignore", "trash" or "ask", or "" while
-// unknown (no handshake yet, or a server without the handshake field).
+// DeleteAction returns what the pairing does with a device delete, from the
+// latest handshake: "ignore", "trash", "ask" or "hide_and_review", or "" while
+// unknown (no handshake yet, or a server without the handshake fields).
+func (e *Engine) DeleteAction() (string, error) {
+	if err := e.requireOpen(); err != nil {
+		return "", err
+	}
+	return e.client.DeleteAction(), nil
+}
+
+// DeleteDefault is DeleteAction with "hide_and_review" read as "ask" (see
+// client.Client.DeleteDefault).
 func (e *Engine) DeleteDefault() (string, error) {
 	if err := e.requireOpen(); err != nil {
 		return "", err
 	}
 	return e.client.DeleteDefault(), nil
+}
+
+// RequiredClientVersion returns the server's minimum app version when this
+// app is older than it, "" otherwise (see client.RequiredClientVersion).
+func (e *Engine) RequiredClientVersion() (string, error) {
+	if err := e.requireOpen(); err != nil {
+		return "", err
+	}
+	return e.client.RequiredClientVersion(), nil
 }
 
 // ServerStorageJSON returns the server's free space and the upload pause as

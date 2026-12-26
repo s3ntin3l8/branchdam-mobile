@@ -3,6 +3,7 @@ package branchdam
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -241,5 +242,53 @@ func TestBindingPendingImportRoundTrip(t *testing.T) {
 		if got := errorCode(t, err); got != CodeInvalidInput {
 			t.Errorf("%s with empty localID: code %s, want INVALID_INPUT", name, got)
 		}
+	}
+}
+
+// TestFFI_AccountDisabledIsNotAuthFailed: a 403 ACCOUNT_DISABLED reaches the
+// shells under its own code, so they wait instead of asking to re-pair, and
+// the queued item keeps its retry budget.
+func TestFFI_AccountDisabledIsNotAuthFailed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"status":403,"code":"ACCOUNT_DISABLED"}`)
+	}))
+	t.Cleanup(srv.Close)
+	e, err := NewEngine(EngineOptions{
+		DBPath:            filepath.Join(t.TempDir(), "engine.db"),
+		BaseURL:           srv.URL,
+		APIKey:            "k",
+		AgentID:           "pixel",
+		DevCleartextHosts: []string{"127.0.0.1"},
+	})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	id := enqueueTestMedia(t, e, "a.jpg")
+
+	_, err = e.SyncBatch(SyncOptions{TimeoutSecs: 10, IncludeUploads: true, IncludeEvents: true})
+	if got := errorCode(t, err); got != CodeAccountDisabled {
+		t.Fatalf("SyncBatch code = %s, want ACCOUNT_DISABLED", got)
+	}
+	if !strings.HasPrefix(err.Error(), "branchdam: ACCOUNT_DISABLED: ") {
+		t.Errorf("message %q: the shells parse the code from the prefix", err.Error())
+	}
+	item, err := e.queue.GetUploadItem(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.Status != queue.UploadPending || item.RetryCount != 0 {
+		t.Fatalf("item = %s/%d, want PENDING/0", item.Status, item.RetryCount)
+	}
+
+	if err := e.queue.RecordLocalMedia("ph://x", "node-x", "b3-x", "ACTIVE"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.ReclaimSafeSpace("ph://x", 0, 0)
+	if got := errorCode(t, err); got != CodeAccountDisabled {
+		t.Errorf("ReclaimSafeSpace code = %s, want ACCOUNT_DISABLED", got)
 	}
 }

@@ -9,8 +9,22 @@ type HandshakeRequest struct {
 }
 
 type HandshakeResponse struct {
-	OK                    bool   `json:"ok"`
-	ServerVersion         string `json:"serverVersion"`
+	OK            bool   `json:"ok"`
+	ServerVersion string `json:"serverVersion"`
+	// ServerID identifies the server's database, whatever URL reaches it
+	// ("" from a server without the field).
+	ServerID string `json:"serverId"`
+	// APIVersion is the server's agent contract version (0: a server that
+	// predates it).
+	APIVersion int `json:"apiVersion"`
+	// Capabilities names the features the server supports. Nothing is
+	// gated on it yet; missing or empty means "unknown", not "none". The
+	// first feature that depends on one records it on Client in Handshake
+	// (like recordDeleteAction) and checks it there.
+	Capabilities []string `json:"capabilities"`
+	// MinClientVersion is the lowest app version the server wants, "" when
+	// unset. An older client is still served (RequiredClientVersion).
+	MinClientVersion      string `json:"minClientVersion"`
 	ServerTimeUnix        int64  `json:"serverTimeUnix"`
 	AcknowledgedEventUUID string `json:"acknowledgedEventUuid,omitempty"`
 	PendingEventsCount    int64  `json:"pendingEventsCount"`
@@ -33,6 +47,11 @@ type HandshakeResponse struct {
 	// scope (branchDAM#1260): "ignore", "trash" or "ask". Empty when the
 	// server does not say (an older server).
 	DeleteDefault string `json:"deleteDefault,omitempty"`
+	// DeleteAction is the pairing's full setting: "ignore", "trash", "ask"
+	// or "hide_and_review", which DeleteDefault sends as "ask". Empty from
+	// a server without the field; such a server also rejects the "review"
+	// delete scope.
+	DeleteAction string `json:"deleteAction,omitempty"`
 	// PendingRemovalsCount is how many removals the server holds for this
 	// device after an "everywhere" trash (branchDAM#1261). nil when the
 	// server does not say (an older server).

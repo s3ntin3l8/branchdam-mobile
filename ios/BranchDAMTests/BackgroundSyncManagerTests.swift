@@ -7,14 +7,21 @@ final class BackgroundSyncManagerTests: XCTestCase {
     /// tearDown so no test leaks the shared singleton's preference into
     /// the next one (or into the test host's defaults).
     private var savedSyncOnMobileData: Any?
+    private var savedScanCameraRoll: (@Sendable (@escaping @Sendable () -> Void) -> Void)?
 
     override func setUp() {
         super.setUp()
         savedSyncOnMobileData = UserDefaults.standard.object(forKey: BackgroundSyncManager.keySyncOnMobileData)
         UserDefaults.standard.removeObject(forKey: BackgroundSyncManager.keySyncOnMobileData)
+        // The real scan reads the photo library; these tests finish it at once.
+        savedScanCameraRoll = BackgroundSyncManager.shared.scanCameraRoll
+        BackgroundSyncManager.shared.scanCameraRoll = { $0() }
     }
 
     override func tearDown() {
+        if let savedScanCameraRoll {
+            BackgroundSyncManager.shared.scanCameraRoll = savedScanCameraRoll
+        }
         if let saved = savedSyncOnMobileData {
             UserDefaults.standard.set(saved, forKey: BackgroundSyncManager.keySyncOnMobileData)
         } else {
@@ -115,13 +122,17 @@ final class BackgroundSyncManagerTests: XCTestCase {
             return batchCount.next() == 1 ? .success(uploaded: 1, eventsSent: 0) : .success(uploaded: 0, eventsSent: 0)
         }
         manager.afterBatchSweep = { calls.record("sweep") }
+        // Every batch is announced, so the Sync tab re-reads what a
+        // handshake inside it told the core.
+        let announced = expectation(forNotification: .branchdamSyncBatchFinished, object: nil)
+        announced.assertForOverFulfill = false
 
         let finished = expectation(description: "immediate sync finished")
         manager.triggerImmediateSync(isOnCellular: false) { uploaded in
             XCTAssertTrue(uploaded)
             finished.fulfill()
         }
-        waitForRunningTime(for: [finished], timeout: 15.0)
+        waitForRunningTime(for: [finished, announced], timeout: 15.0)
 
         XCTAssertEqual(calls.calls, ["batch", "sweep", "batch", "sweep"], "the sweep runs after every batch")
     }
@@ -176,6 +187,24 @@ final class BackgroundSyncManagerTests: XCTestCase {
         // Non-auth failures when unset do not set the key.
         BackgroundSyncManager.recordOutcome(.failed(code: "NETWORK_ERROR"), defaults: defaults, now: t2)
         XCTAssertNil(defaults.object(forKey: key))
+    }
+
+    func testRecordOutcomeAccountDisabledIsNotAnAuthFailure() {
+        let suiteName = "BackgroundSyncManagerTests.accountDisabled.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let authKey = BranchDamKeys.syncAuthFailedAt.rawValue
+        let disabledKey = BranchDamKeys.syncAccountDisabledAt.rawValue
+        let now = Date(timeIntervalSince1970: 1_000)
+
+        BackgroundSyncManager.recordOutcome(.failed(code: CoreErrorCodes.authFailed), defaults: defaults, now: now)
+        BackgroundSyncManager.recordOutcome(.failed(code: CoreErrorCodes.accountDisabled), defaults: defaults, now: now)
+        XCTAssertEqual(defaults.double(forKey: disabledKey), 1_000)
+        XCTAssertNil(defaults.object(forKey: authKey))
+
+        BackgroundSyncManager.recordOutcome(.success(uploaded: 0, eventsSent: 0), defaults: defaults, now: now)
+        XCTAssertNil(defaults.object(forKey: disabledKey))
     }
 
     func testTriggerImmediateSyncAuthFailedStoresSyncAuthFailedAt() {
@@ -376,6 +405,277 @@ final class BackgroundSyncManagerTests: XCTestCase {
 
         waitForRunningTime(for: [scheduled], timeout: 15.0)
         XCTAssertEqual(calls.calls, ["complete(true)", "schedule"])
+    }
+
+    // MARK: - Camera-roll scan before the drain (#613)
+
+    func testBackgroundSyncScansBeforeDraining() {
+        let manager = BackgroundSyncManager.shared
+        let savedBatch = manager.runSyncBatch
+        let savedSweep = manager.afterBatchSweep
+        let savedSchedule = manager.schedule
+        defer {
+            manager.runSyncBatch = savedBatch
+            manager.afterBatchSweep = savedSweep
+            manager.schedule = savedSchedule
+        }
+
+        let calls = SyncCallRecorder()
+        let finishScan = LockedBox<(@Sendable () -> Void)?>(nil)
+        let scheduled = expectation(description: "scheduled")
+        manager.scanCameraRoll = { done in
+            calls.record("scan")
+            finishScan.value = done
+        }
+        manager.runSyncBatch = { _, _ in
+            calls.record("batch")
+            return .success(uploaded: 0, eventsSent: 0)
+        }
+        manager.afterBatchSweep = {}
+        manager.schedule = {
+            calls.record("schedule")
+            scheduled.fulfill()
+        }
+
+        let queue = DispatchQueue(label: "test.backgroundSync.scanFirst", qos: .userInitiated)
+        manager.runBackgroundSync(
+            isOnCellular: false,
+            queue: queue,
+            complete: { success in calls.record("complete(\(success))") },
+            cancel: { calls.record("cancel") }
+        )
+        queue.sync {}
+        XCTAssertEqual(calls.calls, ["scan"], "no batch or completion while the scan runs")
+
+        finishScan.value?()
+        waitForRunningTime(for: [scheduled], timeout: 15.0)
+        XCTAssertEqual(calls.calls, ["scan", "batch", "complete(true)", "schedule"])
+    }
+
+    func testBackgroundSyncExpiryDuringScanCompletesOnceAndDoesNotDrain() {
+        let manager = BackgroundSyncManager.shared
+        let savedBatch = manager.runSyncBatch
+        let savedSchedule = manager.scheduleWithWorkRemaining
+        defer {
+            manager.runSyncBatch = savedBatch
+            manager.scheduleWithWorkRemaining = savedSchedule
+        }
+
+        let calls = SyncCallRecorder()
+        let finishScan = LockedBox<(@Sendable () -> Void)?>(nil)
+        manager.scanCameraRoll = { finishScan.value = $0 }
+        manager.runSyncBatch = { _, _ in
+            calls.record("batch")
+            return .success(uploaded: 0, eventsSent: 0)
+        }
+        manager.scheduleWithWorkRemaining = { calls.record("schedule(\($0))") }
+
+        let queue = DispatchQueue(label: "test.backgroundSync.expiryDuringScan", qos: .userInitiated)
+        let expire = manager.runBackgroundSync(
+            isOnCellular: false,
+            queue: queue,
+            complete: { success in calls.record("complete(\(success))") },
+            cancel: { calls.record("cancel") }
+        )
+
+        expire()
+        finishScan.value?()
+        queue.sync {}
+
+        XCTAssertEqual(calls.calls, ["complete(false)", "schedule(true)"])
+    }
+
+    /// The real auto-import, with its default `afterImport`: a pass that
+    /// ends after the expiry starts no drain, and the next one does.
+    func testAutoImportEndingAfterExpiryStartsNoDrain() {
+        let manager = BackgroundSyncManager.shared
+        let savedBatch = manager.runSyncBatch
+        let savedSweep = manager.afterBatchSweep
+        let savedSchedule = manager.scheduleWithWorkRemaining
+        let savedBegin = manager.beginBackgroundTask
+        let savedEnd = manager.endBackgroundTask
+        let savedActive = manager.isAppActive
+        defer {
+            manager.runSyncBatch = savedBatch
+            manager.afterBatchSweep = savedSweep
+            manager.scheduleWithWorkRemaining = savedSchedule
+            manager.beginBackgroundTask = savedBegin
+            manager.endBackgroundTask = savedEnd
+            manager.isAppActive = savedActive
+            manager.resetReportedPathForTesting()
+        }
+        // The import's sync reads the measured path.
+        manager.updatePath(isExpensive: false, usesCellular: false)
+
+        let calls = SyncCallRecorder()
+        let batchStarted = expectation(description: "batch started")
+        manager.isAppActive = { false }
+        manager.beginBackgroundTask = { _ in
+            calls.record("beginShortTask")
+            return UIBackgroundTaskIdentifier(rawValue: 42)
+        }
+        manager.endBackgroundTask = { _ in }
+        manager.afterBatchSweep = {}
+        manager.scheduleWithWorkRemaining = { _ in }
+        manager.runSyncBatch = { _, _ in
+            calls.record("batch")
+            batchStarted.fulfill()
+            return .success(uploaded: 0, eventsSent: 0)
+        }
+
+        let engine = FakePendingImportEngine()
+        let notifier = AppleCameraRollImportNotifier(engine: engine, stager: ImmediateStager(), budget: .open(), approvals: .ephemeral())
+        _ = engine.stagePendingImport(PendingImportItem(localId: "A/L0/001", filename: "a.heic", capturedAtUnix: 1, createdAtUnix: 1))
+        let finishScan = LockedBox<(@Sendable () -> Void)?>(nil)
+        manager.scanCameraRoll = { done in
+            finishScan.value = {
+                notifier.importAllPending()
+                notifier.whenAutoImportIdle(done)
+            }
+        }
+
+        let queue = DispatchQueue(label: "test.backgroundSync.expiryDuringImport", qos: .userInitiated)
+        let expire = manager.runBackgroundSync(
+            isOnCellular: false,
+            queue: queue,
+            complete: { _ in },
+            cancel: {}
+        )
+        expire()
+        finishScan.value?()
+        let idle = expectation(description: "import finished")
+        notifier.whenAutoImportIdle { idle.fulfill() }
+        waitForRunningTime(for: [idle], timeout: 15.0)
+
+        XCTAssertEqual(engine.enqueued.map { $0.localID }, ["A/L0/001"])
+        XCTAssertEqual(calls.calls, [])
+
+        // The hold is over: a later import syncs as before.
+        _ = engine.stagePendingImport(PendingImportItem(localId: "B/L0/001", filename: "b.heic", capturedAtUnix: 2, createdAtUnix: 2))
+        notifier.importAllPending()
+        waitForRunningTime(for: [batchStarted], timeout: 15.0)
+    }
+
+    /// The expiry lands while the import's sync is deciding whether to
+    /// start: after the app-state read, before the session exists.
+    func testExpiryWhileTheImportSyncIsStartingStartsNoDrain() {
+        let manager = BackgroundSyncManager.shared
+        let savedBatch = manager.runSyncBatch
+        let savedSchedule = manager.scheduleWithWorkRemaining
+        let savedBegin = manager.beginBackgroundTask
+        let savedActive = manager.isAppActive
+        defer {
+            manager.runSyncBatch = savedBatch
+            manager.scheduleWithWorkRemaining = savedSchedule
+            manager.beginBackgroundTask = savedBegin
+            manager.isAppActive = savedActive
+            manager.resetReportedPathForTesting()
+        }
+        manager.updatePath(isExpensive: false, usesCellular: false)
+
+        let calls = SyncCallRecorder()
+        let expiry = LockedBox<(@Sendable () -> Void)?>(nil)
+        manager.isAppActive = {
+            expiry.value?()
+            return false
+        }
+        manager.beginBackgroundTask = { _ in
+            calls.record("beginShortTask")
+            return .invalid
+        }
+        manager.scheduleWithWorkRemaining = { _ in }
+        manager.runSyncBatch = { _, _ in
+            calls.record("batch")
+            return .success(uploaded: 0, eventsSent: 0)
+        }
+
+        let engine = FakePendingImportEngine()
+        let notifier = AppleCameraRollImportNotifier(engine: engine, stager: ImmediateStager(), budget: .open(), approvals: .ephemeral())
+        _ = engine.stagePendingImport(PendingImportItem(localId: "A/L0/001", filename: "a.heic", capturedAtUnix: 1, createdAtUnix: 1))
+        let imported = expectation(description: "import finished")
+        // Holds the scan back until the handler is in the hook.
+        let installed = DispatchSemaphore(value: 0)
+        manager.scanCameraRoll = { done in
+            DispatchQueue.global().async {
+                installed.wait()
+                notifier.importAllPending()
+                notifier.whenAutoImportIdle {
+                    done()
+                    imported.fulfill()
+                }
+            }
+        }
+        expiry.value = manager.runBackgroundSync(
+            isOnCellular: false,
+            complete: { success in calls.record("complete(\(success))") },
+            cancel: {}
+        )
+        installed.signal()
+        waitForRunningTime(for: [imported], timeout: 15.0)
+
+        XCTAssertEqual(engine.enqueued.map { $0.localID }, ["A/L0/001"])
+        XCTAssertEqual(calls.calls, ["complete(false)"])
+    }
+
+    /// The scan's auto-import starts a drain under a short `UIApplication`
+    /// task; once the processing task has joined it, that task's expiry
+    /// must not cancel it.
+    func testDrainStartedDuringScanSurvivesShortTaskExpiryOnceJoined() {
+        let manager = BackgroundSyncManager.shared
+        let savedBatch = manager.runSyncBatch
+        let savedSweep = manager.afterBatchSweep
+        let savedSchedule = manager.schedule
+        let savedBegin = manager.beginBackgroundTask
+        let savedEnd = manager.endBackgroundTask
+        defer {
+            manager.runSyncBatch = savedBatch
+            manager.afterBatchSweep = savedSweep
+            manager.schedule = savedSchedule
+            manager.beginBackgroundTask = savedBegin
+            manager.endBackgroundTask = savedEnd
+        }
+
+        let calls = SyncCallRecorder()
+        let batchCount = LockedCounter()
+        let batchStarted = expectation(description: "batch started")
+        let releaseBatch = DispatchSemaphore(value: 0)
+        let shortTaskExpiry = LockedBox<(@Sendable () -> Void)?>(nil)
+        let scheduled = expectation(description: "scheduled")
+
+        manager.beginBackgroundTask = { handler in
+            shortTaskExpiry.value = handler
+            return UIBackgroundTaskIdentifier(rawValue: 42)
+        }
+        manager.endBackgroundTask = { _ in calls.record("endShortTask") }
+        manager.scanCameraRoll = { done in
+            manager.triggerImmediateSync(isOnCellular: false)
+            done()
+        }
+        manager.runSyncBatch = { _, _ in
+            let n = batchCount.next()
+            calls.record("batch(\(n))")
+            if n == 1 {
+                batchStarted.fulfill()
+                releaseBatch.wait()
+                return .success(uploaded: 1, eventsSent: 0)
+            }
+            return .success(uploaded: 0, eventsSent: 0)
+        }
+        manager.afterBatchSweep = {}
+        manager.schedule = { scheduled.fulfill() }
+
+        manager.runBackgroundSync(
+            isOnCellular: false,
+            complete: { success in calls.record("complete(\(success))") },
+            cancel: { calls.record("cancel") }
+        )
+
+        waitForRunningTime(for: [batchStarted], timeout: 15.0)
+        shortTaskExpiry.value?()
+        releaseBatch.signal()
+        waitForRunningTime(for: [scheduled], timeout: 15.0)
+
+        XCTAssertEqual(calls.calls, ["batch(1)", "endShortTask", "batch(2)", "complete(true)"])
     }
 
     // MARK: - Full queue drain (#371)
@@ -700,6 +1000,38 @@ final class BackgroundSyncManagerTests: XCTestCase {
         XCTAssertEqual(calls.calls, ["batch(1)", "batch(2)"])
     }
 
+    func testLeftoverCancelFlagDoesNotEndTheDrainBeforeTheQueueUploads() {
+        let manager = BackgroundSyncManager.shared
+        let savedBatch = manager.runSyncBatch
+        let savedPending = manager.countPendingUploads
+        let savedSweep = manager.afterBatchSweep
+        defer {
+            manager.runSyncBatch = savedBatch
+            manager.countPendingUploads = savedPending
+            manager.afterBatchSweep = savedSweep
+        }
+
+        let batchCount = LockedCounter()
+        let calls = SyncCallRecorder()
+        manager.countPendingUploads = { 3 }
+        manager.runSyncBatch = { _, _ in
+            let n = batchCount.next()
+            calls.record("batch(\(n))")
+            // Batch 1 is the one the core skipped on a leftover flag.
+            return .success(uploaded: n == 2 ? 3 : 0, eventsSent: 0)
+        }
+        manager.afterBatchSweep = {}
+
+        let finished = expectation(description: "drain uploaded after the skipped batch")
+        manager.triggerImmediateSync(isOnCellular: false) { uploaded in
+            XCTAssertTrue(uploaded)
+            finished.fulfill()
+        }
+        waitForRunningTime(for: [finished], timeout: 15.0)
+
+        XCTAssertEqual(calls.calls, ["batch(1)", "batch(2)", "batch(3)"])
+    }
+
     func testForegroundDrainEndsBackgroundTaskOnExpiration() {
         let manager = BackgroundSyncManager.shared
         let savedBatch = manager.runSyncBatch
@@ -908,7 +1240,7 @@ final class BackgroundSyncManagerTests: XCTestCase {
     }
 }
 
-private final class LockedCounter: @unchecked Sendable {
+final class LockedCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var value = 0
 
@@ -1000,5 +1332,11 @@ private final class SyncCallRecorder: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return _calls
+    }
+}
+
+private struct ImmediateStager: AssetStager {
+    func stage(localIdentifier: String, filename: String, completion: @escaping @Sendable (String?) -> Void) {
+        completion("/tmp/staged/\(filename)")
     }
 }

@@ -259,6 +259,24 @@ object EngineHolder {
     }
 
     /**
+     * Tells the engine a deleted item is back on the phone; it queues the
+     * restore for the server when this device's delete hid the item there.
+     * Returns the event's UUID, "" when there is nothing to send, or null
+     * when nothing was recorded (not open yet, or the call failed), so the
+     * caller tries again.
+     */
+    fun enqueueRestoreEvent(localID: String): String? {
+        if (!nativeAvailable.get()) return ""
+        if (!isInitialized) return null
+        return try {
+            queryExecutor.submit(Callable { Branchdam.bindingEnqueueRestoreEvent(localID) }).get()
+        } catch (t: Throwable) {
+            Log.w(TAG, "enqueueRestoreEvent failed: $t")
+            null
+        }
+    }
+
+    /**
      * Reads the phone's storage, battery and connection for the core's
      * telemetry. Set by [BranchDamApplication]; null in unit tests.
      */
@@ -456,7 +474,7 @@ object EngineHolder {
 
     /**
      * A removal the server queued after it trashed the photo "everywhere":
-     * [id] is the server's, [localId] the camera-roll item's content URI.
+     * [id] names this entry (identical photos get one each), [localId] is the camera-roll item's content URI.
      */
     data class PendingRemoval(
         val id: Long,
@@ -573,17 +591,32 @@ object EngineHolder {
     }
 
     /**
-     * The pairing's deleteDefault from the latest handshake
-     * (`Branchdam.bindingDeleteDefault`): "ignore", "trash" or "ask", or ""
-     * when unknown (no handshake yet, an older server, or the engine is
+     * The pairing's delete setting from the latest handshake
+     * (`Branchdam.bindingDeleteAction`): "ignore", "trash", "ask" or
+     * "hide_and_review", or "" when unknown (no handshake yet, an older server, or the engine is
      * closed).
      */
     fun deleteDefault(): String {
         if (!nativeAvailable.get() || !isInitialized) return ""
         return try {
-            queryExecutor.submit(Callable { Branchdam.bindingDeleteDefault() }).get() ?: ""
+            queryExecutor.submit(Callable { Branchdam.bindingDeleteAction() }).get() ?: ""
         } catch (t: Throwable) {
             Log.w(TAG, "deleteDefault failed: $t")
+            ""
+        }
+    }
+
+    /**
+     * The server's minimum app version while this app is older than it
+     * (`Branchdam.bindingRequiredClientVersion`), or "" when no update is
+     * required, the engine is closed or the call fails.
+     */
+    fun requiredClientVersion(): String {
+        if (!nativeAvailable.get() || !isInitialized) return ""
+        return try {
+            queryExecutor.submit(Callable { Branchdam.bindingRequiredClientVersion() }).get() ?: ""
+        } catch (t: Throwable) {
+            Log.w(TAG, "requiredClientVersion failed: $t")
             ""
         }
     }
@@ -720,20 +753,24 @@ object EngineHolder {
         return testConnectionDetailed() == null
     }
 
+    /** [testConnectionDetailed]'s non-core failures; [handshakeFailureRes] translates them. */
+    const val ENGINE_NOT_INITIALIZED = "Engine not initialized"
+    const val HANDSHAKE_FAILED = "Handshake failed"
+
     /**
      * Attempts a handshake with the server to verify reachability and
      * authentication. Returns null if successful, or the detailed
      * error message string if the handshake fails.
      */
     fun testConnectionDetailed(): String? {
-        if (!nativeAvailable.get() || !isInitialized) return "Engine not initialized"
+        if (!nativeAvailable.get() || !isInitialized) return ENGINE_NOT_INITIALIZED
         return try {
             queryExecutor.submit(Callable {
                 Branchdam.bindingFetchNamingTemplate()
                 null
             }).get()
         } catch (t: Throwable) {
-            val msg = t.cause?.message ?: t.message ?: "Handshake failed"
+            val msg = t.cause?.message ?: t.message ?: HANDSHAKE_FAILED
             Log.w(TAG, "testConnection detailed failed: $msg")
             msg
         }
@@ -1287,11 +1324,26 @@ object CoreErrorCodes {
     /** The server rejected this device's credentials: re-pair it. */
     const val AUTH_FAILED = "AUTH_FAILED"
 
+    /** The user who paired this device is disabled: wait for an admin, don't re-pair. */
+    const val ACCOUNT_DISABLED = "ACCOUNT_DISABLED"
+
     /** The server predates the asset list, asset detail or collections endpoint: update the server. */
     const val SERVER_UNSUPPORTED = "SERVER_UNSUPPORTED"
 
-    /** The batch was cancelled (SetCancelFlag) or ran out of time. */
+    /** No usable answer from the server: unreachable, or a non-2xx status. */
+    const val NETWORK_ERROR = "NETWORK_ERROR"
+
+    /**
+     * A sync batch ran out of time, or a server download or listing was
+     * cancelled. A batch stopped by SetCancelFlag is a success, not this.
+     */
     const val CONTEXT_CANCELED = "CONTEXT_CANCELED"
+
+    /** The path is one the server keeps for itself: retrying cannot help. */
+    const val PATH_RESERVED = "PATH_RESERVED"
+
+    /** Another live node already holds the path: retrying cannot help. */
+    const val PATH_CONFLICT = "PATH_CONFLICT"
 }
 
 private val CORE_ERROR_CODE = Regex("""branchdam: ([A-Z][A-Z0-9_]*):""")

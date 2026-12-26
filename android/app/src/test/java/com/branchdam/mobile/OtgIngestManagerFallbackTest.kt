@@ -54,4 +54,21 @@ class OtgIngestManagerFallbackTest {
             OtgIngestManager.FINISH_COPY_FAILED,
         )
     }
+
+    @Test
+    fun remainingFallbacksMatchTheirResources() {
+        // getString without format arguments returns the placeholders as written.
+        listOf(
+            R.string.otg_default_device_label to OtgIngestManager.DEFAULT_DEVICE_LABEL,
+            R.string.otg_error_unknown to OtgIngestManager.UNKNOWN_ERROR,
+            R.string.otg_error_import_failed to OtgIngestManager.IMPORT_FAILED,
+            R.string.otg_error_file_too_large to OtgIngestManager.FILE_TOO_LARGE,
+            R.string.otg_error_invalid_size to OtgIngestManager.INVALID_SIZE,
+            R.string.otg_error_open_stream to OtgIngestManager.OPEN_STREAM_FAILED,
+            R.string.otg_error_copy_truncated to OtgIngestManager.COPY_TRUNCATED,
+            R.string.otg_error_size_mismatch to OtgIngestManager.SIZE_MISMATCH,
+            R.string.otg_error_hash_mismatch to OtgIngestManager.HASH_MISMATCH,
+            R.string.otg_error_copy_failed to OtgIngestManager.COPY_FAILED,
+        ).forEach { (id, fallback) -> assertEquals(context().getString(id), fallback) }
+    }
 }

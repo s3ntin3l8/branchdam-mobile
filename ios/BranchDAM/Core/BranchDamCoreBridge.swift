@@ -207,6 +207,9 @@ public class BranchDamCoreBridge: @unchecked Sendable {
                 try Self.callBinding {
                     BranchdamBindingOpen(dbPath, baseURL, keyToUse, agentID, clientVersion, devCleartextHosts, $0)
                 }
+                // Before the engine counts as open: no sync, prune or OTG
+                // sweep may see paths from an old app container.
+                Self.rerootStagedPaths()
                 self.setInitialized(true, baseURL: baseURL)
                 success = true
             } catch {
@@ -220,6 +223,22 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         return true
         #endif
     }
+
+    #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+    /// Points queued uploads at this launch's staging directories. A failure
+    /// is only logged: the cleanups also match copies by relative path.
+    private static func rerootStagedPaths() {
+        do {
+            _ = try callBindingValue(Int64(0)) {
+                BranchdamBindingRerootStagedPaths(
+                    PhotoKitObserver.stagedMediaDirectory().path, AppleOtgStaging.defaultRoot().path, $0, $1
+                )
+            }
+        } catch {
+            NSLog("BranchDamCoreBridge: rerooting staged paths failed: %@", String(describing: error))
+        }
+    }
+    #endif
 
     public func shutdown() {
         #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
@@ -442,26 +461,21 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         #endif
     }
 
-    /// Enqueues EVENT_NODE_DELETED for a local media item, identified by the
-    /// local ID it was enqueued for upload under (not a node UUID). The core
-    /// sends it as the uploaded node's UUID and drops it for media that was
-    /// never uploaded or was reclaimed.
-    public func enqueueDeleteEvent(localID: String) -> String {
+    /// Tells the engine a deleted item is back in the library
+    /// (`bindingEnqueueRestoreEvent`). See `DeleteSyncEngine`.
+    public func enqueueRestoreEvent(localID: String) -> String? {
         #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
-        guard isInitialized else { return "" }
-        var eventUuid: String = ""
-        queryQueue.sync {
+        guard isInitialized else { return nil }
+        return onQueryQueue {
             do {
-                eventUuid = try Self.callBindingString {
-                    BranchdamBindingEnqueueDeleteEvent(localID, $0)
-                }
+                return try Self.callBindingString { BranchdamBindingEnqueueRestoreEvent(localID, $0) }
             } catch {
-                NSLog("enqueueDeleteEvent failed: %@", String(describing: error))
+                NSLog("enqueueRestoreEvent failed: %@", String(describing: error))
+                return nil
             }
         }
-        return eventUuid
         #else
-        return UUID().uuidString
+        return ""
         #endif
     }
 
@@ -761,18 +775,18 @@ public class BranchDamCoreBridge: @unchecked Sendable {
     }
 
     /// The pairing's default for a delete made outside the app, from the
-    /// latest handshake (`bindingDeleteDefault`): "ignore", "trash" or "ask";
-    /// "" when unknown (no handshake yet, an older server, engine not open).
+    /// latest handshake (`bindingDeleteAction`): "ignore", "trash", "ask" or
+    /// "hide_and_review"; "" when unknown (no handshake yet, an older server, engine not open).
     /// Replaces `trashOnDeviceDeletion`, which the core no longer exposes.
-    public func deleteDefault() -> String {
+    public func deleteAction() -> String {
         #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
         guard isInitialized else { return "" }
         var value = ""
         queryQueue.sync {
             do {
-                value = try Self.callBindingString { BranchdamBindingDeleteDefault($0) }
+                value = try Self.callBindingString { BranchdamBindingDeleteAction($0) }
             } catch {
-                NSLog("deleteDefault failed: %@", String(describing: error))
+                NSLog("deleteAction failed: %@", String(describing: error))
             }
         }
         return value
@@ -813,6 +827,25 @@ public class BranchDamCoreBridge: @unchecked Sendable {
                 count = try Self.callBindingValue(Int64(0)) { BranchdamBindingCountPendingUploads($0, $1) }
             } catch {
                 NSLog("countPendingUploads failed: %@", String(describing: error))
+            }
+        }
+        return count
+        #else
+        return isInitialized ? 0 : nil
+        #endif
+    }
+
+    /// Upload rows that used up their retries, counted once each. The
+    /// status map lists a row under several keys, so it can't be counted.
+    public func countFailedUploads() -> Int64? {
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        guard isInitialized else { return nil }
+        var count: Int64? = nil
+        queryQueue.sync {
+            do {
+                count = try Self.callBindingValue(Int64(0)) { BranchdamBindingCountFailedUploads($0, $1) }
+            } catch {
+                NSLog("countFailedUploads failed: %@", String(describing: error))
             }
         }
         return count
@@ -864,6 +897,27 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         return status
         #else
         return .unknown
+        #endif
+    }
+
+    /// The server's minimum app version while this app is older than it
+    /// (`bindingRequiredClientVersion`), or "" when no update is required,
+    /// the engine is not open or the call fails. The engine learns it on a
+    /// handshake.
+    public func requiredClientVersion() -> String {
+        #if canImport(BranchdamCore) && !BRANCHDAM_ALLOW_MOCK_CORE
+        guard isInitialized else { return "" }
+        var version = ""
+        queryQueue.sync {
+            do {
+                version = try Self.callBindingString { BranchdamBindingRequiredClientVersion($0) }
+            } catch {
+                NSLog("requiredClientVersion failed: %@", String(describing: error))
+            }
+        }
+        return version
+        #else
+        return ""
         #endif
     }
 
@@ -1039,8 +1093,16 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         await offMainActor { self.countPendingUploads() }
     }
 
+    public func countFailedUploadsAsync() async -> Int64? {
+        await offMainActor { self.countFailedUploads() }
+    }
+
     public func serverStorageAsync() async -> ServerSpaceStatus {
         await offMainActor { self.serverStorage() }
+    }
+
+    public func requiredClientVersionAsync() async -> String {
+        await offMainActor { self.requiredClientVersion() }
     }
 
     public func getAllMediaStatusesAsync() async -> [String: String] {
@@ -1055,8 +1117,8 @@ public class BranchDamCoreBridge: @unchecked Sendable {
         await offMainActor { self.getServerStates() }
     }
 
-    public func deleteDefaultAsync() async -> String {
-        await offMainActor { self.deleteDefault() }
+    public func deleteActionAsync() async -> String {
+        await offMainActor { self.deleteAction() }
     }
 
     public func requestReuploadAsync(localIDs: [String]) async {

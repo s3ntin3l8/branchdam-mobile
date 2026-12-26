@@ -48,7 +48,12 @@ public enum AppleOtgState: Equatable, Sendable {
     case scanning(label: String)
     case awaitingConfirmation(scanResult: AppleOtgScanResult)
     case ingesting(progress: AppleOtgIngestProgress)
-    case completed(importedCount: Int, totalBytes: Int64, failures: [AppleOtgFileFailure])
+    case completed(
+        importedCount: Int,
+        totalBytes: Int64,
+        failures: [AppleOtgFileFailure],
+        otherFiles: AppleOtgOtherFiles
+    )
     /// An earlier import that never finished: the app was ended mid-copy.
     case interrupted(importedCount: Int, totalFiles: Int, failedCount: Int)
     case error(message: String)
@@ -140,9 +145,9 @@ public protocol AppleOtgIngestEngine: Sendable {
 public struct BridgeOtgIngestEngine: AppleOtgIngestEngine {
     public init() {}
 
-    /// The app opens the engine at launch only when camera-roll access is
-    /// granted, but a card import needs no Photos access. Open it from the
-    /// stored pairing on first use (a no-op once open). Callers run on the
+    /// The app opens the engine at launch, but the pairing may have been
+    /// stored or the engine closed since. Open it from the stored pairing on
+    /// first use (a no-op once open). Callers run on the
     /// OTG manager's background queue, never on the main actor.
     private var bridge: BranchDamCoreBridge {
         let bridge = BranchDamCoreBridge.shared
@@ -334,7 +339,7 @@ public enum AppleOtgStaging {
     /// The part of `path` after the staging directory, used to match a
     /// staged file to its queue row even when the app container path
     /// changed (it does across app updates) or differs by a /private prefix.
-    static func stagingKey(_ path: String) -> String? {
+    static func stagingKey(_ path: String, directoryName: String = AppleOtgStaging.directoryName) -> String? {
         guard let range = path.range(of: "/\(directoryName)/") else { return nil }
         return String(path[range.upperBound...])
     }
@@ -419,6 +424,8 @@ public class AppleOtgIngestManager: ObservableObject {
     private let sessionStore: any AppleOtgSessionStore
     private let backgroundTask: AppleOtgBackgroundTask
     private let triggerSync: @Sendable () -> Void
+    /// Free space on the volume the card is staged to.
+    private let freeSpace: @Sendable () -> Int64?
     /// The folder picked in Files, held open (security-scoped) from the
     /// scan until the import finishes or is dismissed.
     private var scopedCardURL: URL?
@@ -433,13 +440,15 @@ public class AppleOtgIngestManager: ObservableObject {
         backgroundTask: AppleOtgBackgroundTask = .application,
         triggerSync: @escaping @Sendable () -> Void = {
             BackgroundSyncManager.shared.triggerImmediateSync()
-        }
+        },
+        freeSpace: (@Sendable () -> Int64?)? = nil
     ) {
         self.engine = engine
         self.stagingRoot = stagingRoot
         self.sessionStore = sessionStore
         self.backgroundTask = backgroundTask
         self.triggerSync = triggerSync
+        self.freeSpace = freeSpace ?? { ImportBudget.availableCapacity(at: stagingRoot) }
         // A session on disk at creation outlived the process that ran it.
         if let session = sessionStore.load() {
             state = .interrupted(
@@ -489,7 +498,9 @@ public class AppleOtgIngestManager: ObservableObject {
                         self.state = .awaitingConfirmation(scanResult: result)
                     } else if reportEmpty {
                         self.releaseCardAccess()
-                        self.state = .error(message: String(localized: "No photos or videos were found in the selected folder. Choose the card's root or its DCIM folder."))
+                        let empty = String(localized: "No photos or videos were found in the selected folder. Choose the card's root or its DCIM folder.")
+                        let message = [empty, result.otherFiles.notice].compactMap { $0 }.joined(separator: "\n\n")
+                        self.state = .error(message: message)
                     } else {
                         self.state = .idle
                     }
@@ -513,6 +524,18 @@ public class AppleOtgIngestManager: ObservableObject {
         let run = beginRun()
         let accessGeneration = cardAccessGeneration
 
+        // The whole card has to fit above the free-space floor. Unknown free
+        // space counts as too little.
+        let free = freeSpace() ?? 0
+        if free - BackfillLimits.minFreeBytes < scanResult.totalSizeBytes {
+            releaseCardAccess()
+            let needed = AppleOtgCandidate.formatBytes(scanResult.totalSizeBytes)
+            let available = AppleOtgCandidate.formatBytes(free)
+            let reserve = AppleOtgCandidate.formatBytes(BackfillLimits.minFreeBytes)
+            state = .error(message: String(localized: "Not enough free space to import this card. It holds \(needed), this iPhone has \(available) free, and \(reserve) must stay free."))
+            return
+        }
+
         let destinationDir: URL
         do {
             if let stageDirectory {
@@ -531,6 +554,7 @@ public class AppleOtgIngestManager: ObservableObject {
 
         let candidates = scanResult.candidates
         let totalBytes = scanResult.totalSizeBytes
+        let otherFiles = scanResult.otherFiles
         let engine = self.engine
         let runs = runGeneration
         let store = sessionStore
@@ -617,7 +641,8 @@ public class AppleOtgIngestManager: ObservableObject {
                         self.state = .completed(
                             importedCount: finalImportedCount,
                             totalBytes: finalBytes,
-                            failures: finalFailures
+                            failures: finalFailures,
+                            otherFiles: otherFiles
                         )
                     }
                 }

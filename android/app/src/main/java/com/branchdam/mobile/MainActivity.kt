@@ -348,6 +348,8 @@ class MainActivity : ComponentActivity() {
                         is OtgState.AwaitingConfirmation -> {
                             OtgImportConfirmationDialog(
                                 scanResult = state.scanResult,
+                                freeBytes = state.freeBytes,
+                                fitsOnPhone = state.fitsOnPhone,
                                 // The manager copies, verifies and enqueues
                                 // each file itself (see OtgIngestManager).
                                 onConfirm = { otgManager.confirmImport(scanResult = state.scanResult) },
@@ -364,7 +366,9 @@ class MainActivity : ComponentActivity() {
                             OtgIngestCompletedDialog(
                                 importedCount = state.importedCount,
                                 totalBytes = state.totalBytes,
+                                notImportedForSpace = state.notImportedForSpace,
                                 fileErrors = state.fileErrors,
+                                otherFiles = state.otherFiles,
                                 onDismiss = { otgManager.reset() },
                             )
                         }

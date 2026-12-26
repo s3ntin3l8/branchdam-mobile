@@ -227,11 +227,7 @@ public final class CameraRollBackfill: @unchecked Sendable {
     private let engine: PendingImportEngine
     private let notifier: AppleCameraRollImportNotifier
     private let source: BackfillAssetSource
-    private let stagingDirectory: URL
-    private let limits: BackfillLimits
-    private let freeSpace: @Sendable () -> Int64?
-    private let isNetworkAllowed: @Sendable () -> Bool
-    private let isOffline: @Sendable () -> Bool
+    private let budget: ImportBudget
     private let prepareEngine: @Sendable () -> Void
     /// Starts (or joins) a sync drain; the flag is true inside a
     /// `BGProcessingTask`. Calls back when the drain ends.
@@ -273,17 +269,10 @@ public final class CameraRollBackfill: @unchecked Sendable {
         self.engine = engine
         self.notifier = notifier
         self.source = source
-        self.stagingDirectory = stagingDirectory
-        self.limits = limits
-        self.freeSpace = freeSpace ?? {
-            let values = try? stagingDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-            return values?.volumeAvailableCapacityForImportantUsage
-        }
-        self.isNetworkAllowed = isNetworkAllowed ?? {
-            let manager = BackgroundSyncManager.shared
-            return manager.shouldAllowImmediateSync(isOnCellular: manager.isOnCellular)
-        }
-        self.isOffline = isOffline ?? { BackgroundSyncManager.shared.isOffline }
+        self.budget = ImportBudget(
+            stagingDirectory: stagingDirectory, limits: limits, freeSpace: freeSpace,
+            isNetworkAllowed: isNetworkAllowed, isOffline: isOffline
+        )
         self.prepareEngine = prepareEngine ?? { BranchDamCoreBridge.shared.startEngineIfNeeded() }
         self.sync = sync ?? { background, done in
             BackgroundSyncManager.shared.triggerImmediateSync(holdsBackgroundTask: !background) { _ in done() }
@@ -300,6 +289,14 @@ public final class CameraRollBackfill: @unchecked Sendable {
     public func start(from: Date?) {
         store.start(from: from)
         resume()
+    }
+
+    /// `start`, but a running job that reaches further back keeps doing so.
+    /// It starts over either way: its pass may have listed the library
+    /// before these photos were visible.
+    public func startCovering(from: Date?) {
+        guard let job = store.runningJob() else { return start(from: from) }
+        start(from: from.flatMap { new in job.from.map { min($0, new) } })
     }
 
     /// Stops the job. What is already queued still uploads.
@@ -433,7 +430,7 @@ public final class CameraRollBackfill: @unchecked Sendable {
         var pass = Pass(job: job, failed: job.failedIDs)
         var start = 0
         while start < list.count {
-            let end = min(start + limits.pageSize, list.count)
+            let end = min(start + budget.limits.pageSize, list.count)
             let step = await importPage(list.assets(in: start..<end), pass: &pass)
             if step == .stop { return }
             start = end
@@ -445,7 +442,7 @@ public final class CameraRollBackfill: @unchecked Sendable {
     private func importPage(_ page: [DiscoveredAsset], pass: inout Pass) async -> Step {
         let jobID = pass.job.id
         if mustStop(jobID) { return .stop }
-        guard isNetworkAllowed() else {
+        guard budget.isNetworkAllowed() else {
             store.setWaitReason(.mobileData, jobID: jobID)
             return .stop
         }
@@ -456,7 +453,8 @@ public final class CameraRollBackfill: @unchecked Sendable {
             return .stop
         }
         // Copies no upload row knows about are not awaiting upload.
-        let unreferenced = Set(PhotoKitObserver.stagedCopyPaths(in: stagingDirectory).filter { statuses[$0] == nil })
+        let staged = StagedCopyStatuses(statuses)
+        let unreferenced = Set(PhotoKitObserver.stagedCopyPaths(in: budget.stagingDirectory).filter { staged[$0] == nil })
 
         var imported: [DiscoveredAsset] = []
         var step = Step.next
@@ -516,7 +514,7 @@ public final class CameraRollBackfill: @unchecked Sendable {
         // Checked last, right before the copy (which may download from
         // iCloud): making room can take a long time.
         if mustStop(jobID) { return .stop }
-        guard isNetworkAllowed() else {
+        guard budget.isNetworkAllowed() else {
             store.setWaitReason(.mobileData, jobID: jobID)
             return .stop
         }
@@ -534,15 +532,15 @@ public final class CameraRollBackfill: @unchecked Sendable {
 
         // A copy that failed for lack of space or network is not the
         // asset's fault: leave it for the next pass.
-        if let free = freeSpace(), free < limits.freeBytes {
+        if let free = budget.freeSpace(), free < budget.limits.freeBytes {
             store.setWaitReason(.lowSpace, jobID: jobID)
             return .stop
         }
-        guard isNetworkAllowed() else {
+        guard budget.isNetworkAllowed() else {
             store.setWaitReason(.mobileData, jobID: jobID)
             return .stop
         }
-        if isOffline() {
+        if budget.isOffline() {
             store.setWaitReason(.offline, jobID: jobID)
             return .stop
         }
@@ -573,45 +571,22 @@ public final class CameraRollBackfill: @unchecked Sendable {
 
     // MARK: - Backpressure
 
-    private struct Usage: Equatable {
-        var copies = 0
-        var bytes: Int64 = 0
-    }
-
-    private func usage(excluding unreferenced: Set<String>) -> Usage {
-        var usage = Usage()
-        for path in PhotoKitObserver.stagedCopyPaths(in: stagingDirectory) where !unreferenced.contains(path) {
-            usage.copies += 1
-            let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber
-            usage.bytes += size?.int64Value ?? 0
-        }
-        return usage
-    }
-
-    /// What stands in the way of staging one more asset, if anything.
-    /// Unknown free space counts as too little.
-    private func obstacle(_ usage: Usage) -> BackfillWaitReason? {
-        if (freeSpace() ?? 0) < limits.freeBytes { return .lowSpace }
-        if usage.copies >= limits.stagedCopies || usage.bytes >= limits.stagedBytes { return .uploads }
-        return nil
-    }
-
     private func reapUploadedCopies() {
-        PhotoKitObserver.sweepUploadedCopies(directory: stagingDirectory, statuses: engine.allMediaStatuses())
+        PhotoKitObserver.sweepUploadedCopies(directory: budget.stagingDirectory, statuses: engine.allMediaStatuses())
     }
 
     /// Whether another asset may be staged, syncing to make room first.
     /// False, with the reason recorded, once syncing stops helping.
     private func makeRoom(jobID: String, unreferenced: Set<String>) async -> Bool {
-        if obstacle(usage(excluding: unreferenced)) == nil { return true }
+        if budget.obstacle(budget.usage(excluding: unreferenced)) == nil { return true }
         reapUploadedCopies()
 
         // Two fruitless drains: joining one that was just ending sends
         // nothing, the next is a fresh one.
         var fruitless = 0
         while true {
-            let before = usage(excluding: unreferenced)
-            guard var reason = obstacle(before) else {
+            let before = budget.usage(excluding: unreferenced)
+            guard var reason = budget.obstacle(before) else {
                 store.setWaitReason(nil, jobID: jobID)
                 return true
             }
@@ -626,14 +601,15 @@ public final class CameraRollBackfill: @unchecked Sendable {
                 sync(isInBackground) { continuation.resume() }
             }
             reapUploadedCopies()
-            fruitless = usage(excluding: unreferenced) == before ? fruitless + 1 : 0
+            fruitless = budget.usage(excluding: unreferenced) == before ? fruitless + 1 : 0
         }
     }
 
     private func onlyFailedUploads(excluding unreferenced: Set<String>) -> Bool {
         guard let statuses = engine.allMediaStatuses() else { return false }
-        return PhotoKitObserver.stagedCopyPaths(in: stagingDirectory)
+        let staged = StagedCopyStatuses(statuses)
+        return PhotoKitObserver.stagedCopyPaths(in: budget.stagingDirectory)
             .filter { !unreferenced.contains($0) }
-            .allSatisfy { statuses[$0] == "FAILED" }
+            .allSatisfy { staged[$0] == "FAILED" }
     }
 }

@@ -166,6 +166,48 @@ class SettingsViewModelPairingResultTest {
         assertFalse("the new server never answered", isPaired(appPrefs()))
     }
 
+    /** The message the core raises for a handshake the server answered with [status]. */
+    private fun handshakeError(status: Int, code: String = "AUTH_FAILED") =
+        "branchdam: $code: branchdam client: $code: handshake failed: http error $status"
+
+    private fun connectionErrorFor(rawError: String?): String? {
+        var result: String? = null
+        runTest(testDispatcher) {
+            SettingsViewModel.testConnectionFn = { false }
+            SettingsViewModel.testConnectionDetailedFn = { rawError }
+            val viewModel = SettingsViewModel(ApplicationProvider.getApplicationContext())
+            advanceUntilIdle()
+            result = viewModel.connectionError.value
+        }
+        return result
+    }
+
+    private fun string(id: Int) =
+        ApplicationProvider.getApplicationContext<android.content.Context>().getString(id)
+
+    @Test
+    fun statusDigitsInTheUrlAreNotAnHttpStatus() {
+        // An unreachable server on port 4010: "401" is part of the address.
+        val error = "branchdam: NETWORK_ERROR: handshake failed: dial https://nas.local:4010/api/v1/agent/handshake"
+        assertEquals(string(R.string.sync_server_unreachable), connectionErrorFor(error))
+    }
+
+    @Test
+    fun theStatusOfTheAnswerPicksTheMessage() {
+        assertEquals(string(R.string.connection_error_http_401), connectionErrorFor(handshakeError(401)))
+        assertEquals(string(R.string.sync_error_http_403), connectionErrorFor(handshakeError(403)))
+        assertEquals(
+            string(R.string.sync_error_http_404),
+            connectionErrorFor(handshakeError(404, "NETWORK_ERROR")),
+        )
+    }
+
+    @Test
+    fun aServerErrorStatusKeepsTheCoreMessage() {
+        val error = handshakeError(500, "NETWORK_ERROR")
+        assertEquals(error, connectionErrorFor(error))
+    }
+
     private fun secureAppPrefs() = ApplicationProvider.getApplicationContext<android.content.Context>()
         .getSharedPreferences("test_secure_prefs", android.content.Context.MODE_PRIVATE)
 
@@ -179,7 +221,7 @@ class SettingsViewModelPairingResultTest {
         SettingsViewModel.testConnectionFn = { false }
         SettingsViewModel.testConnectionDetailedFn = {
             delay(2_000L)
-            "HTTP 401"
+            handshakeError(401)
         }
 
         val viewModel = SettingsViewModel(ApplicationProvider.getApplicationContext())

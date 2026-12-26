@@ -2,7 +2,9 @@ package com.branchdam.mobile.triage
 
 import android.content.Context
 import android.util.Log
+import androidx.annotation.StringRes
 import com.branchdam.mobile.EngineHolder
+import com.branchdam.mobile.R
 
 data class SafeSpaceResult(
     val totalChecked: Int,
@@ -72,17 +74,13 @@ object SafeSpaceManager {
      * (`no-local-baseline`), so the server is blamed only when no kept
      * item was kept for one of those.
      */
-    fun nothingApprovedMessage(keptReasons: List<String>): String {
+    @StringRes
+    fun nothingApprovedMessage(keptReasons: List<String>): Int {
         val local = keptReasons.count { isLocalGateReason(it) }
         return when {
-            local == 0 ->
-                "The server could not confirm any item is safely archived; nothing was removed."
-            local == keptReasons.size ->
-                "Nothing was removed: the items changed on this device since they were uploaded, " +
-                    "or have no recorded state to check them against."
-            else ->
-                "Nothing was removed: the server could not confirm some items are safely archived, " +
-                    "and others changed on this device since upload or have no recorded state to check them against."
+            local == 0 -> R.string.safespace_nothing_removed_server
+            local == keptReasons.size -> R.string.safespace_nothing_removed_local
+            else -> R.string.safespace_nothing_removed_mixed
         }
     }
 

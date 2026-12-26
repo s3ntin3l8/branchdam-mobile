@@ -3,12 +3,16 @@ package com.branchdam.mobile.ui.settings
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.branchdam.mobile.BranchDamApplication
 import com.branchdam.mobile.BranchDamKeys
 import com.branchdam.mobile.BuildConfig
 import com.branchdam.mobile.ConnectionSettingsStore
+import com.branchdam.mobile.CoreErrorCodes
+import com.branchdam.mobile.coreHttpStatus
+import com.branchdam.mobile.handshakeFailureRes
 import com.branchdam.mobile.EncryptedPrefs
 import com.branchdam.mobile.EngineHolder
 import com.branchdam.mobile.InstallationGuard
@@ -17,6 +21,7 @@ import com.branchdam.mobile.mapPairingResult
 import com.branchdam.mobile.R
 import com.branchdam.mobile.UrlValidator
 import com.branchdam.mobile.confirmPairing
+import com.branchdam.mobile.coreErrorCode
 import com.branchdam.mobile.defaultEngineDbPath
 import com.branchdam.mobile.observer.BackupFolderPrefs
 import com.branchdam.mobile.service.BackfillState
@@ -306,22 +311,39 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 val rawError = withContext(testIoDispatcher) {
                     withTimeoutOrNull(reachabilityTimeoutMs) {
                         testConnectionDetailedFn()
-                    } ?: "Connection timed out"
-                } ?: "Server unreachable"
-                when {
-                    rawError.contains("401") -> "Authentication Failed (HTTP 401) — Check API Key"
-                    rawError.contains("403") -> "Access Denied (HTTP 403) — Forbidden by server"
-                    rawError.contains("404") -> "Endpoint Not Found (HTTP 404) — Check Server URL"
-                    else -> rawError
+                    }
                 }
+                connectionErrorMessage(rawError)
             } else null
         }
+    }
+
+    private fun string(@StringRes id: Int): String = getApplication<Application>().getString(id)
+
+    private fun urlErrorMessage(url: String): String? = validateUrl(url, BuildConfig.DEBUG)?.let(::string)
+
+    /** The text for a failed handshake; [rawError] is null when the probe timed out. */
+    private fun connectionErrorMessage(rawError: String?): String {
+        if (rawError == null) return string(R.string.sync_error_timed_out)
+        // Before the status match: the message ends in 403.
+        if (coreErrorCode(rawError) == CoreErrorCodes.ACCOUNT_DISABLED) return string(R.string.sync_account_disabled)
+        val id = when (coreHttpStatus(rawError)) {
+            401 -> R.string.connection_error_http_401
+            403 -> R.string.sync_error_http_403
+            404 -> R.string.sync_error_http_404
+            else -> if (coreErrorCode(rawError) == CoreErrorCodes.AUTH_FAILED) {
+                R.string.sync_repair_required
+            } else {
+                handshakeFailureRes(rawError)
+            }
+        }
+        return id?.let(::string) ?: rawError
     }
 
     fun updateServerUrl(url: String) {
         _serverUrl.value = url
         _hasUnsavedEdits.value = true
-        _urlError.value = validateUrl(url, BuildConfig.DEBUG)
+        _urlError.value = urlErrorMessage(url)
     }
 
     fun updateApiKey(key: String) {
@@ -339,7 +361,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         _serverUrl.value = config.serverUrl
         _apiKey.value = config.apiKey
         _agentId.value = config.agentId
-        _urlError.value = validateUrl(config.serverUrl, BuildConfig.DEBUG)
+        _urlError.value = urlErrorMessage(config.serverUrl)
         connect()
     }
 
@@ -456,7 +478,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun connect() {
-        val urlError = validateUrl(_serverUrl.value, BuildConfig.DEBUG)
+        val urlError = urlErrorMessage(_serverUrl.value)
         _pairingAttempted.value = true
         if (urlError != null) {
             // A rejected URL is a failed attempt; the pairing page reads it
@@ -514,13 +536,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 } else {
                     val rawError = withTimeoutOrNull(reachabilityTimeoutMs) {
                         testConnectionDetailedFn()
-                    } ?: "Connection timed out"
-                    _connectionError.value = when {
-                        rawError.contains("401") -> "Authentication Failed (HTTP 401) — Check API Key"
-                        rawError.contains("403") -> "Access Denied (HTTP 403) — Forbidden by server"
-                        rawError.contains("404") -> "Endpoint Not Found (HTTP 404) — Check Server URL"
-                        else -> rawError
                     }
+                    _connectionError.value = connectionErrorMessage(rawError)
                     // Only now: until the error is recorded the attempt is
                     // still running, and the pairing page must keep showing
                     // "Connecting" rather than fall back to its idle actions.
@@ -528,7 +545,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 }
             } else {
                 _isConnected.value = false
-                _connectionError.value = "Engine initialization failed"
+                _connectionError.value = string(R.string.connection_engine_init_failed)
                 _isConnecting.value = false
             }
         }
@@ -552,17 +569,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                clipData = android.content.ClipData.newRawUri("Diagnostic Log", uri)
+                clipData = android.content.ClipData.newRawUri(context.getString(R.string.diagnostic_log_clip_label), uri)
                 addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            val chooser = android.content.Intent.createChooser(intent, "Share Sync Log").apply {
+            val chooser = android.content.Intent.createChooser(intent, context.getString(R.string.diagnostic_log_chooser_title)).apply {
                 addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(chooser)
         } catch (e: android.content.ActivityNotFoundException) {
             SyncLogger.log(context, "No app available to handle share intent", e)
-            android.widget.Toast.makeText(context, "No app available to handle share intent", android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(context, R.string.diagnostic_log_no_share_app, android.widget.Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             SyncLogger.log(context, "shareDiagnosticLog failed", e)
         }
@@ -657,10 +674,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
          * Pure URL validation. Extracted so unit tests can exercise
          * the rules without instantiating an AndroidViewModel.
          */
-        fun validateUrl(url: String, isDebug: Boolean): String? {
-            if (url.isBlank()) return "Server URL is required"
+        @StringRes
+        fun validateUrl(url: String, isDebug: Boolean): Int? {
+            if (url.isBlank()) return R.string.connection_url_required
             if (!UrlValidator.isValidServerUrl(url, isDebug)) {
-                return "URL must use HTTPS" + if (isDebug) " or a local development host" else ""
+                return if (isDebug) R.string.connection_url_https_or_dev_host else R.string.connection_url_https
             }
             return null
         }

@@ -54,7 +54,7 @@ else
 endif
 
 # BRANCHDAM points at a branchDAM checkout (default: a sibling directory).
-BRANCHDAM ?= ../branchdam
+BRANCHDAM ?= ../branchDAM
 # Refresh core/client/testdata/contract from branchDAM's generated
 # agent-API fixtures, then run the conformance tests against them.
 # contract-sync copies the fixtures of a clean branchDAM checkout, records
@@ -62,7 +62,7 @@ BRANCHDAM ?= ../branchdam
 # flags a fixture value as a secret (detect-secrets), refresh the baseline:
 # detect-secrets scan --baseline .secrets.baseline
 contract-sync:
-	@test -d "$(BRANCHDAM)/docs/contract/fixtures" || { echo "no $(BRANCHDAM)/docs/contract/fixtures -- set BRANCHDAM=<branchdam checkout>"; exit 1; }
+	@test -d "$(BRANCHDAM)/docs/contract/fixtures" || { echo "no $(BRANCHDAM)/docs/contract/fixtures -- set BRANCHDAM=<branchDAM checkout>"; exit 1; }
 	@git -C "$(BRANCHDAM)" rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "$(BRANCHDAM) is not a git checkout; SOURCE needs its commit -- use a clone"; exit 1; }
 	@test -z "$$(git -C "$(BRANCHDAM)" status --porcelain -- docs/contract/fixtures)" || { echo "$(BRANCHDAM)/docs/contract/fixtures has uncommitted changes; SOURCE would name a commit without them -- commit first"; exit 1; }
 	rm -f core/client/testdata/contract/*.json
@@ -94,8 +94,7 @@ android-test:
 	cd android && if [ -f "./gradlew" ]; then ./gradlew testDebugUnitTest compileReleaseKotlin; fi
 
 # Build the gomobile-bound branchdam library (Android AAR + iOS xcframework).
-# Produces android/app/libs/branchdam.aar and ios/Frameworks/BranchDam.xcframework.
-# Sub-issue A replaces the legacy ios-framework target; old name removed.
+# Produces android/app/libs/branchdam.aar and ios/Frameworks/branchdam.xcframework.
 mobile-build:
 	./scripts/build-mobile.sh
 
@@ -141,6 +140,5 @@ clean:
 	rm -rf dist/ coverage.txt core/coverage.txt \
 		android/app/libs/branchdam.aar \
 		ios/Frameworks/branchdam.xcframework \
-		ios/Frameworks/BranchDam.xcframework \
 		ios/BranchDamCore.xcframework
 	cd android && if [ -f "./gradlew" ]; then ./gradlew clean; fi

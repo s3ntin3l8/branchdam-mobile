@@ -85,6 +85,11 @@ func Open(dbPath string) (*Queue, error) {
 		}
 	}
 
+	if err := migrateServerRemoval(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+
 	if err := recoverTransportFailures(db); err != nil {
 		db.Close()
 		return nil, err
@@ -194,6 +199,19 @@ var addedColumns = []struct{ table, name, ddl string }{
 	// the server's trash.
 	{"local_media_state", "reupload_requested", "INTEGER NOT NULL DEFAULT 0"},
 	{"upload_queue", "force_reupload", "INTEGER NOT NULL DEFAULT 0"},
+	// local_deleted is set once the item's delete event has been acted on:
+	// the phone no longer holds it, so it does not keep its server node
+	// alive for another item's delete (see HasOtherLiveMediaOnNode).
+	{"local_media_state", "local_deleted", "INTEGER NOT NULL DEFAULT 0"},
+	// deleted_scope is the scope ('everywhere' or 'review') of a delete this
+	// device sent that hid the item's server node and has not been taken
+	// back; '' otherwise. See EnqueueRestore.
+	{"local_media_state", "deleted_scope", "TEXT NOT NULL DEFAULT ''"},
+	// server_id is the serverId the row completed under, '' while unknown;
+	// value_text holds device_state's non-numeric values (server_identity.go).
+	{"upload_queue", "server_id", "TEXT NOT NULL DEFAULT ''"},
+	{"local_media_state", "server_id", "TEXT NOT NULL DEFAULT ''"},
+	{"device_state", "value_text", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // ensureColumn adds column name to table unless it already exists.

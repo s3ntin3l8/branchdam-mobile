@@ -53,7 +53,7 @@ public class GalleryViewModel: ObservableObject {
         Set<String>,
         (@Sendable (_ done: Int, _ total: Int) -> Void)?,
         (@Sendable () -> Void)?
-    ) async -> Int
+    ) async -> ImportOutcome
     private let triggerSync: @Sendable () -> Void
     private let loadMediaStatuses: @Sendable () -> [String: String]?
     private let loadServerStates: @Sendable () -> [String: String]?
@@ -95,7 +95,7 @@ public class GalleryViewModel: ObservableObject {
             Set<String>,
             (@Sendable (_ done: Int, _ total: Int) -> Void)?,
             (@Sendable () -> Void)?
-        ) async -> Int = { items, forceReupload, progress, onFirstQueued in
+        ) async -> ImportOutcome = { items, forceReupload, progress, onFirstQueued in
             await AppleCameraRollImportNotifier.shared.importAssets(
                 items,
                 forceReupload: forceReupload,
@@ -165,6 +165,8 @@ public class GalleryViewModel: ObservableObject {
                 collectionsState = .unsupported
             case CoreErrorCodes.authFailed:
                 collectionsState = .authFailed
+            case CoreErrorCodes.accountDisabled:
+                collectionsState = .accountDisabled
             default:
                 collectionsState = .failed(error.localizedDescription)
             }
@@ -555,9 +557,24 @@ public class GalleryViewModel: ObservableObject {
             return String(localized: "\(queued) queued, \(failed) failed")
         } else if queued > 0 {
             return String(localized: "\(queued) queued for upload")
+        } else if failed > 0 {
+            return String(localized: "\(failed) failed")
         } else {
             return String(localized: "Selected items already backed up")
         }
+    }
+
+    /// `uploadFinishedMessage`, with what waits for the import budget
+    /// reported as waiting rather than failed.
+    nonisolated static func uploadResultMessage(_ outcome: ImportOutcome, total: Int) -> String {
+        guard let waiting = outcome.waitingMessage else {
+            return uploadFinishedMessage(queued: outcome.queued, total: total)
+        }
+        if outcome.queued > 0 {
+            return uploadFinishedMessage(queued: outcome.queued, total: total - outcome.waiting) + ". " + waiting
+        }
+        let failed = total - outcome.waiting
+        return failed > 0 ? String(localized: "\(failed) failed") + ". " + waiting : waiting
     }
 
     /// Uploads the selection. Items trashed on the server are skipped unless
@@ -598,8 +615,7 @@ public class GalleryViewModel: ObservableObject {
     }
 
     private func refreshStatuses(for targets: [PendingImportItem]) async {
-        let targetByID = Dictionary(uniqueKeysWithValues: targets.map { ($0.localId, $0.filename) })
-        let targetIDs = Set(targetByID.keys)
+        let targetIDs = Set(targets.map(\.localId))
         let currentItems = items.filter { targetIDs.contains($0.id) }
         let fetchStatuses = loadMediaStatuses
         let fetchServerStates = loadServerStates
@@ -612,15 +628,13 @@ public class GalleryViewModel: ObservableObject {
             for item in currentItems {
                 let resources = PHAssetResource.assetResources(for: item.asset)
                 let types = resources.map(\.type)
+                let hasPairedVideo = types.contains(.pairedVideo)
                 let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
                 let hasEdit = AssetResourcePlan.editIndex(of: types) != nil
-                let filename = targetByID[item.id] ?? ""
-                let primaryStatus = statuses[item.id]
-                    ?? statuses["ph://\(item.id)"]
-                    ?? (filename.isEmpty ? nil : statuses[filename])
-                    ?? "NOT_ENQUEUED"
+                let primaryStatus = Self.primaryBackupStatus(id: item.id, allStatuses: statuses)
                 let backupStatus = Self.effectiveBackupStatus(
                     id: item.id,
+                    hasPairedVideo: hasPairedVideo,
                     hasAlternatePhoto: hasAlternatePhoto,
                     hasEdit: hasEdit,
                     primaryStatus: primaryStatus,
@@ -686,7 +700,7 @@ public class GalleryViewModel: ObservableObject {
                 let ids = trashedAssetIDs.flatMap { Self.uploadLocalIDs(forAssetID: $0) }
                 await BranchDamCoreBridge.shared.requestReuploadAsync(localIDs: ids)
             }
-            let enqueuedCount = await importer(
+            let outcome = await importer(
                 requests,
                 Set(trashedAssetIDs),
                 { [weak self] done, total in
@@ -704,10 +718,11 @@ public class GalleryViewModel: ObservableObject {
             guard let self else { return }
             await self.refreshStatuses(for: requests)
 
-            if enqueuedCount > 0 {
+            // What waits for staged copies to upload needs a sync too.
+            if outcome.queued > 0 || outcome.waiting > 0 {
                 syncTrigger()
             }
-            self.batchStatusMessage = Self.uploadFinishedMessage(queued: enqueuedCount, total: total)
+            self.batchStatusMessage = Self.uploadResultMessage(outcome, total: total)
 
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             self.batchStatusMessage = nil
@@ -924,9 +939,10 @@ public class GalleryViewModel: ObservableObject {
                 let meta = metadata[index]
                 let types = meta.resourceTypes
                 let hasAlternatePhoto = AssetResourcePlan.alternatePhotoIndex(of: types) != nil
-                let primaryStatus = statuses[meta.id] ?? statuses["ph://\(meta.id)"] ?? statuses[meta.filename] ?? "NOT_ENQUEUED"
+                let primaryStatus = primaryBackupStatus(id: meta.id, allStatuses: statuses)
                 let backupStatus = effectiveBackupStatus(
-                    id: meta.id, hasAlternatePhoto: hasAlternatePhoto,
+                    id: meta.id, hasPairedVideo: types.contains(.pairedVideo),
+                    hasAlternatePhoto: hasAlternatePhoto,
                     hasEdit: AssetResourcePlan.editIndex(of: types) != nil,
                     primaryStatus: primaryStatus, allStatuses: statuses
                 )
@@ -960,14 +976,27 @@ public class GalleryViewModel: ObservableObject {
         }
     }
 
+    /// Looks up by asset id only: camera filenames repeat.
+    nonisolated static func primaryBackupStatus(id: String, allStatuses: [String: String]) -> String {
+        allStatuses[id] ?? allStatuses["ph://\(id)"] ?? "NOT_ENQUEUED"
+    }
+
     nonisolated static func effectiveBackupStatus(
         id: String,
+        hasPairedVideo: Bool,
         hasAlternatePhoto: Bool,
         hasEdit: Bool,
         primaryStatus: String,
         allStatuses: [String: String]
     ) -> String {
         var status = primaryStatus
+        if hasPairedVideo {
+            let videoId = AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id)
+            let videoStatus = allStatuses[videoId]
+                ?? allStatuses["ph://\(videoId)"]
+                ?? "NOT_ENQUEUED"
+            status = combinedBackupStatus(primary: status, alternate: videoStatus)
+        }
         if hasAlternatePhoto {
             let altId = AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: id)
             let altStatus = allStatuses[altId]

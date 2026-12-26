@@ -440,6 +440,29 @@ func TestEnqueueDeleteEventWithScope(t *testing.T) {
 	}
 }
 
+// TestEnqueueRestoreEvent: an item whose delete never reached the server has
+// nothing to report, and the unsent delete is dropped.
+func TestEnqueueRestoreEvent(t *testing.T) {
+	e, _ := newTestEngineWithServer(t)
+	if _, err := e.EnqueueRestoreEvent(""); err == nil {
+		t.Error("empty LocalID accepted")
+	}
+	if _, err := e.EnqueueDeleteEventWithScope("ph://r1", "everywhere"); err != nil {
+		t.Fatalf("EnqueueDeleteEventWithScope: %v", err)
+	}
+	eventUUID, err := e.EnqueueRestoreEvent("ph://r1")
+	if err != nil || eventUUID != "" {
+		t.Fatalf("EnqueueRestoreEvent = %q, %v, want nothing queued", eventUUID, err)
+	}
+	var queued int
+	if err := e.queue.DB().QueryRow(`SELECT COUNT(*) FROM event_queue`).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	if queued != 0 {
+		t.Errorf("queued events = %d, want 0", queued)
+	}
+}
+
 // TestEnqueueDeleteEvent_PayloadTooLarge: a localID that produces a
 // payload > queue.MaxEventPayloadBytes must be rejected with
 // INVALID_INPUT (NOT DB_ERROR — the queue never saw the row, so the

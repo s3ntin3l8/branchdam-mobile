@@ -12,7 +12,8 @@
   and whatever else a translation's language needs).
 
   Used by: AppleCameraRollImportNotifier (import confirmation notification),
-  ServerGalleryView (summary).
+  ServerGalleryView (summary), SyncStatusView (edit retries),
+  AppleOtgOtherFiles (card import notice), DeleteSyncBanners.
 -->
 <dict>
 	<key>%lld assets • %@ stored on server</key>
@@ -31,6 +32,38 @@
 			<string>%lld assets</string>
 		</dict>
 	</dict>
+	<key>%lld edited items not backed up yet</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@items@ not backed up yet</string>
+		<key>items</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld edited item</string>
+			<key>other</key>
+			<string>%lld edited items</string>
+		</dict>
+	</dict>
+	<key>%lld photos and videos are waiting to be imported</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@items@</string>
+		<key>items</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld photo or video is waiting to be imported</string>
+			<key>other</key>
+			<string>%lld photos and videos are waiting to be imported</string>
+		</dict>
+	</dict>
 	<key>%lld new photos ready to import to branchDAM</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -45,6 +78,38 @@
 			<string>%lld new photo</string>
 			<key>other</key>
 			<string>%lld new photos</string>
+		</dict>
+	</dict>
+	<key>%lld other files are not imported</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@files@</string>
+		<key>files</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld other file is not imported</string>
+			<key>other</key>
+			<string>%lld other files are not imported</string>
+		</dict>
+	</dict>
+	<key>%lld other files are not imported (%@)</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@files@ (%2$@)</string>
+		<key>files</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld other file is not imported</string>
+			<key>other</key>
+			<string>%lld other files are not imported</string>
 		</dict>
 	</dict>
 	<key>%lld photos</key>
@@ -118,6 +183,54 @@
 			<string>%lld file could not be copied</string>
 			<key>other</key>
 			<string>%lld files could not be copied</string>
+		</dict>
+	</dict>
+	<key>%lld photos deleted on phone. Also trash on server?</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@photos@</string>
+		<key>photos</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld photo deleted on phone. Also trash on server?</string>
+			<key>other</key>
+			<string>%lld photos deleted on phone. Also trash on server?</string>
+		</dict>
+	</dict>
+	<key>Server trashed %lld photos. Remove from phone?</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@photos@</string>
+		<key>photos</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>Server trashed %lld photo. Remove from phone?</string>
+			<key>other</key>
+			<string>Server trashed %lld photos. Remove from phone?</string>
+		</dict>
+	</dict>
+	<key>Remove %lld photos</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@photos@</string>
+		<key>photos</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>Remove %lld photo</string>
+			<key>other</key>
+			<string>Remove %lld photos</string>
 		</dict>
 	</dict>
 </dict>

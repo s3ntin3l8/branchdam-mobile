@@ -30,6 +30,13 @@ public enum BranchDamKeys: String {
     /// deciding whether a sync may run on a cellular connection.
     case syncOnMobileData = "branchdam_sync_on_mobile_data"
 
+    /// Local IDs of pending imports the user asked for that wait for the
+    /// import budget (`ImportApprovals`). iOS only.
+    case importApprovedIds = "branchdam_import_approved_ids"
+
+    /// Those of them whose completed uploads are to be sent again. iOS only.
+    case importForcedIds = "branchdam_import_forced_ids"
+
     /// Camera roll import: whether to auto-enqueue newly-detected
     /// photos for upload. Read by `AppleCameraRollImportNotifier`
     /// when deciding whether to show a confirmation notification.
@@ -119,10 +126,6 @@ public enum BranchDamKeys: String {
     /// `BranchDamCoreBridge.syncBatchOutcome` by `BackgroundSyncManager`.
     case syncTimeoutSecs = "branchdam_sync_timeout_secs"
 
-    /// Debounce window (milliseconds) for PhotoKit change callbacks.
-    /// Read by `PhotoKitObserver` when coalescing rapid library changes.
-    case observerDebounceMs = "branchdam_observer_debounce_ms"
-
     /// Camera-roll scan date cursor (seconds since epoch, a Double):
     /// assets created after it are new. Read and written by
     /// `CameraRollCursorStore`. Same key and unit as the Android
@@ -133,6 +136,41 @@ public enum BranchDamKeys: String {
     /// camera-roll scan has read the library's change history. iOS only.
     /// Read and written by `CameraRollCursorStore`.
     case cameraRollChangeToken = "branchdam_photokit_change_token"
+
+    /// Asset IDs whose edits could not be recorded yet, with their backoff.
+    /// iOS only. Written by `CameraRollCursorStore`, counted by
+    /// `SyncStatusViewModel`.
+    case cameraRollUpdateRetries = "branchdam_photokit_update_retries"
+
+    /// Removed asset IDs still watched for a restore from "Recently
+    /// Deleted", with their removal time. iOS only.
+    case cameraRollRemovedAssets = "branchdam_photokit_removed_assets"
+
+    /// The photo access last seen: "none", "limited" or "full". iOS only.
+    /// Written by `CameraRollCursorStore`.
+    case photoAccessLevel = "branchdam_photo_access_level"
+
+    /// When full photo access was last seen (seconds since epoch, a
+    /// Double). iOS only. Written by `CameraRollCursorStore`.
+    case photoAccessLastFull = "branchdam_photo_access_last_full_unix"
+
+    /// Photos taken from this moment (seconds since epoch, a Double; 0 when
+    /// unknown) may have been missed under limited access; absent when
+    /// there is nothing to offer. iOS only. Written by
+    /// `CameraRollCursorStore`, read by `ContentView`.
+    case photoAccessGapSince = "branchdam_photo_access_gap_since_unix"
+
+    /// Photos deleted outside the app that wait for "Also trash on
+    /// server?" (`PendingServerTrashStore`), JSON. iOS only.
+    case pendingServerTrash = "branchdam_pending_server_trash"
+
+    /// Assets deleted for a server removal that the library scan has not
+    /// seen yet (`ServerRemovalDeletes`). iOS only.
+    case serverRemovalDeletes = "branchdam_server_removal_deletes"
+
+    /// The last known pairing `deleteDefault`, for a delete seen before this
+    /// process has handshaken.
+    case deleteDefaultLast = "branchdam_delete_default_last"
 
     /// User-selected color-scheme mode. Stored as "system", "light", or
     /// "dark" to match the Android `ThemeMode` enum name convention so a
@@ -161,6 +199,7 @@ public enum BranchDamKeys: String {
     /// removed on the next successful batch, and read by
     /// `SyncStatusViewModel` to prompt the user to re-pair.
     case syncAuthFailedAt = "branchdam_sync_auth_failed_at"
+    case syncAccountDisabledAt = "branchdam_sync_account_disabled_at"
 
     /// The server URL the device is configured with. Written only by
     /// `PairingController.pair`, read by `PairingStatus`.
@@ -221,7 +260,6 @@ extension BranchDamKeys {
         public static let SYNC_ONLY_WHILE_CHARGING = "branchdam_sync_only_while_charging"
         public static let UPLOAD_BATCH_SIZE = "branchdam_upload_batch_size"
         public static let SYNC_TIMEOUT_SECS = "branchdam_sync_timeout_secs"
-        public static let OBSERVER_DEBOUNCE_MS = "branchdam_observer_debounce_ms"
         public static let OBSERVER_LAST_SCANNED_TIMESTAMP = "branchdam_observer_last_scanned_timestamp"
         public static let THEME_MODE = "branchdam_theme_mode"
         public static let LAST_SYNC_TIME = "branchdam_last_sync_time"

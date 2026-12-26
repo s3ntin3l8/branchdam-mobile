@@ -48,7 +48,8 @@ public struct QrPairingView: View {
     /// 0 when no such rotation is pending.
     @State private var repairDeadlineUnix: Int64 = 0
     /// The pairing's default for a delete made outside the app ("ignore",
-    /// "trash" or "ask"); "" while unknown, which hides its line.
+    /// "trash", "ask" or "hide_and_review"); "" while unknown, which hides
+    /// its line.
     @State private var deleteDefault: String = ""
 
     public init() {}
@@ -149,6 +150,7 @@ public struct QrPairingView: View {
         case "trash": return "moved to server trash"
         case "ignore": return "ignored on server"
         case "ask": return "ask each time"
+        case "hide_and_review": return "Hidden from Immich, kept in the archive until you review it."
         default: return nil
         }
     }
@@ -174,7 +176,7 @@ public struct QrPairingView: View {
         }
         _ = await bridge.fetchNamingTemplateAsync()
         repairDeadlineUnix = await bridge.repairDeadlineUnixAsync() ?? 0
-        deleteDefault = await bridge.deleteDefaultAsync()
+        deleteDefault = await bridge.deleteActionAsync()
     }
 
     private var appVersion: String {
@@ -274,6 +276,7 @@ private struct SyncSettingsView: View {
                         }
                         if newValue {
                             CameraRollBackfill.shared.resume()
+                            AppleCameraRollImportNotifier.shared.resumeDeferred()
                         }
                     }
                 Text("On: syncs run on Wi-Fi or mobile data. Off: syncs run on Wi-Fi only.")
@@ -464,7 +467,6 @@ private struct AppearanceSettingsView: View {
 private struct AdvancedSettingsView: View {
     @AppStorage(BranchDamKeys.uploadBatchSize.rawValue) private var uploadBatchSize = 10
     @AppStorage(BranchDamKeys.syncTimeoutSecs.rawValue) private var syncTimeoutSecs = 120
-    @AppStorage(BranchDamKeys.observerDebounceMs.rawValue) private var observerDebounceMs = 500
 
     var body: some View {
         Form {
@@ -486,16 +488,6 @@ private struct AdvancedSettingsView: View {
                     Text("300 s").tag(300)
                 }
                 Text("Max seconds to wait for a sync batch.")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-            Section {
-                Picker("Observer Debounce", selection: $observerDebounceMs) {
-                    Text("250 ms").tag(250)
-                    Text("500 ms").tag(500)
-                    Text("1000 ms").tag(1000)
-                }
-                Text("Delay before processing camera roll changes.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }

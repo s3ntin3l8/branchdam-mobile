@@ -1,9 +1,12 @@
 package queue
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -248,36 +251,74 @@ func TestOpen_MigratesUploadQueueWithoutMtime(t *testing.T) {
 	}
 }
 
-// TestUpdateUploadContent: new hashes, size and mtime are recorded, and
-// local media rows still waiting on the old hash follow it; a row already
-// linked to a node keeps its hash.
+// TestUpdateUploadContent: new hashes, size and mtime are recorded, and only
+// the local media row the upload belongs to follows them, without its stale
+// reclaim baseline. Other items with the old content, and a row already
+// linked to a node, keep their hash and baseline.
 func TestUpdateUploadContent(t *testing.T) {
-	q := newTestQueue(t)
-	id, err := q.EnqueueUpload(&UploadItem{LocalPath: "/p", TargetFilename: "p.jpg", FastHash: "f-old", Blake3Hash: "b3-old", SizeBytes: 1, ModTimeUnixNano: 5})
-	if err != nil {
-		t.Fatalf("EnqueueUpload: %v", err)
+	sum := sha256.Sum256([]byte("owner"))
+	ownerHash := hex.EncodeToString(sum[:])
+
+	cases := map[string]struct {
+		sourcePathHash string
+		ownerNode      string
+		ownerOffloaded bool
+		ownerMoves     bool
+	}{
+		"owner follows":               {sourcePathHash: ownerHash, ownerMoves: true},
+		"linked owner stays":          {sourcePathHash: ownerHash, ownerNode: "node-1"},
+		"offloaded owner stays":       {sourcePathHash: ownerHash, ownerOffloaded: true},
+		"caller-supplied source hash": {sourcePathHash: strings.Repeat("a", 64)},
+		"no source hash":              {},
 	}
-	if err := q.RecordLocalMedia("waiting", "", "b3-old", "ACTIVE"); err != nil {
-		t.Fatal(err)
-	}
-	if err := q.RecordLocalMedia("linked", "node-1", "b3-old", "ACTIVE"); err != nil {
-		t.Fatal(err)
-	}
-	if err := q.UpdateUploadContent(id, "f-new", "b3-new", 2, 9); err != nil {
-		t.Fatalf("UpdateUploadContent: %v", err)
-	}
-	item, err := q.GetUploadItem(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if item.FastHash != "f-new" || item.Blake3Hash != "b3-new" || item.SizeBytes != 2 || item.ModTimeUnixNano != 9 {
-		t.Fatalf("row after update = %+v", item)
-	}
-	if m, _ := q.GetMediaByLocalID("waiting"); m.Blake3Hash != "b3-new" {
-		t.Errorf("waiting media hash = %q, want b3-new", m.Blake3Hash)
-	}
-	if m, _ := q.GetMediaByLocalID("linked"); m.Blake3Hash != "b3-old" {
-		t.Errorf("linked media hash = %q, want b3-old", m.Blake3Hash)
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			q := newTestQueue(t)
+			id, err := q.EnqueueUpload(&UploadItem{LocalPath: "/p", TargetFilename: "p.jpg", FastHash: "f-old", Blake3Hash: "b3-old", SourcePathHash: tc.sourcePathHash, SizeBytes: 1, ModTimeUnixNano: 5})
+			if err != nil {
+				t.Fatalf("EnqueueUpload: %v", err)
+			}
+			if err := q.RecordLocalMediaWithBaseline("owner", tc.ownerNode, "b3-old", "ACTIVE", 1, 7); err != nil {
+				t.Fatal(err)
+			}
+			if tc.ownerOffloaded {
+				if err := q.SetMediaOffloaded("owner", true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := q.RecordLocalMediaWithBaseline("twin", "", "b3-old", "ACTIVE", 1, 8); err != nil {
+				t.Fatal(err)
+			}
+			if err := q.UpdateUploadContent(id, "f-new", "b3-new", 2, 9); err != nil {
+				t.Fatalf("UpdateUploadContent: %v", err)
+			}
+			item, err := q.GetUploadItem(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if item.FastHash != "f-new" || item.Blake3Hash != "b3-new" || item.SizeBytes != 2 || item.ModTimeUnixNano != 9 {
+				t.Fatalf("row after update = %+v", item)
+			}
+
+			owner, err := q.GetMediaByLocalID("owner")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantHash, wantSize, wantMtime := "b3-old", int64(1), int64(7)
+			if tc.ownerMoves {
+				wantHash, wantSize, wantMtime = "b3-new", 0, 0
+			}
+			if owner.Blake3Hash != wantHash || owner.SizeBytes != wantSize || owner.ModifiedUnix != wantMtime {
+				t.Errorf("owner = (%q, %d, %d), want (%q, %d, %d)", owner.Blake3Hash, owner.SizeBytes, owner.ModifiedUnix, wantHash, wantSize, wantMtime)
+			}
+			twin, err := q.GetMediaByLocalID("twin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if twin.Blake3Hash != "b3-old" || twin.SizeBytes != 1 || twin.ModifiedUnix != 8 {
+				t.Errorf("twin = (%q, %d, %d), want it untouched", twin.Blake3Hash, twin.SizeBytes, twin.ModifiedUnix)
+			}
+		})
 	}
 }
 
@@ -619,5 +660,43 @@ func TestRecordDownloadedMedia_ConflictAndForget(t *testing.T) {
 	}
 	if ok, _ := q.IsDownloadedCopy("dl://1"); ok {
 		t.Fatal("row still downloaded after forget")
+	}
+}
+
+// TestRepointedUploadTakesNewOwner: each way of pointing a row at another
+// item's file also makes that item the row's owner.
+func TestRepointedUploadTakesNewOwner(t *testing.T) {
+	cases := map[string]func(q *Queue, id int64) error{
+		"retry of a failed row": func(q *Queue, id int64) error {
+			if err := q.MarkUploadFailed(id, "x", 1); err != nil {
+				return err
+			}
+			return q.ResetUploadByBlake3Hash("b3", "/new", "new-owner", 1, 2)
+		},
+		"forced re-upload": func(q *Queue, id int64) error {
+			return q.ForceRequeueUpload(id, "/new", "new-owner", 1, 2)
+		},
+		"pending repoint": func(q *Queue, id int64) error {
+			return q.RepointPendingUpload(id, "/new", "new-owner", 1, 2)
+		},
+	}
+	for name, repoint := range cases {
+		t.Run(name, func(t *testing.T) {
+			q := newTestQueue(t)
+			id, err := q.EnqueueUpload(&UploadItem{LocalPath: "/old", TargetFilename: "p.jpg", Blake3Hash: "b3", SourcePathHash: "old-owner"})
+			if err != nil {
+				t.Fatalf("EnqueueUpload: %v", err)
+			}
+			if err := repoint(q, id); err != nil {
+				t.Fatalf("repoint: %v", err)
+			}
+			item, err := q.GetUploadItem(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if item.LocalPath != "/new" || item.SourcePathHash != "new-owner" {
+				t.Errorf("row = (%q, %q), want (/new, new-owner)", item.LocalPath, item.SourcePathHash)
+			}
+		})
 	}
 }

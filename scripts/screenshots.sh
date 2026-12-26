@@ -20,8 +20,7 @@ set -euo pipefail
 #      scripts/avd/config.ini (1170x2532 at 480 dpi) on the API 35
 #      google_apis x86_64 system image, built in a scratch ANDROID_AVD_HOME,
 #      so no AVD of the user's is read or written and every machine
-#      captures the same device. SELinux is permissive in that AVD, see
-#      start_emulator for why.
+#      captures the same device.
 #   3. Starts the branchDAM demo (`make demo`'s scripts/demo/instance.mjs)
 #      from the sibling checkout: synthetic media, scratch config/DB,
 #      127.0.0.1:3975, its clock fixed at DEMO_NOW. The emulator reaches it
@@ -200,16 +199,10 @@ start_emulator() {
     # -no-snapshot -wipe-data keep the AVD throwaway: never load or save a
     # snapshot, always start from empty userdata (the app and the pairing are
     # installed fresh every run). Do not drop them as cosmetic.
-    # -selinux permissive: zygote then skips the per-app seccomp filter.
-    # The x86_64 build of the Go core is killed by that filter (SIGSYS:
-    # modernc.org/libc issues a raw lstat(2) on linux/amd64, which the app
-    # seccomp policy does not allow), and the arm64 build dies
-    # under the image's ARM translation, so this is the only way to run the
-    # app on an x86_64 emulator. It applies to this throwaway AVD only.
     ANDROID_AVD_HOME="${avd_home}" ANDROID_SDK_ROOT="${SDK}" setsid "${EMULATOR}" \
         -avd "${SHOT_AVD}" -port "${EMU_PORT}" \
         -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data \
-        -memory 4096 -selinux permissive -gpu swiftshader_indirect -camera-back none -camera-front none \
+        -memory 4096 -gpu swiftshader_indirect -camera-back none -camera-front none \
         >"${SCRATCH}/emulator.log" 2>&1 &
     EMU_PID=$!
 }

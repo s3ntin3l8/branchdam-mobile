@@ -45,6 +45,11 @@ object TrashSyncObserver {
      * is applied. Otherwise, enqueues EVENT_NODE_DELETED to remove the
      * derivative export from Immich.
      *
+     * An item that left the bin but is still in the library was restored:
+     * the engine is told, and queues a restore for the server if the delete
+     * sent for it hid it there (see [pruneLeftBin]). The return value counts
+     * those restores too.
+     *
      * The delete event is keyed by the item's content URI: that is the
      * local ID media is enqueued for upload under (MediaScanner builds it
      * with ContentUris.withAppendedId on the same collection URI), and the
@@ -53,7 +58,8 @@ object TrashSyncObserver {
      *
      * The event's scope follows the pairing's `deleteDefault` (a delete in
      * another app is not asked about at that moment): `trash` sends
-     * `everywhere`, `ignore` sends `here` (the server audits it), `ask`
+     * `everywhere`, `ignore` sends `here` (the server audits it),
+     * `hide_and_review` sends `review`, `ask`
      * queues the item in [pending] for the gallery banner, and an unknown
      * value (an older server) sends no scope, as before.
      */
@@ -84,31 +90,71 @@ object TrashSyncObserver {
         // Prune entries that left the bin, but only from a complete view of
         // it: a collection that failed to read would otherwise look empty.
         // A photo restored from the bin needs no "Also trash on server?"
-        // answer any more, so it leaves the pending list too.
-        pruneLeftBin(bin, processed, pending)
-        return eventsEnqueued
+        // answer any more, so it leaves the pending list too, and the engine
+        // is told it is on the phone again.
+        val restoresEnqueued = pruneLeftBin(
+            bin, processed, pending,
+            existsInLibrary = { existsInLibrary(context, it) },
+            enqueueRestore = EngineHolder::enqueueRestoreEvent,
+        )
+        return eventsEnqueued + restoresEnqueued
     }
 
     /**
      * Drops entries that left the bin from [processed] and [pending], only
-     * from a complete view of it.
+     * from a complete view of it. One that left because it was restored
+     * (still in the library, unlike a purged one) is reported with
+     * [enqueueRestore], which answers as
+     * [EngineHolder.enqueueRestoreEvent] does: the engine decides from the
+     * scope it sent whether the server has to hear of it. The item stays in
+     * [processed] when that returns null, or when [existsInLibrary] can't
+     * tell (null), so the next pass tries again. Returns how many restore
+     * events were enqueued.
      */
-    internal fun pruneLeftBin(bin: TrashedBin, processed: ProcessedTrashStore, pending: PendingServerTrashStore) {
-        if (!bin.complete) return
+    internal fun pruneLeftBin(
+        bin: TrashedBin,
+        processed: ProcessedTrashStore,
+        pending: PendingServerTrashStore,
+        existsInLibrary: (String) -> Boolean?,
+        enqueueRestore: (String) -> String?,
+    ): Int {
+        if (!bin.complete) return 0
         val inBin = bin.items.mapTo(HashSet()) { it.contentUri }
-        processed.retainOnly(inBin)
+        var restoresEnqueued = 0
+        val retry = (processed.snapshot() - inBin).filter { uri ->
+            when (existsInLibrary(uri)) {
+                true -> {
+                    val event = enqueueRestore(uri)
+                    if (!event.isNullOrEmpty()) restoresEnqueued++
+                    event == null
+                }
+                false -> false
+                null -> true
+            }
+        }
+        processed.retainOnly(inBin + retry)
         pending.retainOnly(inBin)
+        return restoresEnqueued
+    }
+
+    /** Whether MediaStore still has the item; null when it can't be asked. */
+    internal fun existsInLibrary(context: Context, contentUri: String): Boolean? = try {
+        context.contentResolver.query(
+            Uri.parse(contentUri), arrayOf(MediaStore.MediaColumns._ID), null, null, null,
+        )?.use { it.count > 0 }
+    } catch (_: Exception) {
+        null
     }
 
     /**
      * The engine only learns `deleteDefault` from a handshake, in memory, so
      * right after a process start (or offline) it reports "". Keep the last
      * known non-empty value so a delete made in that window still follows
-     * `ask`/`trash`/`ignore` rather than falling back to a scope-less event.
+     * it rather than falling back to a scope-less event.
      * Returns the live value when there is one, else the remembered one.
      */
     internal fun rememberDeleteDefault(prefs: SharedPreferences, live: String): String {
-        if (live == DELETE_DEFAULT_ASK || live == DELETE_DEFAULT_TRASH || live == DELETE_DEFAULT_IGNORE) {
+        if (live in KNOWN_DELETE_DEFAULTS) {
             if (prefs.getString(BranchDamKeys.DELETE_DEFAULT_LAST, null) != live) {
                 prefs.edit().putString(BranchDamKeys.DELETE_DEFAULT_LAST, live).apply()
             }
@@ -230,14 +276,19 @@ object TrashSyncObserver {
     internal fun scopeFor(deleteDefault: String): String = when (deleteDefault) {
         DELETE_DEFAULT_TRASH -> SCOPE_EVERYWHERE
         DELETE_DEFAULT_IGNORE -> SCOPE_HERE
+        DELETE_DEFAULT_HIDE_AND_REVIEW -> SCOPE_REVIEW
         else -> "" // an older server: no scope, the server decides as before
     }
 
     const val DELETE_DEFAULT_IGNORE = "ignore"
     const val DELETE_DEFAULT_TRASH = "trash"
     const val DELETE_DEFAULT_ASK = "ask"
+    const val DELETE_DEFAULT_HIDE_AND_REVIEW = "hide_and_review"
+    private val KNOWN_DELETE_DEFAULTS =
+        setOf(DELETE_DEFAULT_IGNORE, DELETE_DEFAULT_TRASH, DELETE_DEFAULT_ASK, DELETE_DEFAULT_HIDE_AND_REVIEW)
     const val SCOPE_HERE = "here"
     const val SCOPE_EVERYWHERE = "everywhere"
+    const val SCOPE_REVIEW = "review"
 
     /**
      * Queries MediaStore for all currently trashed images and videos

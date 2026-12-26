@@ -17,7 +17,7 @@ import org.junit.Test
  */
 class SettingsViewModelPairingTest {
 
-    private fun validate(url: String): String? =
+    private fun validate(url: String): Int? =
         SettingsViewModel.validateUrl(url, isDebug = true)
 
     @Test
@@ -33,13 +33,13 @@ class SettingsViewModelPairingTest {
 
     @Test
     fun testValidateRejectsBlankUrl() {
-        assertEquals("Server URL is required", validate(""))
-        assertEquals("Server URL is required", validate("   "))
+        assertEquals(R.string.connection_url_required, validate(""))
+        assertEquals(R.string.connection_url_required, validate("   "))
     }
 
     @Test
     fun testValidateRejectsHttpInRelease() {
         val error = SettingsViewModel.validateUrl("http://example.com:8080", isDebug = false)
-        assertEquals("URL must use HTTPS", error)
+        assertEquals(R.string.connection_url_https, error)
     }
 }

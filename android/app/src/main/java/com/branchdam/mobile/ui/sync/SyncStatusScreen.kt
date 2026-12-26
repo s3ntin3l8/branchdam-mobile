@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Refresh
@@ -152,6 +153,9 @@ fun SyncStatusScreen(
                         ) { Text(stringResource(R.string.repair_notification_title)) }
                     }
                 }
+
+                if (uiState.accountDisabled) AccountDisabledBanner()
+                UpdateRequiredBanner(uiState.requiredClientVersion)
 
                 PendingImportsCard(
                     pending = uiState.pendingImports,
@@ -381,6 +385,36 @@ fun SyncStatusScreen(
 const val FAILED_UPLOADS_RETRY_TAG = "sync_failed_uploads_retry"
 const val SERVER_FREE_SPACE_TAG = "sync_server_free_space"
 const val SERVER_STORAGE_FULL_BANNER_TAG = "sync_server_storage_full_banner"
+internal const val UPDATE_REQUIRED_BANNER_TAG = "update_required_banner"
+
+/** "Update required" notice; nothing unless the core reports a newer minimum. Blocks nothing. */
+@Composable
+internal fun UpdateRequiredBanner(requiredVersion: String) {
+    if (requiredVersion.isEmpty()) return
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag(UPDATE_REQUIRED_BANNER_TAG),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+    ) {
+        ListItem(
+            leadingContent = {
+                Icon(
+                    Icons.Filled.SystemUpdate,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+            },
+            headlineContent = {
+                Text(
+                    stringResource(R.string.sync_update_required, requiredVersion),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+            },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        )
+    }
+}
 
 /** The uploads that ran out of retries, with the manual retry. */
 @Composable
@@ -421,6 +455,36 @@ internal fun ServerFreeSpaceRow(storage: ServerStorage) {
             )
         },
     )
+}
+
+/** Shown while the server refuses this device because its owner is disabled. */
+@Composable
+internal fun AccountDisabledBanner() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)
+        )
+    ) {
+        ListItem(
+            headlineContent = {
+                Text(
+                    stringResource(R.string.sync_account_disabled_title),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            },
+            supportingContent = {
+                Text(
+                    stringResource(R.string.sync_account_disabled_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+        )
+    }
 }
 
 /** The "uploads paused" banner; nothing unless the core paused uploads. */

@@ -13,11 +13,13 @@ final class PhotoKitObserverTests: XCTestCase {
         var uploads = [String]()
         var links = [String]()
         var tokens = 0
+        let retries = makeStore()
 
         for _ in 0..<2 {
             XCTAssertTrue(PhotoKitObserver.commitChange(
                 insertionsRecorded: true,
                 updatedIDs: [localID],
+                retries: retries,
                 recordUpdate: { id in
                     PhotoKitObserver.recordEdit(
                         assetID: id, hash: hash, originalHash: original,
@@ -63,21 +65,207 @@ final class PhotoKitObserverTests: XCTestCase {
         XCTAssertEqual(refreshedIDs, ["P/L0/001/edit"])
     }
 
-    func testFailedUpdateDoesNotAdvanceToken() {
-        var advanced = false
+    func testFailedUpdateDoesNotStopLaterInsertionsAndIsRetried() {
+        var time = Date(timeIntervalSince1970: 1_000_000)
+        let store = makeStore { time }
+        let changes: [(inserted: [String], updated: Set<String>)] = [([], ["edited"]), (["new"], [])]
+        var inserted = [String]()
+        var attempts = [String]()
+        var tokens = 0
+        var editRecordable = false
+        let record: (String) -> Bool = { attempts.append($0); return editRecordable }
+
+        for change in changes {
+            let assets = change.inserted.map {
+                DiscoveredAsset(localIdentifier: $0, filename: "IMG.JPG", creationDateUnix: 1)
+            }
+            let result = CameraRollIntake.commit(assets: assets, startCursor: .distantPast) {
+                inserted.append($0.localIdentifier)
+                return .persisted
+            }
+            XCTAssertTrue(PhotoKitObserver.commitChange(
+                insertionsRecorded: result.complete,
+                updatedIDs: change.updated,
+                retries: store,
+                recordUpdate: record,
+                recordRemovals: { true },
+                advance: {
+                    // The retry entry is persisted before the token moves.
+                    XCTAssertEqual(store.updateRetryCount, 1)
+                    tokens += 1
+                }
+            ))
+        }
+        XCTAssertEqual(inserted, ["new"])
+        XCTAssertEqual(tokens, 2)
+        XCTAssertEqual(store.dueUpdateRetryIDs, [])
+
+        time += CameraRollCursorStore.firstRetryDelay
+        editRecordable = true
+        XCTAssertEqual(store.dueUpdateRetryIDs, ["edited"])
+        store.attemptUpdate("edited", record: record)
+        XCTAssertEqual(attempts, ["edited", "edited"])
+        XCTAssertEqual(store.updateRetryCount, 0)
+    }
+
+    func testUpdateRetryBacksOffUpToTheCap() {
+        var time = Date(timeIntervalSince1970: 1_000_000)
+        let store = makeStore { time }
+        var attempts = 0
+        let fail: (String) -> Bool = { _ in attempts += 1; return false }
+
+        var delay = CameraRollCursorStore.firstRetryDelay
+        for expected in 1...12 {
+            store.attemptUpdate("edited", record: fail)
+            XCTAssertEqual(attempts, expected)
+            time += delay - 1
+            store.attemptUpdate("edited", record: fail)
+            XCTAssertEqual(attempts, expected, "Not due yet")
+            time += 1
+            delay = min(delay * 2, CameraRollCursorStore.maxRetryDelay)
+        }
+
+        store.removeUpdateRetries(["edited"])
+        XCTAssertEqual(store.updateRetryCount, 0)
+    }
+
+    func testUpdateIsListedWhileItIsBeingRecorded() {
+        let store = makeStore { Date(timeIntervalSince1970: 1_000_000) }
+        store.attemptUpdate("edited") { _ in
+            XCTAssertEqual(store.updateRetryCount, 1)
+            XCTAssertEqual(store.dueUpdateRetryIDs, [])
+            return true
+        }
+        XCTAssertEqual(store.updateRetryCount, 0)
+    }
+
+    func testFailedRemovalDoesNotAdvanceToken() {
         XCTAssertFalse(PhotoKitObserver.commitChange(
             insertionsRecorded: true,
-            updatedIDs: ["failed"],
-            recordUpdate: { id in
-                PhotoKitObserver.recordEdit(
-                    assetID: id, hash: String(repeating: "b", count: 64), originalHash: "original",
-                    lookup: { _ in "" }, record: { _, _ in false }, link: { _ in true }
-                )
-            },
-            recordRemovals: { XCTFail("Stop at the failed update"); return true },
-            advance: { advanced = true }
+            updatedIDs: [],
+            retries: makeStore(),
+            recordUpdate: { _ in true },
+            recordRemovals: { false },
+            advance: { XCTFail("A database error must not advance the token") }
         ))
-        XCTAssertFalse(advanced)
+    }
+
+    func testFailedInsertionDoesNotAdvanceToken() {
+        XCTAssertFalse(PhotoKitObserver.commitChange(
+            insertionsRecorded: false,
+            updatedIDs: ["edited"],
+            retries: makeStore(),
+            recordUpdate: { _ in XCTFail("Stop at the failed insertion"); return true },
+            recordRemovals: { XCTFail("Stop at the failed insertion"); return true },
+            advance: { XCTFail("A database error must not advance the token") }
+        ))
+    }
+
+    func testRetriesLetAWaitingScanRunBetweenThem() {
+        let store = makeStore { Date(timeIntervalSince1970: 1_000_000) }
+        // Listed and due: an attempt that failed long ago.
+        let past = CameraRollCursorStore(defaults: store.defaults, now: { .distantPast })
+        for id in ["a", "b", "removed"] { past.attemptUpdate(id) { _ in false } }
+        let observer = PhotoKitObserver(cursor: store)
+        let order = RetryOrder()
+        let done = expectation(description: "retries finished")
+
+        observer.scanQueue.sync {
+            observer.scheduleUpdateRetries(canRun: { true }, record: { id in
+                order.ids.append(id)
+                if id == "a" {
+                    observer.scanQueue.async {
+                        order.ids.append("scan")
+                        store.removeUpdateRetries(["removed"])
+                        // A scan during the chain must not start a second one.
+                        observer.scheduleUpdateRetries(canRun: { true }, record: { _ in
+                            XCTFail("A chain is already running")
+                            return true
+                        })
+                    }
+                } else {
+                    done.fulfill()
+                }
+                return true
+            })
+        }
+        wait(for: [done], timeout: 5)
+        observer.scanQueue.sync {}
+        observer.scanQueue.sync {
+            XCTAssertEqual(order.ids, ["a", "scan", "b"])
+            XCTAssertEqual(store.updateRetryCount, 0)
+        }
+    }
+
+    func testRecordedRemovalClearsThePendingRetry() {
+        let dbPath = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(UUID().uuidString).db").path
+        XCTAssertTrue(BranchDamCoreBridge.shared.initialize(
+            dbPath: dbPath, baseURL: "http://localhost:8080", devCleartextHosts: "localhost"
+        ))
+        addTeardownBlock {
+            BranchDamCoreBridge.shared.shutdown()
+            try? FileManager.default.removeItem(atPath: dbPath)
+        }
+        let store = makeStore()
+        let id = "removed-\(UUID().uuidString)/L0/001"
+        store.attemptUpdate(id) { _ in false }
+        XCTAssertEqual(store.updateRetryCount, 1)
+
+        XCTAssertTrue(PhotoKitObserver(cursor: store).recordRemovals([id]))
+        XCTAssertEqual(store.updateRetryCount, 0)
+        XCTAssertEqual(store.removedAssetIDs, [id])
+    }
+
+    func testRestoredAssetIsReportedWithItsCompanions() {
+        let store = makeStore()
+        store.addRemovedAssets(["back/L0/001", "gone/L0/002"])
+        let version = AssetResourcePlan.editVersionPrefix(assetID: "back/L0/001") + String(repeating: "a", count: 64)
+        let statuses = [version: "COMPLETED", "gone/L0/002": "COMPLETED"]
+        let engine = FakeDeleteSyncEngine()
+
+        PhotoKitObserver(cursor: store).recordRestorations(
+            statuses: statuses,
+            present: { $0.filter { $0.hasPrefix("back/") } },
+            engine: engine
+        )
+
+        XCTAssertEqual(engine.restoreCalls, [
+            "back/L0/001", "back/L0/001/pairedVideo", "back/L0/001/alternatePhoto",
+            "back/L0/001/edit", version
+        ])
+        XCTAssertEqual(store.removedAssetIDs, ["gone/L0/002"])
+    }
+
+    func testRestoreIsRetriedUntilItIsRecorded() {
+        let store = makeStore()
+        store.addRemovedAssets(["a/L0/001"])
+        let observer = PhotoKitObserver(cursor: store)
+        let engine = FakeDeleteSyncEngine()
+
+        engine.restoreFails = true
+        observer.recordRestorations(statuses: [:], present: { $0 }, engine: engine)
+        XCTAssertEqual(store.removedAssetIDs, ["a/L0/001"])
+        engine.restoreFails = false
+        engine.restoreCalls = []
+        observer.recordRestorations(statuses: nil, present: { $0 }, engine: engine)
+        XCTAssertEqual(engine.restoreCalls, [], "Unreadable statuses must wait")
+        observer.recordRestorations(statuses: [:], present: { $0 }, engine: engine)
+        XCTAssertEqual(store.removedAssetIDs, [])
+    }
+
+    func testRemovedAssetsExpire() {
+        let past = makeStore { Date(timeIntervalSince1970: 0) }
+        past.addRemovedAssets(["old"])
+        XCTAssertEqual(past.removedAssetIDs, ["old"])
+        XCTAssertEqual(CameraRollCursorStore(defaults: past.defaults).removedAssetIDs, [])
+    }
+
+    private func makeStore(now: @escaping () -> Date = Date.init) -> CameraRollCursorStore {
+        let suite = "PhotoKitObserverTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        return CameraRollCursorStore(defaults: defaults, now: now)
     }
 
     func testLookupAndTrackingAlwaysIncludeHiddenPhotosAndAllBurstFrames() {
@@ -185,6 +373,115 @@ final class PhotoKitObserverTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: completedFile.path))
     }
 
+    /// The status map as it reads after a container move: rows still name
+    /// the old container.
+    private func oldContainerPath(_ name: String) -> String {
+        "/var/mobile/Containers/Data/Application/OLD-UUID/Library/Application Support/staged_media/\(name)"
+    }
+
+    private func makeStagedDirectory(_ names: [String]) throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let dir = root.appendingPathComponent("staged_media", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        for name in names {
+            try Data(name.utf8).write(to: dir.appendingPathComponent(name))
+        }
+        return dir
+    }
+
+    private func remaining(in directory: URL) throws -> Set<String> {
+        Set(try FileManager.default.contentsOfDirectory(atPath: directory.path))
+    }
+
+    func testPruneKeepsPendingCopiesKeyedByAnOldContainerPath() throws {
+        let dir = try makeStagedDirectory(["pending.mov", "sending.mov", "failed.mov", "done.mov"])
+        let statuses = [
+            oldContainerPath("pending.mov"): "PENDING",
+            oldContainerPath("sending.mov"): "IN_PROGRESS",
+            oldContainerPath("failed.mov"): "FAILED",
+            oldContainerPath("done.mov"): "COMPLETED"
+        ]
+
+        PhotoKitObserver.pruneStagedMediaDirectory(directory: dir, maxAgeSeconds: -1, statusMap: statuses)
+
+        XCTAssertEqual(try remaining(in: dir), ["pending.mov", "sending.mov", "failed.mov"])
+    }
+
+    func testSweepDeletesUploadedCopiesKeyedByAnOldContainerPath() throws {
+        let dir = try makeStagedDirectory(["pending.mov", "done.mov"])
+        let statuses = [
+            oldContainerPath("pending.mov"): "PENDING",
+            oldContainerPath("done.mov"): "COMPLETED"
+        ]
+
+        XCTAssertEqual(PhotoKitObserver.sweepUploadedCopies(directory: dir, statuses: statuses), 1)
+
+        XCTAssertEqual(try remaining(in: dir), ["pending.mov"])
+    }
+
+    func testAPendingRowWinsOverAnUploadedRowForTheSameCopy() throws {
+        let dir = try makeStagedDirectory(["a.mov", "b.mov"])
+        let statuses = [
+            dir.appendingPathComponent("a.mov").path: "COMPLETED",
+            oldContainerPath("a.mov"): "PENDING",
+            dir.appendingPathComponent("b.mov").path: "PENDING",
+            oldContainerPath("b.mov"): "COMPLETED"
+        ]
+
+        XCTAssertEqual(PhotoKitObserver.sweepUploadedCopies(directory: dir, statuses: statuses), 0)
+        PhotoKitObserver.pruneStagedMediaDirectory(directory: dir, maxAgeSeconds: -1, statusMap: statuses)
+
+        XCTAssertEqual(try remaining(in: dir), ["a.mov", "b.mov"])
+    }
+
+    /// Opening the engine relocates queued rows before it counts as open,
+    /// and so before any prune or sweep can read their statuses.
+    func testOpeningTheEngineRelocatesQueuedCopiesBeforeAPrune() throws {
+        try XCTSkipUnless(BranchDamCoreBridge.isNativeCoreLinked, "needs the native core")
+        let fm = FileManager.default
+        let dbPath = fm.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).db").path
+        let old = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let camera = "relocate-\(UUID().uuidString).jpg"
+        let card = "\(UUID().uuidString)/relocate.jpg"
+        let oldCamera = old.appendingPathComponent("staged_media/\(camera)")
+        let oldCard = old.appendingPathComponent("otg_staging/\(card)")
+        let newCamera = PhotoKitObserver.stagedMediaDirectory().appendingPathComponent(camera)
+        let newCard = AppleOtgStaging.defaultRoot().appendingPathComponent(card)
+        let open = {
+            BranchDamCoreBridge.shared.initialize(
+                dbPath: dbPath, baseURL: "http://localhost:8080", devCleartextHosts: "localhost"
+            )
+        }
+        addTeardownBlock {
+            BranchDamCoreBridge.shared.shutdown()
+            for url in [old, newCamera, newCard.deletingLastPathComponent(), URL(fileURLWithPath: dbPath)] {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+        XCTAssertTrue(open())
+        for (from, id) in [(oldCamera, "camera-\(camera)"), (oldCard, "card-\(card)")] {
+            try fm.createDirectory(at: from.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(id.utf8).write(to: from)
+            XCTAssertGreaterThan(BranchDamCoreBridge.shared.enqueueMedia(
+                localPath: from.path, filename: from.lastPathComponent, capturedAtUnix: 1_724_000_000, localID: id
+            ), 0)
+        }
+        BranchDamCoreBridge.shared.shutdown()
+        try fm.createDirectory(at: newCard.deletingLastPathComponent(), withIntermediateDirectories: true)
+        _ = PhotoKitObserver.stagedMediaDirectory()
+        try fm.moveItem(at: oldCamera, to: newCamera)
+        try fm.moveItem(at: oldCard, to: newCard)
+
+        XCTAssertTrue(open())
+
+        let statuses = try XCTUnwrap(BranchDamCoreBridge.shared.loadAllMediaStatuses())
+        XCTAssertEqual(statuses[newCamera.path], "PENDING")
+        XCTAssertEqual(statuses[newCard.path], "PENDING")
+        XCTAssertNil(statuses[oldCamera.path])
+        XCTAssertNil(statuses[oldCard.path])
+    }
+
     func testStagedMediaDirectoryIsInApplicationSupportAndExcludedFromBackup() throws {
         let dir = PhotoKitObserver.stagedMediaDirectory()
         let path = dir.standardizedFileURL.path
@@ -286,4 +583,9 @@ final class PhotoKitObserverTests: XCTestCase {
         XCTAssertEqual(newOutcome, .persisted)
         XCTAssertTrue(staged)
     }
+}
+
+/// Written and read on the observer's scanQueue only.
+private final class RetryOrder: @unchecked Sendable {
+    var ids = [String]()
 }

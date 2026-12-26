@@ -93,6 +93,7 @@ class SyncStatusViewModelTest {
         SyncStatusViewModel.serverStorageFn = { com.branchdam.mobile.EngineHolder.serverStorage() }
         SyncStatusViewModel.failedUploadsCountFn = { com.branchdam.mobile.EngineHolder.countFailedUploads() }
         SyncStatusViewModel.resetFailedUploadsFn = { com.branchdam.mobile.EngineHolder.resetFailedUploads() }
+        SyncStatusViewModel.requiredClientVersionFn = { com.branchdam.mobile.EngineHolder.requiredClientVersion() }
     }
 
     @Test
@@ -134,6 +135,17 @@ class SyncStatusViewModelTest {
     }
 
     @Test
+    fun testRequiredClientVersion_reachesUiState() = runTest(testDispatcher) {
+        SyncStatusViewModel.testConnectionFn = { true }
+        SyncStatusViewModel.requiredClientVersionFn = { "9.0.0" }
+
+        val viewModel = SyncStatusViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+
+        assertEquals("9.0.0", viewModel.uiState.value.requiredClientVersion)
+    }
+
+    @Test
     fun testCheckConnection_successSetsIsServerReachableTrue() = runTest(testDispatcher) {
         SyncStatusViewModel.testConnectionFn = { true }
 
@@ -162,7 +174,7 @@ class SyncStatusViewModelTest {
     @Test
     fun testCheckConnection_http401SetsNeedsRepairTrue() = runTest(testDispatcher) {
         SyncStatusViewModel.testConnectionFn = { false }
-        SyncStatusViewModel.testConnectionDetailedFn = { "HTTP 401 Unauthorized" }
+        SyncStatusViewModel.testConnectionDetailedFn = { "branchdam: AUTH_FAILED: branchdam client: AUTH_FAILED: handshake failed: http error 401" }
 
         val viewModel = newViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
@@ -176,7 +188,7 @@ class SyncStatusViewModelTest {
     @Test
     fun testCheckConnection_http403SetsNeedsRepairTrue() = runTest(testDispatcher) {
         SyncStatusViewModel.testConnectionFn = { false }
-        SyncStatusViewModel.testConnectionDetailedFn = { "HTTP 403 Forbidden" }
+        SyncStatusViewModel.testConnectionDetailedFn = { "branchdam: AUTH_FAILED: branchdam client: AUTH_FAILED: handshake failed: http error 403" }
 
         val viewModel = newViewModel(ApplicationProvider.getApplicationContext())
         advanceUntilIdle()
@@ -185,6 +197,56 @@ class SyncStatusViewModelTest {
             "checkConnection returning 403 must set needsRepair = true",
             viewModel.uiState.value.needsRepair,
         )
+    }
+
+    @Test
+    fun testCheckConnection_accountDisabledDoesNotAskToRepair() = runTest(testDispatcher) {
+        SyncStatusViewModel.testConnectionFn = { false }
+        SyncStatusViewModel.testConnectionDetailedFn = { "branchdam: ACCOUNT_DISABLED: http error 403" }
+
+        val viewModel = newViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.accountDisabled)
+        assertFalse(viewModel.uiState.value.needsRepair)
+    }
+
+    @Test
+    fun testCheckConnection_statusDigitsInTheUrlAreNotAnHttpStatus() = runTest(testDispatcher) {
+        SyncStatusViewModel.testConnectionFn = { false }
+        SyncStatusViewModel.testConnectionDetailedFn = {
+            "branchdam: NETWORK_ERROR: handshake failed: dial https://nas.local:4010"
+        }
+
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val viewModel = newViewModel(context)
+        advanceUntilIdle()
+
+        assertEquals(context.getString(R.string.sync_server_unreachable), viewModel.uiState.value.connectionError)
+        assertFalse(viewModel.uiState.value.needsRepair)
+    }
+
+    @Test
+    fun testSuccessfulSyncClearsTheBannerOnceTheAccountIsReEnabled() = runTest(testDispatcher) {
+        var disabled = true
+        SyncStatusViewModel.testConnectionFn = { !disabled }
+        SyncStatusViewModel.testConnectionDetailedFn = {
+            if (disabled) "branchdam: ACCOUNT_DISABLED: http error 403" else null
+        }
+
+        val viewModel = newViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+
+        // A replayed success while still disabled keeps the banner.
+        viewModel.onWorkerState(androidx.work.WorkInfo.State.SUCCEEDED)
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.accountDisabled)
+
+        disabled = false
+        viewModel.onWorkerState(androidx.work.WorkInfo.State.SUCCEEDED)
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.accountDisabled)
+        assertTrue(viewModel.uiState.value.isServerReachable)
     }
 
     @Test

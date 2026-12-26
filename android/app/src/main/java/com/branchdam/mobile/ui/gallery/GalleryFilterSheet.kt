@@ -229,6 +229,8 @@ private fun CollectionSection(
         }
         CollectionsState.Unsupported ->
             Text(stringResource(R.string.gallery_filter_collection_unsupported), style = MaterialTheme.typography.bodyMedium)
+        CollectionsState.AccountDisabled ->
+            Text(stringResource(R.string.sync_account_disabled), style = MaterialTheme.typography.bodyMedium)
         CollectionsState.AuthFailed ->
             Text(stringResource(R.string.sync_repair_required), style = MaterialTheme.typography.bodyMedium)
         is CollectionsState.Failed -> Row(verticalAlignment = Alignment.CenterVertically) {

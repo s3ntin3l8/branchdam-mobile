@@ -93,7 +93,12 @@ class SyncWorker(
                         totalEventsSent += outcome.eventsSent
                         val progress = outcome.uploaded + outcome.eventsSent
                         madeProgressInLastBatch = progress > 0
+                        // A cancel flag left over from an earlier run makes
+                        // the first batch upload nothing and still succeed.
+                        // That batch consumed the flag, so one more runs
+                        // normally before the run counts as a success.
                         if (progress == 0) {
+                            if (batchesRun == 1 && pendingCountFn() > 0) continue
                             break
                         }
                     }
@@ -146,6 +151,14 @@ class SyncWorker(
                     SyncNotificationHelper.showRepairRequired(applicationContext)
                     Result.failure()
                 }
+                Decision.ACCOUNT_DISABLED -> {
+                    // Neither retrying nor re-pairing helps: an admin has to
+                    // re-enable the account. A later scheduled sync notices.
+                    SyncLogger.log(applicationContext, "syncBatch refused: the account that paired this device is disabled")
+                    Log.w(TAG, "syncBatch ACCOUNT_DISABLED; waiting for an admin")
+                    SyncNotificationHelper.cancelRepairRequired(applicationContext)
+                    Result.failure()
+                }
                 Decision.RETRY -> {
                     SyncLogger.log(applicationContext, "syncBatch failed: ${failureText(lastOutcome)}")
                     Log.w(TAG, "syncBatch failed (batches=$batchesRun, timeout=${configuredTimeoutSecs}s)")
@@ -195,7 +208,7 @@ class SyncWorker(
     }
 
     /** What a finished sync batch means for the worker. */
-    enum class Decision { SUCCESS, AUTH_FAILED, RETRY, FAILURE }
+    enum class Decision { SUCCESS, AUTH_FAILED, ACCOUNT_DISABLED, RETRY, FAILURE }
 
     companion object {
         private const val TAG = "SyncWorker"
@@ -216,17 +229,23 @@ class SyncWorker(
 
         /**
          * Maps a batch outcome to the worker's result. AUTH_FAILED is
-         * terminal (the credentials won't fix themselves). A cancelled
-         * batch (CONTEXT_CANCELED: the run was stopped, or the cancel
-         * flag outlived the run that set it) didn't fail on its own, so it
-         * gets one attempt beyond the transient-failure budget; other
-         * failures retry until [maxAttempts].
+         * terminal (the credentials won't fix themselves), as are
+         * ACCOUNT_DISABLED (only an admin can lift it) and PATH_RESERVED
+         * and PATH_CONFLICT (the core has already failed that item for
+         * good). A batch that ran out of time (CONTEXT_CANCELED) didn't
+         * fail on its own, so it gets one attempt beyond the
+         * transient-failure budget; other failures retry until
+         * [maxAttempts]. A batch stopped by the cancel flag is a
+         * [SyncBatchOutcome.Success], not a failure.
          */
         internal fun decide(outcome: SyncBatchOutcome, runAttemptCount: Int, maxAttempts: Int): Decision =
             when (outcome) {
                 is SyncBatchOutcome.Success -> Decision.SUCCESS
                 is SyncBatchOutcome.Failed -> when {
                     outcome.code == CoreErrorCodes.AUTH_FAILED -> Decision.AUTH_FAILED
+                    outcome.code == CoreErrorCodes.ACCOUNT_DISABLED -> Decision.ACCOUNT_DISABLED
+                    outcome.code == CoreErrorCodes.PATH_RESERVED ||
+                        outcome.code == CoreErrorCodes.PATH_CONFLICT -> Decision.FAILURE
                     outcome.code == CoreErrorCodes.CONTEXT_CANCELED ->
                         if (runAttemptCount <= maxAttempts) Decision.RETRY else Decision.FAILURE
                     runAttemptCount < maxAttempts -> Decision.RETRY
@@ -245,9 +264,15 @@ class SyncWorker(
                 Decision.SUCCESS -> prefs.edit()
                     .putLong(BranchDamKeys.LAST_SYNC_TIME, nowMs)
                     .remove(BranchDamKeys.SYNC_AUTH_FAILED_AT)
+                    .remove(BranchDamKeys.SYNC_ACCOUNT_DISABLED_AT)
                     .apply()
                 Decision.AUTH_FAILED -> prefs.edit()
                     .putLong(BranchDamKeys.SYNC_AUTH_FAILED_AT, nowMs)
+                    .remove(BranchDamKeys.SYNC_ACCOUNT_DISABLED_AT)
+                    .apply()
+                Decision.ACCOUNT_DISABLED -> prefs.edit()
+                    .putLong(BranchDamKeys.SYNC_ACCOUNT_DISABLED_AT, nowMs)
+                    .remove(BranchDamKeys.SYNC_AUTH_FAILED_AT)
                     .apply()
                 Decision.RETRY, Decision.FAILURE -> Unit
             }

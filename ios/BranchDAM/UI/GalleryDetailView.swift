@@ -304,14 +304,14 @@ public struct GalleryDetailView: View {
             }
             // The asset is staged to a real file before it is queued (the
             // engine can't read a "ph://" path), off the main actor.
-            let queued = await AppleCameraRollImportNotifier.shared.importAssets([
+            let outcome = await AppleCameraRollImportNotifier.shared.importAssets([
                 PendingImportItem(localId: localID, filename: filename, capturedAtUnix: unix, createdAtUnix: 0)
             ], forceReupload: reupload ? [localID] : [])
 
             BackgroundSyncManager.shared.triggerImmediateSync()
 
             withAnimation {
-                actionMessage = queued > 0 ? "Enqueued for upload" : "Upload enqueue failed"
+                actionMessage = outcome.queued > 0 ? "Enqueued for upload" : outcome.waitingMessage ?? "Upload enqueue failed"
             }
             isActioning = false
 

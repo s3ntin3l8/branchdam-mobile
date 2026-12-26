@@ -19,6 +19,20 @@ enum PhotoKitAssetFetch {
     }
 }
 
+extension PhotoAccessLevel {
+    init(_ status: PHAuthorizationStatus) {
+        switch status {
+        case .authorized: self = .full
+        case .limited: self = .limited
+        default: self = .none
+        }
+    }
+
+    public static var current: PhotoAccessLevel {
+        PhotoAccessLevel(PHPhotoLibrary.authorizationStatus(for: .readWrite))
+    }
+}
+
 public struct DiscoveredAsset: Equatable, Sendable {
     public let localIdentifier: String
     public let filename: String
@@ -69,12 +83,13 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     /// on every launch.
     private let cursor: CameraRollCursorStore
     private let notifier: AppleCameraRollImportNotifier
+    private let accessLevel: @Sendable () -> PhotoAccessLevel
     @objc private dynamic var isObserving = false
     private let lineageQueue = DispatchQueue(label: "com.branchdam.mobile.lineage", qos: .utility)
 
     /// Serialises scans: PhotoKit delivers change callbacks on arbitrary
     /// queues, and two overlapping scans would race on the cursor.
-    private let scanQueue = DispatchQueue(label: "com.branchdam.mobile.photokit-scan", qos: .utility)
+    let scanQueue = DispatchQueue(label: "com.branchdam.mobile.photokit-scan", qos: .utility)
 
     /// Every asset, kept current from each PHChange so assets removed
     /// during this session can be read from `changeDetails(for:)` when
@@ -84,13 +99,17 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     /// nil when that read failed (persistIntent then asks per asset);
     /// scanQueue only.
     private var queuedStatuses: [String: String]?
+    /// True while a chain of edit retries is running; scanQueue only.
+    private var retryingUpdates = false
 
     public init(
         cursor: CameraRollCursorStore = CameraRollCursorStore(),
-        notifier: AppleCameraRollImportNotifier = .shared
+        notifier: AppleCameraRollImportNotifier = .shared,
+        accessLevel: @escaping @Sendable () -> PhotoAccessLevel = { .current }
     ) {
         self.cursor = cursor
         self.notifier = notifier
+        self.accessLevel = accessLevel
         super.init()
     }
 
@@ -139,6 +158,20 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         }
     }
 
+    /// Scans, then, with auto-import on, waits until the pending assets
+    /// have been imported (the background task drains the queue after).
+    func scanAndImport(completion: @escaping @Sendable () -> Void) {
+        scanQueue.async {
+            self.scan(sessionRemovals: [])
+            // With auto-import off, what the user asked for and the budget
+            // held back still gets imported.
+            if !self.notifier.autoImportEnabled {
+                self.notifier.resumeDeferred()
+            }
+            self.notifier.whenAutoImportIdle(completion)
+        }
+    }
+
     // MARK: - Scanning (scanQueue only)
 
     /// Finds what changed since the persisted position, records the
@@ -151,6 +184,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     /// (and to this session's PHChange removals) when there is no usable
     /// token.
     private func scan(sessionRemovals: [String]) {
+        // Before the token can move past photos a limited grant hides.
+        cursor.observeAccess(accessLevel())
         guard Self.libraryReadable else { return }
         guard BranchDamCoreBridge.shared.isInitialized else {
             NSLog("PhotoKitObserver: engine bridge uninitialized, skipping asset discovery")
@@ -160,6 +195,12 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         // failed read is nil, not "nothing queued": persistIntent then
         // asks per asset rather than re-staging the whole library.
         queuedStatuses = BranchDamCoreBridge.shared.loadAllMediaStatuses()
+        // Kept for a delete made while no handshake has happened yet.
+        AppleTrashSyncObserver.rememberDeleteDefault(BranchDamCoreBridge.shared.deleteAction())
+        // After the new assets, whichever way they are found.
+        defer { scheduleUpdateRetries() }
+        // Runs before the retries, after this scan's removals are recorded.
+        defer { recordRestorations(statuses: queuedStatuses) }
 
         let includeHidden = PhotoKitAssetFetch.includesHiddenPhotos()
         if let token = loadToken() {
@@ -198,10 +239,46 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         finishScan(persisted: result.persisted)
     }
 
+    /// Retries the listed edits whose backoff is over, one block at a
+    /// time. The next one is queued only when the last has finished, so a
+    /// scan that arrived meanwhile runs between them.
+    func scheduleUpdateRetries(
+        canRun: @escaping @Sendable () -> Bool = {
+            PhotoKitObserver.libraryReadable && BranchDamCoreBridge.shared.isInitialized
+        },
+        record: (@Sendable (String) -> Bool)? = nil
+    ) {
+        guard !retryingUpdates else { return }
+        retryingUpdates = true
+        retryUpdates(
+            cursor.dueUpdateRetryIDs[...], canRun: canRun,
+            record: record ?? { [self] in recordUpdatedAsset($0) }
+        )
+    }
+
+    private func retryUpdates(
+        _ ids: ArraySlice<String>,
+        canRun: @escaping @Sendable () -> Bool,
+        record: @escaping @Sendable (String) -> Bool
+    ) {
+        scanQueue.async {
+            guard let id = ids.first, canRun() else {
+                self.retryingUpdates = false
+                return
+            }
+            // A scan in between may have attempted or removed this entry.
+            if self.cursor.dueUpdateRetryIDs.contains(id) {
+                self.cursor.attemptUpdate(id, record: record)
+            }
+            self.retryUpdates(ids.dropFirst(), canRun: canRun, record: record)
+        }
+    }
+
     /// Walks the persistent change history one change at a time. A
-    /// change's token is saved only after its insertions, updated renditions
-    /// and deletions were recorded; the walk stops at the
-    /// first change that could not be recorded, so it is retried.
+    /// change's token is saved only after its insertions and deletions were
+    /// recorded, and each updated rendition was recorded or listed for retry;
+    /// the walk stops at the first insertion or deletion that could not be
+    /// recorded, so it is retried.
     private func scanPersistentChanges(
         since token: PHPersistentChangeToken,
         includeHidden: Bool
@@ -223,6 +300,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             guard Self.commitChange(
                 insertionsRecorded: result.complete,
                 updatedIDs: details.updatedLocalIdentifiers.subtracting(details.deletedLocalIdentifiers),
+                retries: cursor,
                 recordUpdate: recordUpdatedAsset,
                 recordRemovals: { recordRemovals(Array(details.deletedLocalIdentifiers)) },
                 advance: {
@@ -239,11 +317,17 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     static func commitChange(
         insertionsRecorded: Bool,
         updatedIDs: Set<String>,
+        retries: CameraRollCursorStore,
         recordUpdate: (String) -> Bool,
         recordRemovals: () -> Bool,
         advance: () -> Void
     ) -> Bool {
-        guard insertionsRecorded, updatedIDs.allSatisfy(recordUpdate), recordRemovals() else { return false }
+        guard insertionsRecorded else { return false }
+        // A failed update is listed in [retries] before the token can move.
+        for id in updatedIDs.sorted() {
+            retries.attemptUpdate(id, record: recordUpdate)
+        }
+        guard recordRemovals() else { return false }
         advance()
         return true
     }
@@ -288,7 +372,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         }
 
         func withStagedResource(
-            _ index: Int, allowNetwork: Bool, _ use: (String, String) -> Bool
+            _ index: Int, allowNetwork: Bool, cloudOnlyIsDone: Bool, _ use: (String, String) -> Bool
         ) -> Bool {
             let path: String
             switch Self.stageFreshResource(resources[index], allowNetwork: allowNetwork) {
@@ -297,7 +381,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
                 // Original and companion refresh stays local-only. Until
                 // those bytes are available, a stale reclaim baseline can
                 // keep the asset even after an edit or revert.
-                return !allowNetwork
+                return cloudOnlyIsDone
             case .failed: return false
             }
             defer {
@@ -315,7 +399,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
                 originalFilename: resources[primary].originalFilename,
                 renditionFilename: resource.originalFilename, renditionUTI: resource.uniformTypeIdentifier
             )
-            guard withStagedResource(index, allowNetwork: true, { path, hash in
+            guard withStagedResource(
+                index, allowNetwork: ImportBudget.systemNetworkAllowed(), cloudOnlyIsDone: false, { path, hash in
                 Self.recordEdit(
                     assetID: id, hash: hash, originalHash: originalHash,
                     lookup: bridge.recordedBlake3(localID:),
@@ -358,7 +443,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         for (index, localID, recordedHash) in originals {
             // A different original/companion cannot inherit a baseline
             // from these bytes. Its existing backup stays as it was.
-            guard withStagedResource(index, allowNetwork: false, { path, hash in
+            guard withStagedResource(index, allowNetwork: false, cloudOnlyIsDone: true, { path, hash in
                 hash != recordedHash || record(
                     path: path, filename: resources[index].originalFilename, localID: localID, hash: hash
                 )
@@ -433,6 +518,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         } else if !persisted.isEmpty {
             let pendingCount = max(notifier.getPendingAssets().count, persisted.count)
             notifier.postImportNotification(count: pendingCount)
+            AppleCameraRollImportNotifier.postPendingImportsChanged()
         }
 
         // E.6: Lineage pipeline runs for BOTH auto-import and
@@ -443,67 +529,142 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         }
     }
 
-    /// Enqueues delete events for assets removed from the library, keyed
-    /// by the IDs they were uploaded under, including companions and
+    /// Passes on the local IDs owed a delete for assets removed from the
+    /// library: the IDs they were uploaded under, including companions and
     /// historical edits. Reclaimed assets keep all their server copies.
     func processRemovals(
         _ localIdentifiers: [String],
         statuses: [String: String]? = nil,
-        enqueueDelete: (String) -> Void = { _ = AppleTrashSyncObserver.processRemovedAsset(localId: $0) }
+        enqueueDelete: (String) -> Void
     ) {
-        for id in removalIDs(localIdentifiers, statuses: statuses) {
-            enqueueDelete(id)
+        for group in removalGroups(localIdentifiers, statuses: statuses, single: notifier.uploadStatus(localID:)) {
+            group.localIDs.forEach(enqueueDelete)
         }
     }
 
-    private func recordRemovals(_ localIdentifiers: [String]) -> Bool {
-        guard !localIdentifiers.isEmpty else { return true }
+    /// Records removals from the library: each becomes delete events, or a
+    /// question for the user, per the pairing's delete default (see
+    /// `AppleTrashSyncObserver.processRemoval`).
+    ///
+    /// With limited access nothing is recorded: an asset the user took out of
+    /// the selection cannot be told apart from a deleted one, so the server
+    /// keeps its copy.
+    func recordRemovals(
+        _ localIdentifiers: [String],
+        engine: DeleteSyncEngine = BranchDamCoreBridge.shared,
+        pending: PendingServerTrashStore = .shared,
+        defaults: UserDefaults = .standard,
+        serverDeletes: ServerRemovalDeletes = .shared,
+        access: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    ) -> Bool {
+        guard !localIdentifiers.isEmpty, access != .limited else { return true }
         return AppleSafeSpaceManager.deletionLock.withLock {
-            let bridge = BranchDamCoreBridge.shared
-            guard let statuses = bridge.loadAllMediaStatuses() else { return false }
+            guard let statuses = engine.allMediaStatuses() else { return false }
             var removed = [String]()
             for id in localIdentifiers {
                 // A failed bulk-state row can look absent. Read the parent
                 // directly before releasing deletes for its older versions.
-                guard let status = bridge.loadMediaStatus(localID: id) else { return false }
+                guard let status = engine.loadMediaStatus(localID: id) else { return false }
                 if status != "OFFLOADED" { removed.append(id) }
             }
-            var recorded = true
-            processRemovals(removed, statuses: statuses) { id in
-                if recorded { recorded = !bridge.enqueueDeleteEvent(localID: id).isEmpty }
+            // Before the deletes: one already queued must be undone if
+            // the asset comes back, even when a later one fails.
+            cursor.addRemovedAssets(removed)
+            let deleteDefault = AppleTrashSyncObserver.rememberDeleteDefault(
+                engine.deleteAction(), defaults: defaults
+            )
+            let groups = removalGroups(removed, statuses: statuses, single: engine.loadMediaStatus(localID:))
+            let forServer = serverDeletes.assetIDs()
+            let recorded = groups.filter { !forServer.contains($0.assetID) }.allSatisfy {
+                AppleTrashSyncObserver.processRemoval(
+                    assetID: $0.assetID, localIDs: $0.localIDs,
+                    deleteDefault: deleteDefault, engine: engine, pending: pending
+                )
+            }
+            // A deleted asset has no edit left to back up.
+            if recorded {
+                serverDeletes.remove(localIdentifiers)
+                cursor.removeUpdateRetries(localIdentifiers)
             }
             return recorded
         }
     }
 
-    private func removalIDs(_ localIdentifiers: [String], statuses: [String: String]?) -> [String] {
+    /// Reports removed assets that are in the library again (restored from
+    /// "Recently Deleted"), with their companions and historical edits. The
+    /// core queues a restore for the server only where a delete sent with
+    /// `everywhere` or `review` hid the item. An asset stays listed until all
+    /// of its IDs are recorded, and is then forgotten.
+    func recordRestorations(
+        statuses: [String: String]?,
+        present: ([String]) -> [String] = PhotoKitObserver.presentAssetIDs,
+        engine: DeleteSyncEngine = BranchDamCoreBridge.shared,
+        pending: PendingServerTrashStore = .shared,
+        serverDeletes: ServerRemovalDeletes = .shared
+    ) {
+        let removed = cursor.removedAssetIDs
+        // Without the statuses the historical edit IDs are unknown.
+        guard !removed.isEmpty, let statuses else { return }
+        let restored = present(removed)
+        // Back on the phone: there is nothing left to ask about.
+        pending.remove(assetIDs: restored)
+        serverDeletes.remove(restored)
+        for id in restored {
+            let versionPrefix = AssetResourcePlan.editVersionPrefix(assetID: id)
+            let ids = [
+                id,
+                AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id),
+                AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: id),
+                AppleCameraRollImportNotifier.editLocalID(stillLocalID: id)
+            ] + statuses.keys.filter { $0.hasPrefix(versionPrefix) }.sorted()
+            let answers = ids.map { engine.enqueueRestoreEvent(localID: $0) }
+            if answers.allSatisfy({ $0 != nil }) {
+                cursor.forgetRemovedAssets([id])
+            }
+        }
+    }
+
+    /// Which of [ids] the library shows. Assets in "Recently Deleted" are
+    /// not fetched.
+    static func presentAssetIDs(_ ids: [String]) -> [String] {
+        let fetch = PHAsset.fetchAssets(
+            withLocalIdentifiers: ids, options: PhotoKitAssetFetch.options(for: .lookupOrTracking)
+        )
+        var present = [String]()
+        fetch.enumerateObjects { asset, _, _ in present.append(asset.localIdentifier) }
+        return present
+    }
+
+    private func removalGroups(
+        _ localIdentifiers: [String],
+        statuses: [String: String]?,
+        single: (String) -> String?
+    ) -> [(assetID: String, localIDs: [String])] {
         let versionIDs = (statuses ?? [:]).keys.filter { id in
             AssetResourcePlan.parentAssetID(of: id) != id && id.contains(AssetResourcePlan.editSuffix + "/")
         }
-        return localIdentifiers.flatMap { id -> [String] in
+        return localIdentifiers.compactMap { id in
             // Reclaim marks the primary before removing the asset. This
             // also protects historical edits no longer present on device.
             guard CameraRollIntake.uploadStatus(
-                localID: id, bulk: statuses, single: notifier.uploadStatus(localID:)
-            ) != "OFFLOADED" else { return [] }
+                localID: id, bulk: statuses, single: single
+            ) != "OFFLOADED" else { return nil }
             let companionIDs = [
                 AppleCameraRollImportNotifier.pairedVideoLocalID(stillLocalID: id),
                 AppleCameraRollImportNotifier.alternatePhotoLocalID(stillLocalID: id),
                 AppleCameraRollImportNotifier.editLocalID(stillLocalID: id)
             ].filter {
-                let status = CameraRollIntake.uploadStatus(
-                    localID: $0, bulk: statuses, single: notifier.uploadStatus(localID:)
-                )
+                let status = CameraRollIntake.uploadStatus(localID: $0, bulk: statuses, single: single)
                 return status != "NOT_ENQUEUED" && status != "OFFLOADED"
             }
             let versions = versionIDs.filter {
                 $0.hasPrefix(AssetResourcePlan.editVersionPrefix(assetID: id)) && statuses?[$0] != "OFFLOADED"
             }
-            return [id] + companionIDs + versions
+            return (id, [id] + companionIDs + versions)
         }
     }
 
-    private static var libraryReadable: Bool {
+    static var libraryReadable: Bool {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         return status == .authorized || status == .limited
     }
@@ -618,6 +779,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
 
     // MARK: - Resource Staging Helpers
 
+    static let stagedMediaDirectoryName = "staged_media"
+
     public static func stagedMediaDirectory(customDir: URL? = nil) -> URL {
         if let customDir = customDir { return customDir }
         let dir: URL
@@ -628,7 +791,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
                 appropriateFor: nil,
                 create: true
             )
-            dir = base.appendingPathComponent("staged_media", isDirectory: true)
+            dir = base.appendingPathComponent(stagedMediaDirectoryName, isDirectory: true)
         } catch {
             NSLog("PhotoKitObserver: failed to resolve Application Support directory, falling back to legacy Caches path: %@", String(describing: error))
             dir = legacyStagedMediaDirectory()
@@ -649,7 +812,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
 
     public static func legacyStagedMediaDirectory() -> URL {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        return caches.appendingPathComponent("staged_media", isDirectory: true)
+        return caches.appendingPathComponent(stagedMediaDirectoryName, isDirectory: true)
     }
 
     /**
@@ -701,6 +864,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         }
 
         let now = Date()
+        let staged = StagedCopyStatuses(activeStatuses)
 
         for file in files {
             if file.pathExtension == "part" {
@@ -710,7 +874,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
                       now.timeIntervalSince(creationDate) > maxAgeSeconds {
                 // Core maps upload_queue.LocalPath as well as localID/filename/blake3;
                 // suppress deletion if tracked as PENDING, IN_PROGRESS, or FAILED.
-                let status = activeStatuses[file.path] ?? "NOT_ENQUEUED"
+                let status = staged[file.path] ?? "NOT_ENQUEUED"
                 if status == "COMPLETED" || status == "OFFLOADED" || status == "NOT_ENQUEUED" {
                     try? fm.removeItem(at: file)
                 }
@@ -720,7 +884,8 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
 
     /**
      * Deletes the staged camera-roll copies in [directory] whose upload row
-     * (matched by full path) is COMPLETED or OFFLOADED, and nothing else.
+     * (matched by staging-relative path) is COMPLETED or OFFLOADED, and
+     * nothing else.
      * Runs after every sync batch, so a large backfill does not keep a second
      * copy of the library. An unreadable status map deletes nothing.
      * Returns the number of files removed.
@@ -731,9 +896,10 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         statuses: [String: String]?
     ) -> Int {
         guard let statuses else { return 0 }
+        let staged = StagedCopyStatuses(statuses)
         var removed = 0
         for path in stagedCopyPaths(in: directory) {
-            let status = statuses[path]
+            let status = staged[path]
             guard status == "COMPLETED" || status == "OFFLOADED" else { continue }
             if (try? FileManager.default.removeItem(atPath: path)) != nil {
                 removed += 1
@@ -751,7 +917,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
             .map { directory.appendingPathComponent($0).path }
     }
 
-    enum ResourceCopy {
+    enum ResourceCopy: Sendable {
         case staged(String)
         case cloudOnly
         case failed
@@ -761,18 +927,12 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
     /// filename cache. Existing queue rows may still own earlier copies.
     static func stageFreshResource(_ resource: PHAssetResource, allowNetwork: Bool) -> ResourceCopy {
         let done = DispatchSemaphore(value: 0)
-        let lock = NSLock()
-        var copy: ResourceCopy?
-        var expired = false
+        let pending = PendingResourceCopy()
         copyResourceAtomically(
             resource: resource, filename: "\(UUID().uuidString)_\(resource.originalFilename)",
             directory: stagedMediaDirectory(), allowNetwork: allowNetwork
         ) { result in
-            let accepted = lock.withLock {
-                guard !expired else { return false }
-                copy = result
-                return true
-            }
+            let accepted = pending.accept(result)
             // PhotoKit may finish after the caller has moved on. This
             // unique staged file was never handed to the queue.
             if !accepted, case .staged(let path) = result {
@@ -786,10 +946,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         if done.wait(timeout: .now() + .seconds(timeoutSeconds)) == .timedOut {
             NSLog("PhotoKitObserver: timed out staging an asset resource")
         }
-        return lock.withLock {
-            expired = true
-            return copy ?? .failed
-        }
+        return pending.expire() ?? .failed
     }
 
     /**
@@ -801,7 +958,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
         resource: PHAssetResource,
         filename: String,
         directory: URL = stagedMediaDirectory(),
-        completion: @escaping (String?) -> Void
+        completion: @escaping @Sendable (String?) -> Void
     ) {
         copyResourceAtomically(resource: resource, filename: filename, directory: directory, allowNetwork: true) {
             if case .staged(let path) = $0 {
@@ -814,7 +971,7 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
 
     private static func copyResourceAtomically(
         resource: PHAssetResource, filename: String, directory: URL, allowNetwork: Bool,
-        completion: @escaping (ResourceCopy) -> Void
+        completion: @escaping @Sendable (ResourceCopy) -> Void
     ) {
         let targetURL = directory.appendingPathComponent(filename)
         if FileManager.default.fileExists(atPath: targetURL.path),
@@ -857,6 +1014,73 @@ public class PhotoKitObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecke
                 try? FileManager.default.removeItem(at: partURL)
                 completion(.failed)
             }
+        }
+    }
+}
+
+/// Hands a staged copy from PhotoKit's completion to the waiting caller, and
+/// refuses one that arrives after the caller gave up. Unchecked: every access
+/// holds the lock.
+private final class PendingResourceCopy: @unchecked Sendable {
+    private let lock = NSLock()
+    private var copy: PhotoKitObserver.ResourceCopy?
+    private var expired = false
+
+    func accept(_ result: PhotoKitObserver.ResourceCopy) -> Bool {
+        lock.withLock {
+            guard !expired else { return false }
+            copy = result
+            return true
+        }
+    }
+
+    func expire() -> PhotoKitObserver.ResourceCopy? {
+        lock.withLock {
+            expired = true
+            return copy
+        }
+    }
+}
+
+/// The upload status of a staged camera-roll copy. An upload row stores an
+/// absolute path, and the app container part of it changes across app
+/// updates, so a copy is also matched by its path below `staged_media`.
+struct StagedCopyStatuses {
+    private let statuses: [String: String]
+    private var byKey: [String: String] = [:]
+
+    init(_ statuses: [String: String]) {
+        self.statuses = statuses
+        for (path, status) in statuses {
+            guard let key = Self.key(path) else { continue }
+            byKey[key] = Self.moreProtective(status, byKey[key])
+        }
+    }
+
+    /// The status of the copy at `path`, or nil when no row names it. Where
+    /// several rows do, the one that still needs the bytes wins.
+    subscript(path: String) -> String? {
+        let relative = Self.key(path).flatMap { byKey[$0] }
+        guard let exact = statuses[path] else { return relative }
+        return Self.moreProtective(exact, relative)
+    }
+
+    private static func key(_ path: String) -> String? {
+        AppleOtgStaging.stagingKey(path, directoryName: PhotoKitObserver.stagedMediaDirectoryName)
+    }
+
+    private static func moreProtective(_ status: String, _ other: String?) -> String {
+        guard let other else { return status }
+        return rank(other) > rank(status) ? other : status
+    }
+
+    private static func rank(_ status: String) -> Int {
+        switch status {
+        case "COMPLETED": return 0
+        case "OFFLOADED": return 1
+        case "NOT_ENQUEUED": return 2
+        case "FAILED": return 3
+        default: return 4
         }
     }
 }

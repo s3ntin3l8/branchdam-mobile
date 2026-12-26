@@ -48,6 +48,24 @@ class OtgMediaCandidateTest {
     }
 
     @Test
+    fun testServerMediaTypesAreSupported() {
+        listOf("srw", "nrw", "3fr", "gif", "bmp").forEach {
+            assertTrue(it, OtgMediaCandidate.isSupportedMedia("file.$it"))
+        }
+        listOf("mts", "m2ts", "mxf", "crm", "braw", "r3d", "ari", "webm", "wmv", "ts", "3gp", "flv", "mpg", "mpeg", "lrf")
+            .forEach { assertTrue(it, OtgMediaCandidate.isVideoExtension("CLIP.${it.uppercase()}")) }
+        assertFalse(OtgMediaCandidate.isSupportedMedia("sound.wav"))
+    }
+
+    @Test
+    fun testHousekeepingFiles() {
+        listOf("thm", "lrv", "ctg", "bdm", "cpi", "mpl", "dat", "idx").forEach {
+            assertTrue(it, OtgMediaCandidate.isHousekeepingFile("FILE.${it.uppercase()}"))
+        }
+        assertFalse(OtgMediaCandidate.isHousekeepingFile("notes.xyz"))
+    }
+
+    @Test
     fun testByteFormatting() {
         assertEquals("0 B", OtgMediaCandidate.formatBytes(0))
         assertEquals("500 B", OtgMediaCandidate.formatBytes(500))

@@ -1,4 +1,6 @@
+import Combine
 import SwiftUI
+import UserNotifications
 
 extension Notification.Name {
     static let branchdamSwitchToSettings = Notification.Name("com.branchdam.mobile.switchToSettings")
@@ -21,24 +23,142 @@ final class SyncStatusViewModel: ObservableObject {
     @Published var connectionDiagnosticError: String? = nil
     @Published var isTestingConnection = false
     @Published var needsRepair = false
+    @Published var accountDisabled = false
     @Published var serverStorage = ServerSpaceStatus.unknown
+    /// The server's minimum app version while this app is older, else "".
+    @Published var requiredClientVersion = ""
+    /// Edits `PhotoKitObserver` could not record yet and will retry.
+    @Published var retryingEditCount = 0
+    /// Assets awaiting an import decision; none while auto-import is on.
+    @Published var pendingImports: [PendingImportItem] = []
+    /// Asked for by the user, not copied yet.
+    @Published var waitingImportCount = 0
+    @Published var isApplyingImportAction = false
+    /// Notifications are denied and auto-import is off, so new photos are
+    /// not announced.
+    @Published var showsNotificationsDeniedHint = false
 
     private static let lastSyncTimeKey = BranchDamKeys.lastSyncTime.rawValue
     private let defaults: UserDefaults
+    private let readRequiredClientVersion: () async -> String
+    private let countFailedUploads: @Sendable () async -> Int64?
     private var pollingTask: Task<Void, Never>? = nil
     private var isCancelled = false
+    private var handshakeObserver: AnyCancellable? = nil
+    private let importer: AppleCameraRollImportNotifier
+    private let notificationsDenied: @Sendable () async -> Bool
+    /// Serial, so an older read never lands after a newer one.
+    private let pendingImportsQueue = DispatchQueue(label: "com.branchdam.mobile.pendingImports", qos: .userInitiated)
 
-    init(defaults: UserDefaults = .standard) {
+    init(
+        defaults: UserDefaults = .standard,
+        notificationCenter: NotificationCenter = .default,
+        readRequiredClientVersion: @escaping () async -> String = {
+            await BranchDamCoreBridge.shared.requiredClientVersionAsync()
+        },
+        countFailedUploads: @escaping @Sendable () async -> Int64? = {
+            await BranchDamCoreBridge.shared.countFailedUploadsAsync()
+        },
+        importer: AppleCameraRollImportNotifier = .shared,
+        // A closure, not the method reference: Xcode 16.4 rejects the
+        // reference as non-Sendable.
+        notificationsDenied: @escaping @Sendable () async -> Bool = {
+            await SyncStatusViewModel.systemNotificationsDenied()
+        }
+    ) {
         self.defaults = defaults
+        self.readRequiredClientVersion = readRequiredClientVersion
+        self.countFailedUploads = countFailedUploads
+        self.importer = importer
+        self.notificationsDenied = notificationsDenied
+        // Handshakes also happen in syncs this screen did not start (card
+        // import, background task), and `onAppear` does not fire again when
+        // the app returns to the foreground.
+        handshakeObserver = notificationCenter.publisher(for: .branchdamSyncBatchFinished)
+            .merge(with: notificationCenter.publisher(for: UIApplication.willEnterForegroundNotification))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                Task { @MainActor in await self?.reloadRequiredClientVersion() }
+            }
         refresh()
+    }
+
+    /// The reader answers "" while the engine is closed.
+    private func reloadRequiredClientVersion() async {
+        requiredClientVersion = await readRequiredClientVersion()
+    }
+
+    nonisolated static func systemNotificationsDenied() async -> Bool {
+        await withCheckedContinuation { continuation in
+            UNUserNotificationCenter.current().getNotificationSettings { settings in
+                continuation.resume(returning: settings.authorizationStatus == .denied)
+            }
+        }
+    }
+
+    private var autoImportEnabled: Bool {
+        defaults.bool(forKey: BranchDamKeys.autoImportCameraRoll.rawValue)
+    }
+
+    func refreshPendingImports() {
+        Task { await reloadPendingImports() }
+    }
+
+    /// Reads the assets awaiting a decision and whether the user can be
+    /// told about new ones.
+    func reloadPendingImports() async {
+        let denied = await notificationsDenied()
+        showsNotificationsDeniedHint = denied && !autoImportEnabled
+        let rows: [PendingImportItem]? = await withCheckedContinuation { continuation in
+            pendingImportsQueue.async { [importer] in
+                continuation.resume(returning: importer.listPendingAssets())
+            }
+        }
+        waitingImportCount = await withCheckedContinuation { continuation in
+            pendingImportsQueue.async { [importer] in
+                continuation.resume(returning: importer.waitingImportCount())
+            }
+        }
+        if autoImportEnabled {
+            pendingImports = []
+        } else if let rows {
+            // Unreadable is not "nothing pending": keep what is shown.
+            pendingImports = rows
+        }
+    }
+
+    /// Imports or skips the assets on screen when the user tapped, and no
+    /// others.
+    func applyImportAction(_ action: AppleCameraRollImportNotifier.Action) async {
+        let shown = Set(pendingImports.map(\.localId))
+        guard !shown.isEmpty, !isApplyingImportAction else { return }
+        isApplyingImportAction = true
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            importer.handleAction(action, shownIDs: shown) { _ in
+                continuation.resume()
+            }
+        }
+        await reloadPendingImports()
+        isApplyingImportAction = false
+        await reloadQueueMetrics()
     }
 
     func refresh() {
         isEngineReady = BranchDamCoreBridge.shared.isInitialized
+        reloadLastSyncTime()
+        retryingEditCount = CameraRollCursorStore(defaults: defaults).updateRetryCount
+        accountDisabled = defaults.double(forKey: BranchDamKeys.syncAccountDisabledAt.rawValue) > 0
+        // Re-pairing can't help a disabled account.
+        needsRepair = !accountDisabled && defaults.double(forKey: BranchDamKeys.syncAuthFailedAt.rawValue) > 0
+        refreshQueueMetrics()
+        refreshPendingImports()
+    }
+
+    /// Reads the time `BackgroundSyncManager` recorded for the last
+    /// successful sync.
+    private func reloadLastSyncTime() {
         let ts = defaults.double(forKey: Self.lastSyncTimeKey)
         lastSyncTime = ts > 0 ? Date(timeIntervalSince1970: ts) : nil
-        needsRepair = defaults.double(forKey: BranchDamKeys.syncAuthFailedAt.rawValue) > 0
-        refreshQueueMetrics()
     }
 
     /// Refreshes the queue counters without blocking the main actor.
@@ -54,13 +174,15 @@ final class SyncStatusViewModel: ObservableObject {
             pendingCount = 0
             failedCount = 0
             serverStorage = .unknown
+            requiredClientVersion = ""
             return
         }
+        await reloadRequiredClientVersion()
         serverStorage = await BranchDamCoreBridge.shared.serverStorageAsync()
         let pending = await BranchDamCoreBridge.shared.countPendingUploadsAsync() ?? 0
-        let statuses = await BranchDamCoreBridge.shared.getAllMediaStatusesAsync()
+        let failed = await countFailedUploads() ?? 0
         pendingCount = pending
-        failedCount = Int64(statuses.values.filter { $0 == "FAILED" }.count)
+        failedCount = failed
     }
 
     func triggerSync() {
@@ -90,10 +212,10 @@ final class SyncStatusViewModel: ObservableObject {
             Task { @MainActor in
                 guard !self.isCancelled else { return }
                 self.stopProgressPolling()
-                let now = Date()
-                self.defaults.set(now.timeIntervalSince1970, forKey: Self.lastSyncTimeKey)
-                self.lastSyncTime = now
-                self.needsRepair = self.defaults.double(forKey: BranchDamKeys.syncAuthFailedAt.rawValue) > 0
+                self.reloadLastSyncTime()
+                self.accountDisabled = self.defaults.double(forKey: BranchDamKeys.syncAccountDisabledAt.rawValue) > 0
+                self.needsRepair = !self.accountDisabled
+                    && self.defaults.double(forKey: BranchDamKeys.syncAuthFailedAt.rawValue) > 0
                 self.isSyncing = false
                 self.activeProgress = nil
 
@@ -101,7 +223,7 @@ final class SyncStatusViewModel: ObservableObject {
                 guard !self.isCancelled, !self.isSyncing else { return }
                 if success {
                     self.syncResultMessage = String(localized: "Sync completed")
-                } else if self.needsRepair {
+                } else if self.needsRepair || self.accountDisabled {
                     self.syncResultMessage = nil
                 } else if self.pendingCount > 0 {
                     self.syncResultMessage = String(localized: "Sync attempt failed (check connection or server)")
@@ -146,6 +268,9 @@ final class SyncStatusViewModel: ObservableObject {
             let testedServerUrl = BranchDamCoreBridge.shared.configuredBaseURL
             let err = await BranchDamCoreBridge.shared.testConnectionDetailedAsync()
             connectionDiagnosticError = err
+            applyConnectionDiagnostic(err)
+            // The check is a handshake, which is where the core learns it.
+            await reloadRequiredClientVersion()
             // The probe runs later on the bridge's queue, so a re-open can
             // still land between this read and the handshake: confirm only
             // while the engine is still on the URL that was captured.
@@ -160,6 +285,23 @@ final class SyncStatusViewModel: ObservableObject {
         }
     }
 
+    /// A check the server answered with ACCOUNT_DISABLED shows the banner;
+    /// one it accepted clears it. Other errors say nothing about the account.
+    func applyConnectionDiagnostic(_ error: String?) {
+        guard let error else {
+            defaults.removeObject(forKey: BranchDamKeys.syncAccountDisabledAt.rawValue)
+            accountDisabled = false
+            return
+        }
+        if coreErrorCode(error) == CoreErrorCodes.accountDisabled {
+            // Persisted as a sync records it, so it survives `refresh()`.
+            defaults.set(Date().timeIntervalSince1970, forKey: BranchDamKeys.syncAccountDisabledAt.rawValue)
+            defaults.removeObject(forKey: BranchDamKeys.syncAuthFailedAt.rawValue)
+            accountDisabled = true
+            needsRepair = false
+        }
+    }
+
     /// "Server: 1.2 TB free", or nil while the server's free space is
     /// unknown (an older server, or no handshake yet).
     nonisolated static func serverFreeSpaceLabel(_ storage: ServerSpaceStatus) -> String? {
@@ -171,6 +313,12 @@ final class SyncStatusViewModel: ObservableObject {
     /// Whether the "Server storage full: uploads paused" banner shows.
     nonisolated static func showsServerFullBanner(_ storage: ServerSpaceStatus) -> Bool {
         storage.paused
+    }
+
+    /// The "Update required" banner's text, or nil when no banner shows.
+    nonisolated static func updateRequiredMessage(_ requiredVersion: String) -> String? {
+        guard !requiredVersion.isEmpty else { return nil }
+        return String(localized: "Update required: server needs v\(requiredVersion)")
     }
 
     /// "Item N of M" for the active upload. The engine's itemIndex is
@@ -246,6 +394,35 @@ public struct SyncStatusView: View {
                         )
                     }
 
+                    if viewModel.accountDisabled {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("Account disabled", systemImage: "person.crop.circle.badge.xmark")
+                                .font(.headline)
+                                .foregroundColor(.red)
+                            Text("Ask your branchDAM admin to re-enable it. Re-pairing will not help; syncing resumes once the account is enabled.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(.secondarySystemBackground))
+                        .cornerRadius(12)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("accountDisabledBanner")
+                    }
+
+                    // A notice only: the server keeps serving an older app.
+                    if let updateMessage = SyncStatusViewModel.updateRequiredMessage(viewModel.requiredClientVersion) {
+                        Label(updateMessage, systemImage: "arrow.down.app.fill")
+                            .font(.headline)
+                            .foregroundColor(.orange)
+                            .padding()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color(.secondarySystemBackground))
+                            .cornerRadius(12)
+                            .accessibilityIdentifier("updateRequiredBanner")
+                    }
+
                     if viewModel.needsRepair {
                         PairingPromptCard(
                             title: "Re-pair this device",
@@ -270,6 +447,19 @@ public struct SyncStatusView: View {
                         .cornerRadius(12)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("serverStorageFullBanner")
+                    }
+
+                    if viewModel.waitingImportCount > 0 {
+                        Label("\(viewModel.waitingImportCount) waiting to be copied: needs Wi-Fi or free space, or for uploads to finish", systemImage: "clock")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
+                    if !viewModel.pendingImports.isEmpty {
+                        pendingImportsCard
+                    }
+
+                    if viewModel.showsNotificationsDeniedHint {
+                        notificationsDeniedHint
                     }
 
                     // Engine / Connection Status Card
@@ -352,6 +542,20 @@ public struct SyncStatusView: View {
                             Spacer()
                             Text(lastSyncLabel)
                                 .font(.subheadline)
+                        }
+
+                        if viewModel.retryingEditCount > 0 {
+                            Divider()
+                            VStack(alignment: .leading, spacing: 4) {
+                                Label("\(viewModel.retryingEditCount) edited items not backed up yet", systemImage: "exclamationmark.arrow.circlepath")
+                                    .font(.caption.bold())
+                                    .foregroundColor(.orange)
+                                Text("The app tries again on its own. Check the free space on this device and the connection to iCloud.")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("editRetryNotice")
                         }
 
                         if viewModel.failedCount > 0 {
@@ -468,7 +672,60 @@ public struct SyncStatusView: View {
             .onAppear {
                 viewModel.refresh()
             }
+            // Back from system settings, or from the background.
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                viewModel.refreshPendingImports()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .branchdamPendingImportsChanged)) { _ in
+                viewModel.refreshPendingImports()
+            }
         }
+    }
+
+    private var pendingImportsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("\(viewModel.pendingImports.count) photos and videos are waiting to be imported", systemImage: "photo.badge.plus")
+                .font(.headline)
+            HStack(spacing: 12) {
+                Button("Import") {
+                    Task { await viewModel.applyImportAction(.importNow) }
+                }
+                .buttonStyle(.borderedProminent)
+                Button("Skip", role: .destructive) {
+                    Task { await viewModel.applyImportAction(.skip) }
+                }
+                .buttonStyle(.bordered)
+                if viewModel.isApplyingImportAction {
+                    ProgressView()
+                }
+            }
+            .disabled(viewModel.isApplyingImportAction)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemBackground))
+        .cornerRadius(12)
+        .accessibilityIdentifier("pendingImportsCard")
+    }
+
+    private var notificationsDeniedHint: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Notifications are off", systemImage: "bell.slash.fill")
+                .font(.headline)
+            Text("You won't be told about new photos. Photos waiting for your decision are listed on this screen.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            Button("Open Settings") {
+                guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return }
+                UIApplication.shared.open(url)
+            }
+            .font(.caption.bold())
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemBackground))
+        .cornerRadius(12)
+        .accessibilityIdentifier("notificationsDeniedHint")
     }
 
     private var lastSyncLabel: String {

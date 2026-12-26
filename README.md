@@ -36,27 +36,28 @@ Native mobile companion application for [branchDAM](https://github.com/s3ntin3l8
    ```
    https://github.com/s3ntin3l8/branchdam-mobile
    ```
-4. (Optional) Under Filter Regular Expression, enter `branchdam-mobile\.apk`.
+4. (Optional) Under Filter Regular Expression, enter `branchdam-mobile-.*\.apk$`.
 5. Tap **Add**. Obtainium will automatically download the latest release `.apk` and notify you when new releases are published.
 
 #### Method B: Direct Standalone APK Download
 1. Navigate to the [Releases page](https://github.com/s3ntin3l8/branchdam-mobile/releases).
-2. Download the latest `branchdam-mobile.apk` asset.
+2. Download the latest `branchdam-mobile-X.Y.Z.apk` asset (`X.Y.Z` is the release version; releases
+   up to 0.7.25 may name it `branchdam-mobile-branchdam-mobile-vX.Y.Z.apk`).
 3. (Optional but recommended) Verify the download's provenance. Every release asset is signed with a
    [Sigstore](https://docs.sigstore.dev/) keyless certificate, and the `.sig` / `.cert` sidecars are
-   published next to it:
+   published next to it. Replace `X.Y.Z` with the version you downloaded:
    ```bash
-   cosign verify-blob branchdam-mobile.apk \
-     --signature branchdam-mobile.apk.sig \
-     --certificate branchdam-mobile.apk.cert \
+   cosign verify-blob branchdam-mobile-X.Y.Z.apk \
+     --signature branchdam-mobile-X.Y.Z.apk.sig \
+     --certificate branchdam-mobile-X.Y.Z.apk.cert \
      --certificate-identity-regexp '^https://github\.com/s3ntin3l8/branchdam-mobile/\.github/workflows/release(-please)?\.yml@' \
      --certificate-oidc-issuer 'https://token.actions.githubusercontent.com'
    ```
    The certificate identity must be this repository's release workflow (`release-please.yml`; releases
    cut before the rename were signed by `release.yml`, hence the `(-please)?` — keep it) and the issuer must be
    GitHub's OIDC issuer — that is what proves the artifact came from a release run of this
-   repository and not from somewhere that merely copied a file. The `.sha256` sidecar next to the
-   APK covers the checksum; the `.sig`/`.cert` sidecars cover who built it.
+   repository and not from somewhere that merely copied a file. The release's
+   `branchdam-mobile-X.Y.Z.sha256` file covers the checksum; the `.sig`/`.cert` sidecars cover who built it.
 4. Open the downloaded APK on your device.
 5. When prompted by Android, enable **Install unknown apps** for your browser or file manager, then tap **Install**.
 
@@ -232,7 +233,7 @@ behind.
   - `X-Capture-Timestamp`: Capture time in Unix epoch seconds.
   - `X-API-Key`: Companion authentication credential (single header; `Authorization` is reserved for future short-lived bearer tokens and is not sent today — T2-6).
 - **Lineage & Delete Events (`POST /api/v1/agent/events`)**:
-  Shells queue events by the same local ID the media was enqueued for upload under (Android: the MediaStore content URI; iOS: the bare PHAsset `localIdentifier`). At sync time the core resolves local IDs to server node UUIDs and sends the server's own schema: `EVENT_EDGE_ATTACHED` as `{sourceNodeUuid (parent), targetNodeUuid (child), relationshipType, confidence, tier: 1, resolver}` once both items are uploaded (waiting edges expire after 30 days), and `EVENT_NODE_DELETED` as `{nodeUuid}`. Edges below confidence 0.50, unknown relationship types, and deletes for never-uploaded or reclaimed media are never sent. A 4xx answer other than 401/403/408/429 fails that event permanently; transport errors and 5xx are retried.
+  Shells queue events by the same local ID the media was enqueued for upload under (Android: the MediaStore content URI; iOS: the bare PHAsset `localIdentifier`). At sync time the core resolves local IDs to server node UUIDs and sends the server's own schema: `EVENT_EDGE_ATTACHED` as `{sourceNodeUuid (parent), targetNodeUuid (child), relationshipType, confidence, tier: 1, resolver}` once both items are uploaded (waiting edges expire after 30 days), `EVENT_NODE_DELETED` as `{nodeUuid}`, and `EVENT_NODE_RESTORED` as `{nodeUuid}` when an item comes back after a sent `everywhere`/`review` delete. Edges below confidence 0.50, unknown relationship types, and deletes for never-uploaded or reclaimed media are never sent. A 4xx answer other than 401/403/408/429 fails that event permanently; transport errors and 5xx are retried.
 - **Safe Space Deletion Model**:
   Assets are only marked eligible for local deletion after `POST /api/v1/agent/node-status` reports the node as found, BLAKE3-verified, on `TIER3_MASTER_ARCHIVE`, live (`lifecycleState` `ACTIVE` or `HIDDEN`), and returns a hash equal (case-insensitively) to the BLAKE3 the app recorded for the item. The app compares `ingestFullHash` when non-blank and falls back to `fullHash` otherwise. A trashed, missing or archived master never authorises a reclaim. Reclaim also keeps the file when the selected server hash is missing (`no-server-hash`), the local hash is missing (`no-local-hash`), or the hashes differ (`hash-mismatch`). node-status returns `fullHash` only from branchDAM #538 on, so with an older paired server every node answers `no-server-hash` and reclaim keeps every file (it fails closed). Last, the recorded hash speaks only for the bytes the item had at enqueue, so the reclaim itself re-verifies the local item immediately before the delete (#229, mirroring branchdam-agent's prune): the shell reads the item's current size and modification time (Android: MediaStore `SIZE` / `DATE_MODIFIED`; iOS: `PHAsset.modificationDate`, or `creationDate` when that is nil as it often is for never-edited originals (#232), PhotoKit has no public size) and the core keeps the file (`local-changed`) unless they equal the baseline recorded with the BLAKE3 at enqueue (`local_media_state.size_bytes` / `modified_unix`). An item with no baseline -- recorded before this check existed, or not a media-store item -- is kept too (`no-local-baseline`) until it is imported again. The Safe Space scan does not see the current state, so an item it lists can still be kept by the reclaim. Node-status lookups are sent in batches of at most 400 UUIDs (the server's per-request limit). A reclaim deletes only the phone copy and never emits a delete event for it.
 
