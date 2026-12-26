@@ -453,7 +453,8 @@ public final class CameraRollBackfill: @unchecked Sendable {
             return .stop
         }
         // Copies no upload row knows about are not awaiting upload.
-        let unreferenced = Set(PhotoKitObserver.stagedCopyPaths(in: budget.stagingDirectory).filter { statuses[$0] == nil })
+        let staged = StagedCopyStatuses(statuses)
+        let unreferenced = Set(PhotoKitObserver.stagedCopyPaths(in: budget.stagingDirectory).filter { staged[$0] == nil })
 
         var imported: [DiscoveredAsset] = []
         var step = Step.next
@@ -606,8 +607,9 @@ public final class CameraRollBackfill: @unchecked Sendable {
 
     private func onlyFailedUploads(excluding unreferenced: Set<String>) -> Bool {
         guard let statuses = engine.allMediaStatuses() else { return false }
+        let staged = StagedCopyStatuses(statuses)
         return PhotoKitObserver.stagedCopyPaths(in: budget.stagingDirectory)
             .filter { !unreferenced.contains($0) }
-            .allSatisfy { statuses[$0] == "FAILED" }
+            .allSatisfy { staged[$0] == "FAILED" }
     }
 }

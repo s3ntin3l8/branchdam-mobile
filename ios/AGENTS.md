@@ -94,7 +94,10 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
   `URLSession` background uploader.
 - **Staged media** lives in `Application Support/staged_media` (`PhotoKitObserver.stagedMediaDirectory`) with
   `isExcludedFromBackup = true` (#309); `PhotoKitObserver.pruneStagedMediaDirectories` also sweeps the legacy
-  `Caches/staged_media` directory and removes it once empty.
+  `Caches/staged_media` directory and removes it once empty. Upload rows store absolute paths and the app container
+  moves across app updates, so `BranchDamCoreBridge.initialize` calls `BindingRerootStagedPaths` before the engine
+  counts as open, and the cleanups and import budget look copies up through `StagedCopyStatuses` (path below
+  `staged_media`), never by full path alone.
 - **Camera-roll backfill** ("Back up everything", `Ingest/CameraRollBackfill.swift`, job state in
   `BranchDamKeys.backfill*`) imports the library oldest first through `AppleCameraRollImportNotifier` and only reads
   PhotoKit. Before copying it checks the mobile-data setting and `BackfillLimits` through `ImportBudget` (staged copies

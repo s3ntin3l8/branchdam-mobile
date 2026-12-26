@@ -373,6 +373,115 @@ final class PhotoKitObserverTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: completedFile.path))
     }
 
+    /// The status map as it reads after a container move: rows still name
+    /// the old container.
+    private func oldContainerPath(_ name: String) -> String {
+        "/var/mobile/Containers/Data/Application/OLD-UUID/Library/Application Support/staged_media/\(name)"
+    }
+
+    private func makeStagedDirectory(_ names: [String]) throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let dir = root.appendingPathComponent("staged_media", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        for name in names {
+            try Data(name.utf8).write(to: dir.appendingPathComponent(name))
+        }
+        return dir
+    }
+
+    private func remaining(in directory: URL) throws -> Set<String> {
+        Set(try FileManager.default.contentsOfDirectory(atPath: directory.path))
+    }
+
+    func testPruneKeepsPendingCopiesKeyedByAnOldContainerPath() throws {
+        let dir = try makeStagedDirectory(["pending.mov", "sending.mov", "failed.mov", "done.mov"])
+        let statuses = [
+            oldContainerPath("pending.mov"): "PENDING",
+            oldContainerPath("sending.mov"): "IN_PROGRESS",
+            oldContainerPath("failed.mov"): "FAILED",
+            oldContainerPath("done.mov"): "COMPLETED"
+        ]
+
+        PhotoKitObserver.pruneStagedMediaDirectory(directory: dir, maxAgeSeconds: -1, statusMap: statuses)
+
+        XCTAssertEqual(try remaining(in: dir), ["pending.mov", "sending.mov", "failed.mov"])
+    }
+
+    func testSweepDeletesUploadedCopiesKeyedByAnOldContainerPath() throws {
+        let dir = try makeStagedDirectory(["pending.mov", "done.mov"])
+        let statuses = [
+            oldContainerPath("pending.mov"): "PENDING",
+            oldContainerPath("done.mov"): "COMPLETED"
+        ]
+
+        XCTAssertEqual(PhotoKitObserver.sweepUploadedCopies(directory: dir, statuses: statuses), 1)
+
+        XCTAssertEqual(try remaining(in: dir), ["pending.mov"])
+    }
+
+    func testAPendingRowWinsOverAnUploadedRowForTheSameCopy() throws {
+        let dir = try makeStagedDirectory(["a.mov", "b.mov"])
+        let statuses = [
+            dir.appendingPathComponent("a.mov").path: "COMPLETED",
+            oldContainerPath("a.mov"): "PENDING",
+            dir.appendingPathComponent("b.mov").path: "PENDING",
+            oldContainerPath("b.mov"): "COMPLETED"
+        ]
+
+        XCTAssertEqual(PhotoKitObserver.sweepUploadedCopies(directory: dir, statuses: statuses), 0)
+        PhotoKitObserver.pruneStagedMediaDirectory(directory: dir, maxAgeSeconds: -1, statusMap: statuses)
+
+        XCTAssertEqual(try remaining(in: dir), ["a.mov", "b.mov"])
+    }
+
+    /// Opening the engine relocates queued rows before it counts as open,
+    /// and so before any prune or sweep can read their statuses.
+    func testOpeningTheEngineRelocatesQueuedCopiesBeforeAPrune() throws {
+        try XCTSkipUnless(BranchDamCoreBridge.isNativeCoreLinked, "needs the native core")
+        let fm = FileManager.default
+        let dbPath = fm.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).db").path
+        let old = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let camera = "relocate-\(UUID().uuidString).jpg"
+        let card = "\(UUID().uuidString)/relocate.jpg"
+        let oldCamera = old.appendingPathComponent("staged_media/\(camera)")
+        let oldCard = old.appendingPathComponent("otg_staging/\(card)")
+        let newCamera = PhotoKitObserver.stagedMediaDirectory().appendingPathComponent(camera)
+        let newCard = AppleOtgStaging.defaultRoot().appendingPathComponent(card)
+        let open = {
+            BranchDamCoreBridge.shared.initialize(
+                dbPath: dbPath, baseURL: "http://localhost:8080", devCleartextHosts: "localhost"
+            )
+        }
+        addTeardownBlock {
+            BranchDamCoreBridge.shared.shutdown()
+            for url in [old, newCamera, newCard.deletingLastPathComponent(), URL(fileURLWithPath: dbPath)] {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+        XCTAssertTrue(open())
+        for (from, id) in [(oldCamera, "camera-\(camera)"), (oldCard, "card-\(card)")] {
+            try fm.createDirectory(at: from.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(id.utf8).write(to: from)
+            XCTAssertGreaterThan(BranchDamCoreBridge.shared.enqueueMedia(
+                localPath: from.path, filename: from.lastPathComponent, capturedAtUnix: 1_724_000_000, localID: id
+            ), 0)
+        }
+        BranchDamCoreBridge.shared.shutdown()
+        try fm.createDirectory(at: newCard.deletingLastPathComponent(), withIntermediateDirectories: true)
+        _ = PhotoKitObserver.stagedMediaDirectory()
+        try fm.moveItem(at: oldCamera, to: newCamera)
+        try fm.moveItem(at: oldCard, to: newCard)
+
+        XCTAssertTrue(open())
+
+        let statuses = try XCTUnwrap(BranchDamCoreBridge.shared.loadAllMediaStatuses())
+        XCTAssertEqual(statuses[newCamera.path], "PENDING")
+        XCTAssertEqual(statuses[newCard.path], "PENDING")
+        XCTAssertNil(statuses[oldCamera.path])
+        XCTAssertNil(statuses[oldCard.path])
+    }
+
     func testStagedMediaDirectoryIsInApplicationSupportAndExcludedFromBackup() throws {
         let dir = PhotoKitObserver.stagedMediaDirectory()
         let path = dir.standardizedFileURL.path

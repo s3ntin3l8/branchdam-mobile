@@ -743,8 +743,9 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
         guard budget.isNetworkAllowed() else { return (.mobileData, 0) }
         var unreferenced: [String] = []
         if let statuses = engine.allMediaStatuses() {
+            let staged = StagedCopyStatuses(statuses)
             unreferenced = PhotoKitObserver.stagedCopyPaths(in: budget.stagingDirectory)
-                .filter { statuses[$0] == nil || statuses[$0] == "FAILED" }
+                .filter { staged[$0] == nil || staged[$0] == "FAILED" }
         }
         let usage = budget.usage(excluding: Set(unreferenced))
         if let obstacle = budget.obstacle(usage) { return (obstacle, 0) }
