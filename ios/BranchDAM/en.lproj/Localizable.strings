@@ -377,6 +377,9 @@
 "Later" = "Later";
 "Skip" = "Skip";
 
+/* Sync tab: the app is older than the server's minClientVersion (SyncStatusView) */
+"Update required: server needs v%@" = "Update required: server needs v%@";
+
 /* Not-paired prompts (SyncStatusView, AuditTriageView, SafeSpaceView) and pairing result (PairingResult) */
 "Pair this device" = "Pair this device";
 "This device isn't paired with a branchDAM server yet. Pair it in Settings by scanning the server's QR code to start syncing." = "This device isn't paired with a branchDAM server yet. Pair it in Settings by scanning the server's QR code to start syncing.";

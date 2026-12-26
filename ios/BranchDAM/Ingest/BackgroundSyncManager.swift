@@ -3,6 +3,11 @@ import Network
 @preconcurrency import BackgroundTasks
 @preconcurrency import UIKit
 
+extension Notification.Name {
+    /// A sync batch ended, whichever path started the drain.
+    static let branchdamSyncBatchFinished = Notification.Name("com.branchdam.mobile.syncBatchFinished")
+}
+
 public class BackgroundSyncManager: @unchecked Sendable {
     public static let shared = BackgroundSyncManager()
     public static let syncTaskId = "com.branchdam.mobile.sync"
@@ -651,6 +656,9 @@ public class BackgroundSyncManager: @unchecked Sendable {
                 let outcome = runBatch(timeout, batch)
                 session.endBatch()
                 batchesRun += 1
+                // A batch can handshake, so screens re-read what that told
+                // the core. Posted off the main thread.
+                NotificationCenter.default.post(name: .branchdamSyncBatchFinished, object: nil)
 
                 Self.recordOutcome(outcome)
                 switch outcome {
