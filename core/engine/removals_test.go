@@ -322,10 +322,11 @@ func TestSyncEvents_ServerRemovalEchoStaysSuppressedAfterReupload(t *testing.T) 
 		}
 		echo := enqueueDelete(t, q, uri)
 		legacy := enqueueDelete(t, q, "ph://"+uri)
+		byNode := enqueueDelete(t, q, parentNodeUUID)
 
 		recordMedia(t, q, uri, parentNodeUUID)
 
-		for _, id := range []int64{echo, legacy} {
+		for _, id := range []int64{echo, legacy, byNode} {
 			if got := eventRow(t, q, id).Status; got != queue.EventSkipped {
 				t.Errorf("acked=%v: status = %s, want SKIPPED", acked, got)
 			}

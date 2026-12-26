@@ -68,6 +68,27 @@ class QrScanViewModelTest {
     }
 
     @Test
+    fun testRepeatedForeignFrames_showMessageOncePerEpisode() {
+        var now = 0L
+        val vm = QrScanViewModel(nowMillis = { now })
+        vm.onQrCodeScanned("https://example.com")
+        assertTrue(vm.foreignCode.value)
+        vm.clearForeignCode()
+
+        // The code stays in view well past the message's lifetime.
+        repeat(100) {
+            now += 100
+            vm.onQrCodeScanned("https://example.com")
+            assertFalse(vm.foreignCode.value)
+        }
+
+        // Out of view, then back.
+        now += QrScanViewModel.FOREIGN_CODE_GAP_MILLIS
+        vm.onQrCodeScanned("https://example.com")
+        assertTrue(vm.foreignCode.value)
+    }
+
+    @Test
     fun testOnQrCodeScanned_encodedPayloadDecodesToValidConfig() {
         // Server emits percent-encoded values (server=https%3A%2F%2F…).
         // ViewModel must decode them before showing the confirm dialog,

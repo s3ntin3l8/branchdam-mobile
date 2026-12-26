@@ -550,7 +550,12 @@ func TestSyncEvents_DeadlineMidRequestDoesNotBurnRetry(t *testing.T) {
 		recordMedia(t, q, fmt.Sprintf("item-%d", i), fmt.Sprintf("node-%d", i)) // a shared node would not be sent
 		ids[i] = enqueueDelete(t, q, fmt.Sprintf("item-%d", i))
 	}
+	var mu sync.Mutex
+	var paths []string
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
 		_, _ = io.Copy(io.Discard, r.Body)
 		select {
 		case <-r.Context().Done():
@@ -566,6 +571,12 @@ func TestSyncEvents_DeadlineMidRequestDoesNotBurnRetry(t *testing.T) {
 	if _, err := eng.SyncEvents(ctx, 10); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("SyncEvents error = %v, want DeadlineExceeded", err)
 	}
+	// No reachability probe once the batch is out of time.
+	mu.Lock()
+	if n := len(paths); n == 0 || paths[n-1] != "/api/v1/agent/events" {
+		t.Errorf("requests = %v, want none after the event", paths)
+	}
+	mu.Unlock()
 	assertNoInProgress(t, q)
 	for _, id := range ids {
 		if ev := eventRow(t, q, id); ev.Status != queue.EventPending || ev.RetryCount != 0 {

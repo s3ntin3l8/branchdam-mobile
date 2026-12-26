@@ -24,12 +24,26 @@ enum QrScanSheetState: Equatable {
         @unknown default: return .denied
         }
     }
+
+    /// What to say when the scanner fails although its state allowed
+    /// scanning. The framework's errors have no readable description.
+    static func startFailureMessage(for error: Error) -> LocalizedStringKey {
+        switch error as? DataScannerViewController.ScanningUnavailable {
+        case .unsupported:
+            return "QR scanning requires a device with a camera."
+        case .cameraRestricted:
+            return "The camera is restricted on this device, for example by Screen Time or device management. Enter the server details manually."
+        default:
+            return "The camera could not be started. Try again, or enter the server details manually."
+        }
+    }
 }
 
 /// Sheet that presents a live QR code scanner and calls back with the
 /// parsed `ApplePairingConfig` on a successful `branchdam://` scan.
-/// When the camera cannot be used it says why; `onEnterManually` runs
-/// before the sheet closes if the user picks manual entry there.
+/// When the camera cannot be used it says why and offers manual entry:
+/// `onEnterManually` runs before the sheet closes if the user picks it. A
+/// caller that is itself the manual entry form passes `{}`.
 public struct QrScanSheet: View {
     public let onScanned: (ApplePairingConfig) -> Void
     private let onEnterManually: () -> Void
@@ -37,11 +51,11 @@ public struct QrScanSheet: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var authorization = AVCaptureDevice.authorizationStatus(for: .video)
-    @State private var startError: String?
+    @State private var startError: LocalizedStringKey?
     @State private var showsInvalidCode = false
 
     public init(
-        onEnterManually: @escaping () -> Void = {},
+        onEnterManually: @escaping () -> Void,
         onScanned: @escaping (ApplePairingConfig) -> Void
     ) {
         self.onEnterManually = onEnterManually
@@ -98,7 +112,7 @@ public struct QrScanSheet: View {
         case .scanning:
             if let startError {
                 unavailable(
-                    Text("The camera could not be started: \(startError)"),
+                    Text(startError),
                     offersSettings: true
                 )
             } else {
@@ -114,7 +128,7 @@ public struct QrScanSheet: View {
                 dismiss()
             },
             onInvalidCode: { showsInvalidCode = $0 },
-            onFailed: { startError = $0.localizedDescription }
+            onFailed: { startError = QrScanSheetState.startFailureMessage(for: $0) }
         )
         .ignoresSafeArea(edges: .bottom)
         .overlay(alignment: .bottom) {

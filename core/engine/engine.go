@@ -1524,9 +1524,14 @@ func (e *Engine) SyncEventsWithPolicy(ctx context.Context, batchSize int, policy
 
 		_, err := e.c.SubmitEvent(ctx, evt.EventUUID, evt.EventType, plan.payload)
 		if err != nil {
-			reachErr := e.checkReachable(ctx, err)
 			// Cancelled, or out of batch time, mid-request: not the
-			// event's fault.
+			// event's fault, and nothing to probe for.
+			if e.cancelRequested.Load() || ctx.Err() != nil {
+				e.releaseEvents(events[i:])
+				return sentCount, ctx.Err()
+			}
+			reachErr := e.checkReachable(ctx, err)
+			// Cancelled during the probe.
 			if e.cancelRequested.Load() || ctx.Err() != nil {
 				e.releaseEvents(events[i:])
 				return sentCount, ctx.Err()

@@ -14,10 +14,8 @@
 // `BranchdamCore.BranchdamBindingOpen`, etc.
 //
 // The actual implementation lives in github.com/s3ntin3l8/branchdam-mobile/core
-// (subpackages client, engine, hasher, queue). Sub-issue A shipped a stub
-// engine; sub-issue B fleshes out the full Engine API (sync, lineage,
-// reclaim, etc.) and replaces the hand-written core/bindings C-ABI surface
-// with this typed gomobile surface.
+// (subpackages client, engine, hasher, queue). This package is the typed
+// gomobile surface over its Engine API (sync, lineage, reclaim, etc.).
 package branchdam
 
 import (
