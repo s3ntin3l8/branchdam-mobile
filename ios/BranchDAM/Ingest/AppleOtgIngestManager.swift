@@ -339,7 +339,7 @@ public enum AppleOtgStaging {
     /// The part of `path` after the staging directory, used to match a
     /// staged file to its queue row even when the app container path
     /// changed (it does across app updates) or differs by a /private prefix.
-    static func stagingKey(_ path: String, directoryName: String = directoryName) -> String? {
+    static func stagingKey(_ path: String, directoryName: String = AppleOtgStaging.directoryName) -> String? {
         guard let range = path.range(of: "/\(directoryName)/") else { return nil }
         return String(path[range.upperBound...])
     }
