@@ -48,7 +48,8 @@ public struct QrPairingView: View {
     /// 0 when no such rotation is pending.
     @State private var repairDeadlineUnix: Int64 = 0
     /// The pairing's default for a delete made outside the app ("ignore",
-    /// "trash" or "ask"); "" while unknown, which hides its line.
+    /// "trash", "ask" or "hide_and_review"); "" while unknown, which hides
+    /// its line.
     @State private var deleteDefault: String = ""
 
     public init() {}
@@ -149,6 +150,7 @@ public struct QrPairingView: View {
         case "trash": return "moved to server trash"
         case "ignore": return "ignored on server"
         case "ask": return "ask each time"
+        case "hide_and_review": return "Hidden from Immich, kept in the archive until you review it."
         default: return nil
         }
     }
@@ -174,7 +176,7 @@ public struct QrPairingView: View {
         }
         _ = await bridge.fetchNamingTemplateAsync()
         repairDeadlineUnix = await bridge.repairDeadlineUnixAsync() ?? 0
-        deleteDefault = await bridge.deleteDefaultAsync()
+        deleteDefault = await bridge.deleteActionAsync()
     }
 
     private var appVersion: String {

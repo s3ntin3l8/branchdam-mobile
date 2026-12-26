@@ -6,8 +6,10 @@ public class AppleTrashSyncObserver {
     static let deleteDefaultIgnore = "ignore"
     static let deleteDefaultTrash = "trash"
     static let deleteDefaultAsk = "ask"
+    static let deleteDefaultHideAndReview = "hide_and_review"
     static let scopeHere = "here"
     static let scopeEverywhere = "everywhere"
+    static let scopeReview = "review"
 
     /**
      * Enqueues the delete event of one local ID of an asset removed from the
@@ -44,8 +46,8 @@ public class AppleTrashSyncObserver {
      * [localIDs] are the asset's own ID and its companions'. A removal the
      * server asked for is not reported back. Otherwise the pairing's
      * [deleteDefault] applies: `trash` sends `everywhere`, `ignore` sends
-     * `here`, `ask` adds the asset to [pending], and an unknown value (an
-     * older server) sends no scope.
+     * `here`, `hide_and_review` sends `review`, `ask` adds the asset to
+     * [pending], and an unknown value (an older server) sends no scope.
      *
      * Returns false when the engine could not record or answer, so the
      * removal is processed again.
@@ -92,6 +94,7 @@ public class AppleTrashSyncObserver {
         switch deleteDefault {
         case deleteDefaultTrash: return scopeEverywhere
         case deleteDefaultIgnore: return scopeHere
+        case deleteDefaultHideAndReview: return scopeReview
         default: return ""
         }
     }
@@ -105,7 +108,8 @@ public class AppleTrashSyncObserver {
     @discardableResult
     public static func rememberDeleteDefault(_ live: String, defaults: UserDefaults = .standard) -> String {
         let key = BranchDamKeys.deleteDefaultLast.rawValue
-        if [deleteDefaultAsk, deleteDefaultTrash, deleteDefaultIgnore].contains(live) {
+        let known = [deleteDefaultAsk, deleteDefaultTrash, deleteDefaultIgnore, deleteDefaultHideAndReview]
+        if known.contains(live) {
             defaults.set(live, forKey: key)
             return live
         }
