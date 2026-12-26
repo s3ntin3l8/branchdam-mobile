@@ -67,7 +67,10 @@ public class AppleTrashSyncObserver {
         guard deleteDefault == deleteDefaultAsk else {
             let scope = scope(for: deleteDefault)
             return localIDs.allSatisfy { id in
-                engine.isMediaOffloaded(localID: id)
+                if engine.isMediaOffloaded(localID: id) { return true }
+                // A copy saved from the server is not the server master.
+                guard let downloaded = engine.isDownloadedCopy(localID: id) else { return false }
+                return downloaded
                     || processRemovedAsset(localId: id, scope: scope, engine: engine,
                                            isOffloadedHandler: { _ in false }) != nil
             }

@@ -8,6 +8,7 @@ final class DeleteSyncViewModel: ObservableObject {
     @Published private(set) var pendingTrash: [PendingServerTrash] = []
     @Published private(set) var removals: [ServerRemovalItem] = []
     @Published private(set) var isApplying = false
+    @Published private(set) var isAnswering = false
 
     private let engine: DeleteSyncEngine
     private let server: AppleServerRemovals
@@ -38,8 +39,12 @@ final class DeleteSyncViewModel: ObservableObject {
         removals = items
     }
 
-    /// Answers "Also trash on server?" for [assetIDs].
+    /// Answers "Also trash on server?" for [assetIDs]. Ignored while another
+    /// answer is running, so a second tap cannot queue the events twice.
     func answerPendingTrash(_ assetIDs: Set<String>, alsoOnServer: Bool) async {
+        guard !isAnswering else { return }
+        isAnswering = true
+        defer { isAnswering = false }
         let engine = self.engine
         let store = self.store
         let answered = await Task.detached(priority: .userInitiated) {

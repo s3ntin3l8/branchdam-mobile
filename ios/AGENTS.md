@@ -82,8 +82,8 @@ iOS shell (Swift, SwiftUI, PhotoKit, `BGProcessingTask`) over the gomobile-bound
   wait completes the task and no drain is started for it, neither by the task nor by the import's own sync (unless the
   app is in the foreground by then). A drain the processing task joins is no longer cancelled by
   the expiry of the `UIApplication` task it started under. Both
-  `triggerImmediateSync` and `runBackgroundSync` share one serialized drain loop that runs batches until zero progress,
-  non-progress failure, cancellation, or disallowed mobile data (`pathMonitor` cancels an active drain on switch to
+  `triggerImmediateSync` and `runBackgroundSync` share one serialized drain loop that runs batches until zero progress
+  (except the first batch of a drain while uploads are pending, which gets one more batch), non-progress failure, cancellation, or disallowed mobile data (`pathMonitor` cancels an active drain on switch to
   disallowed mobile data, and turning Sync on Mobile Data off in `SyncSettingsView` in `UI/QrPairingView.swift` calls
   `cancelSync()` when `isOnCellular` is true). `isOnCellular` fails closed (`true`) before the first `NWPathMonitor`
   report so a cold-launch `BGProcessingTask` or notification-action import cannot upload on cellular before the path is

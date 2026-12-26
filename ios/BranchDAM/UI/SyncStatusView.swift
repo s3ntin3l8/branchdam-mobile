@@ -674,7 +674,8 @@ public struct SyncStatusView: View {
             }
             // Back from system settings, or from the background.
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-                viewModel.refreshPendingImports()
+                // A background drain may have finished while suspended.
+                viewModel.refresh()
             }
             .onReceive(NotificationCenter.default.publisher(for: .branchdamPendingImportsChanged)) { _ in
                 viewModel.refreshPendingImports()

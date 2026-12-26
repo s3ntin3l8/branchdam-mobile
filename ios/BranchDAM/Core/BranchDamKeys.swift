@@ -177,8 +177,10 @@ public enum BranchDamKeys: String {
     /// cross-platform inspection tool can target one key string.
     case themeMode = "branchdam_theme_mode"
 
-    /// Timestamp (seconds since epoch) of the last completed sync cycle.
-    /// Written by `SyncStatusView` after a successful manual or background sync.
+    /// Timestamp (seconds since epoch) of the last successful sync.
+    /// Written only by `BackgroundSyncManager.recordOutcome`: once per drain,
+    /// and only if the last batch that wasn't cancelled succeeded.
+    /// `SyncStatusView` reads it.
     case lastSyncTime = "branchdam_last_sync_time"
 
     /// Whether the user has finished the first-run Welcome screen, by

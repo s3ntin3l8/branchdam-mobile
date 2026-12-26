@@ -64,7 +64,7 @@ Android shell (Kotlin, Jetpack Compose, WorkManager) over the gomobile-bound Go 
   ones follow the mobile-data setting; "Sync now" once bypassed this). `triggerImmediateSync` uses `KEEP` so automatic
   and import triggers don't abort a running drain; explicit restarts ("Sync now", connect/re-pair, and toggling mobile
   data while immediate work is active) use `restartImmediateSync` (`REPLACE`). `SyncWorker` loops batches until a batch
-  makes zero progress, fails, is cancelled, or spends the run's time budget (8 minutes in background, 60 minutes when
+  makes zero progress (except the first batch of a run while uploads are pending, which gets one more batch), fails, is cancelled, or spends the run's time budget (8 minutes in background, 60 minutes when
   foreground-promoted), appending one `APPEND_OR_REPLACE` continuation on budget exhaustion after progress with the
   originating run's constraints. `SyncWorker` must rethrow `CancellationException` and run the engine through
   `runCancellingEngine`, so losing the Wi-Fi constraint stops the Go upload.
