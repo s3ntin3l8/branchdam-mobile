@@ -410,6 +410,21 @@ func (c *Client) recordPendingRemovals(v *int64) {
 	c.pendingRemovals.Store(max(*v, 0) + 1)
 }
 
+// FailedEvents reports how many of this device's events the server has marked
+// permanently FAILED, from the latest handshake of this process. 0 also while
+// unknown (no handshake yet, or a server without the field).
+func (c *Client) FailedEvents() int64 {
+	return c.failedEvents.Load()
+}
+
+func (c *Client) recordFailedEvents(v *int64) {
+	var n int64
+	if v != nil {
+		n = max(*v, 0)
+	}
+	c.failedEvents.Store(n)
+}
+
 // IngestTarget returns the server's free space on the disk uploads land in,
 // from the latest handshake of this process: (target, true), or (zero,
 // false) while unknown (no handshake yet, or a server without the field).

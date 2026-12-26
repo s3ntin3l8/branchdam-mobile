@@ -83,6 +83,7 @@ class SettingsViewModelRecheckTest {
         SettingsViewModel.reachabilityTimeoutMs = 5_000L
         SettingsViewModel.repairDeadlineFn = { com.branchdam.mobile.EngineHolder.repairDeadlineUnix() }
         SettingsViewModel.deleteDefaultFn = { com.branchdam.mobile.EngineHolder.deleteDefault() }
+        SettingsViewModel.failedEventsCountFn = { com.branchdam.mobile.EngineHolder.failedEventsCount() }
         SettingsViewModel.testIoDispatcher = Dispatchers.IO
         SettingsViewModel.securePrefsProvider = { com.branchdam.mobile.EncryptedPrefs.get(it) }
         SettingsViewModel.engineInit = { _, _, _, _, _, _ ->
@@ -127,6 +128,26 @@ class SettingsViewModelRecheckTest {
         viewModel.checkConnection()
         advanceUntilIdle()
         assertEquals(0L, viewModel.repairDeadlineUnix.value)
+    }
+
+    @Test
+    fun testCheckConnection_readsFailedEventsCount() = runTest(testDispatcher) {
+        // The handshake counts this device's permanently failed events; the
+        // count drops to 0 once a server admin re-queues them.
+        var count = 3L
+        SettingsViewModel.testConnectionFn = { true }
+        SettingsViewModel.failedEventsCountFn = { count }
+
+        val viewModel = SettingsViewModel(ApplicationProvider.getApplicationContext())
+        advanceUntilIdle()
+        assertEquals(3L, viewModel.failedEventsCount.value)
+        assertTrue(SettingsViewModel.shouldShowFailedEvents(viewModel.failedEventsCount.value))
+
+        count = 0L
+        viewModel.checkConnection()
+        advanceUntilIdle()
+        assertEquals(0L, viewModel.failedEventsCount.value)
+        assertFalse("no message for zero", SettingsViewModel.shouldShowFailedEvents(viewModel.failedEventsCount.value))
     }
 
     @Test

@@ -69,6 +69,9 @@ typealias TestConnectionDetailedFn = suspend () -> String?
 /** Test seam for [SettingsViewModel.repairDeadlineUnix]; see [EngineHolder.repairDeadlineUnix]. */
 typealias RepairDeadlineFn = suspend () -> Long
 
+/** Test seam for [SettingsViewModel.failedEventsCount]; see [EngineHolder.failedEventsCount]. */
+typealias FailedEventsCountFn = suspend () -> Long
+
 /** Test seam for [SettingsViewModel.deleteDefault]; see [EngineHolder.deleteDefault]. */
 typealias DeleteDefaultFn = suspend () -> String
 
@@ -202,6 +205,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val repairDeadlineUnix: StateFlow<Long> = _repairDeadlineUnix.asStateFlow()
 
     /**
+     * Events from this device that the server marked permanently failed; a
+     * server admin can re-queue them. 0 when none or unknown. Refreshed with
+     * [repairDeadlineUnix].
+     */
+    private val _failedEventsCount = MutableStateFlow(0L)
+    val failedEventsCount: StateFlow<Long> = _failedEventsCount.asStateFlow()
+
+    /**
      * What happens to a photo deleted in another app: "ignore" keeps the
      * server copy, "trash" moves it to the server trash, "ask" asks each
      * time; "" when the server did not say (the Settings line is hidden).
@@ -306,6 +317,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             _isConnected.value = isReachable
             if (isReachable) confirmPairing(nonSecretPrefs, securePrefs)
             _repairDeadlineUnix.value = withContext(testIoDispatcher) { repairDeadlineFn() }
+            _failedEventsCount.value = withContext(testIoDispatcher) { failedEventsCountFn() }
             _deleteDefault.value = withContext(testIoDispatcher) { deleteDefaultFn() }
             _connectionError.value = if (!isReachable) {
                 val rawError = withContext(testIoDispatcher) {
@@ -522,6 +534,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
                 _isConnected.value = isReachable
                 _repairDeadlineUnix.value = repairDeadlineFn()
+                _failedEventsCount.value = failedEventsCountFn()
                 _deleteDefault.value = deleteDefaultFn()
                 if (isReachable) {
                     confirmPairing(nonSecretPrefs, securePrefs)
@@ -632,6 +645,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         @androidx.annotation.VisibleForTesting
         var repairDeadlineFn: RepairDeadlineFn = { EngineHolder.repairDeadlineUnix() }
 
+        /** Test seam for [failedEventsCount]. */
+        @androidx.annotation.VisibleForTesting
+        var failedEventsCountFn: FailedEventsCountFn = { EngineHolder.failedEventsCount() }
+
         /** Test seam for [deleteDefault]. */
         @androidx.annotation.VisibleForTesting
         var deleteDefaultFn: DeleteDefaultFn = { EngineHolder.deleteDefault() }
@@ -643,6 +660,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
          */
         fun shouldShowRepairPrompt(deadlineUnix: Long, nowMillis: Long): Boolean =
             deadlineUnix > 0L && deadlineUnix * 1_000L > nowMillis
+
+        /** The Settings screen says nothing while no event has failed. */
+        fun shouldShowFailedEvents(count: Long): Boolean = count > 0L
 
         /**
          * Test seam for the dispatcher used inside `checkConnection`.

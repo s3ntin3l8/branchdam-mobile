@@ -591,6 +591,21 @@ object EngineHolder {
     }
 
     /**
+     * How many events this device posted that the server marked permanently
+     * FAILED (`Branchdam.bindingFailedEventsCount`), or 0 when unknown (no
+     * handshake yet, an older server, or the engine is closed).
+     */
+    fun failedEventsCount(): Long {
+        if (!nativeAvailable.get() || !isInitialized) return 0L
+        return try {
+            queryExecutor.submit(Callable { Branchdam.bindingFailedEventsCount() }).get()
+        } catch (t: Throwable) {
+            Log.w(TAG, "failedEventsCount failed: $t")
+            0L
+        }
+    }
+
+    /**
      * The pairing's delete setting from the latest handshake
      * (`Branchdam.bindingDeleteAction`): "ignore", "trash", "ask" or
      * "hide_and_review", or "" when unknown (no handshake yet, an older server, or the engine is
