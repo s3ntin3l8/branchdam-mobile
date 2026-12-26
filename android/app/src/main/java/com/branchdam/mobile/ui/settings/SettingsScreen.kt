@@ -140,6 +140,7 @@ fun SettingsScreen(
                         "ignore" -> R.string.settings_delete_default_ignore
                         "trash" -> R.string.settings_delete_default_trash
                         "ask" -> R.string.settings_delete_default_ask
+                        "hide_and_review" -> R.string.settings_delete_default_hide_and_review
                         else -> null
                     }
                     if (deleteDefaultLabel != null) {

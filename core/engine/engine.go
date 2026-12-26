@@ -1497,6 +1497,8 @@ func (e *Engine) SyncEventsWithPolicy(ctx context.Context, batchSize int, policy
 		return 0, fmt.Errorf("claim events failed: %w", err)
 	}
 
+	e.learnReviewScope(ctx, events)
+
 	sentCount := 0
 	for i, evt := range events {
 		if e.cancelRequested.Load() || ctx.Err() != nil {

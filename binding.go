@@ -221,8 +221,9 @@ func BindingEnqueueDeleteEvent(localID string) (string, error) {
 }
 
 // BindingEnqueueDeleteEventWithScope is BindingEnqueueDeleteEvent with a
-// scope: "here", "everywhere" or "" (the server applies the pairing's
-// default). Any other value is INVALID_INPUT.
+// scope: "here", "everywhere", "review" (hide from Immich and list for review;
+// sent as "here" to a server without that scope) or "" (the server applies
+// the pairing's setting). Any other value is INVALID_INPUT.
 func BindingEnqueueDeleteEventWithScope(localID, scope string) (string, error) {
 	e, release, err := acquireBindingEngine()
 	if err != nil {
@@ -876,10 +877,23 @@ func BindingRequiredClientVersion() (string, error) {
 	return e.RequiredClientVersion()
 }
 
-// BindingDeleteDefault returns the pairing's default for a delete without a
-// scope from the latest handshake: "ignore", "trash" or "ask", or "" when
+// BindingDeleteAction returns what the pairing does with a device delete,
+// from the latest handshake: "ignore", "trash", "ask" or "hide_and_review"
+// (the handshake's deleteAction, else its deleteDefault), or "" when
 // unknown (no handshake yet, or an older server). It decides what happens to
-// photos deleted in other apps, and Settings shows it read-only.
+// photos deleted in other apps, and Settings shows it read-only. A shell that
+// calls it must handle "hide_and_review".
+func BindingDeleteAction() (string, error) {
+	e, release, err := acquireBindingEngine()
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	return e.DeleteAction()
+}
+
+// BindingDeleteDefault is BindingDeleteAction for a shell that does not
+// handle "hide_and_review" (iOS): that setting reads as "ask".
 func BindingDeleteDefault() (string, error) {
 	e, release, err := acquireBindingEngine()
 	if err != nil {

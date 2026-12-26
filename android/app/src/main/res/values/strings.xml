@@ -128,6 +128,7 @@
     <string name="settings_delete_default_ignore">ignored on server</string>
     <string name="settings_delete_default_trash">moved to server trash</string>
     <string name="settings_delete_default_ask">ask each time</string>
+    <string name="settings_delete_default_hide_and_review">Hidden from Immich, kept in the archive until you review it.</string>
     <string name="settings_delete_default_hint">Change this on the server\'s Companion page.</string>
     <string name="gallery_badge_backed_up">Backed Up</string>
     <string name="gallery_badge_trashed_on_server">Trashed on server</string>

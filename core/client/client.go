@@ -51,8 +51,9 @@ type Client struct {
 	// minClientVersion is the latest handshake's minClientVersion
 	// (string).
 	minClientVersion atomic.Value
-	// deleteDefault is the latest handshake's deleteDefault ("" unknown).
-	deleteDefault atomic.Value
+	// deleteSetting is the latest handshake's deleteSetting (unset until
+	// one succeeds).
+	deleteSetting atomic.Value
 	// pendingRemovals is the latest handshake's pendingRemovalsCount plus
 	// one: 0 unknown (no handshake yet, or a server without the field).
 	pendingRemovals atomic.Int64
