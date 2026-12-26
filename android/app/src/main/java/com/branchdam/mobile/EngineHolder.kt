@@ -259,19 +259,20 @@ object EngineHolder {
     }
 
     /**
-     * Tells the engine a deleted item is back on the phone. False means
-     * nothing was recorded (not open yet, or the call failed), so the
+     * Tells the engine a deleted item is back on the phone; it queues the
+     * restore for the server when this device's delete hid the item there.
+     * Returns the event's UUID, "" when there is nothing to send, or null
+     * when nothing was recorded (not open yet, or the call failed), so the
      * caller tries again.
      */
-    fun markMediaRestored(localID: String): Boolean {
-        if (!nativeAvailable.get()) return true
-        if (!isInitialized) return false
+    fun enqueueRestoreEvent(localID: String): String? {
+        if (!nativeAvailable.get()) return ""
+        if (!isInitialized) return null
         return try {
-            queryExecutor.submit(Callable { Branchdam.bindingMarkMediaRestored(localID) }).get()
-            true
+            queryExecutor.submit(Callable { Branchdam.bindingEnqueueRestoreEvent(localID) }).get()
         } catch (t: Throwable) {
-            Log.w(TAG, "markMediaRestored failed: $t")
-            false
+            Log.w(TAG, "enqueueRestoreEvent failed: $t")
+            null
         }
     }
 

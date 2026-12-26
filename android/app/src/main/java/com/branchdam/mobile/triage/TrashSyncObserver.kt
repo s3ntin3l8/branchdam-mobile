@@ -45,6 +45,11 @@ object TrashSyncObserver {
      * is applied. Otherwise, enqueues EVENT_NODE_DELETED to remove the
      * derivative export from Immich.
      *
+     * An item that left the bin but is still in the library was restored:
+     * the engine is told, and queues a restore for the server if the delete
+     * sent for it hid it there (see [pruneLeftBin]). The return value counts
+     * those restores too.
+     *
      * The delete event is keyed by the item's content URI: that is the
      * local ID media is enqueued for upload under (MediaScanner builds it
      * with ContentUris.withAppendedId on the same collection URI), and the
@@ -87,39 +92,49 @@ object TrashSyncObserver {
         // A photo restored from the bin needs no "Also trash on server?"
         // answer any more, so it leaves the pending list too, and the engine
         // is told it is on the phone again.
-        pruneLeftBin(
+        val restoresEnqueued = pruneLeftBin(
             bin, processed, pending,
             existsInLibrary = { existsInLibrary(context, it) },
-            markRestored = EngineHolder::markMediaRestored,
+            enqueueRestore = EngineHolder::enqueueRestoreEvent,
         )
-        return eventsEnqueued
+        return eventsEnqueued + restoresEnqueued
     }
 
     /**
      * Drops entries that left the bin from [processed] and [pending], only
      * from a complete view of it. One that left because it was restored
      * (still in the library, unlike a purged one) is reported with
-     * [markRestored]. It stays in [processed] when that fails, or when
-     * [existsInLibrary] can't tell (null), so the next pass tries again.
+     * [enqueueRestore], which answers as
+     * [EngineHolder.enqueueRestoreEvent] does: the engine decides from the
+     * scope it sent whether the server has to hear of it. The item stays in
+     * [processed] when that returns null, or when [existsInLibrary] can't
+     * tell (null), so the next pass tries again. Returns how many restore
+     * events were enqueued.
      */
     internal fun pruneLeftBin(
         bin: TrashedBin,
         processed: ProcessedTrashStore,
         pending: PendingServerTrashStore,
         existsInLibrary: (String) -> Boolean?,
-        markRestored: (String) -> Boolean,
-    ) {
-        if (!bin.complete) return
+        enqueueRestore: (String) -> String?,
+    ): Int {
+        if (!bin.complete) return 0
         val inBin = bin.items.mapTo(HashSet()) { it.contentUri }
+        var restoresEnqueued = 0
         val retry = (processed.snapshot() - inBin).filter { uri ->
             when (existsInLibrary(uri)) {
-                true -> !markRestored(uri)
+                true -> {
+                    val event = enqueueRestore(uri)
+                    if (!event.isNullOrEmpty()) restoresEnqueued++
+                    event == null
+                }
                 false -> false
                 null -> true
             }
         }
         processed.retainOnly(inBin + retry)
         pending.retainOnly(inBin)
+        return restoresEnqueued
     }
 
     /** Whether MediaStore still has the item; null when it can't be asked. */

@@ -70,3 +70,44 @@ func TestReupload_LegacyEditRequestCoversVersionedRow(t *testing.T) {
 		t.Fatal("request consumed twice")
 	}
 }
+
+// deleted_scope says a sent delete hid the item's node. It survives a re-record
+// on the same node, but not a new node or a restore the server is not told of.
+func TestDeletedScope_Cleared(t *testing.T) {
+	q := newTestQueue(t)
+	scope := func() (s string) {
+		if err := q.DB().QueryRow(`SELECT deleted_scope FROM local_media_state WHERE local_id = 'l1'`).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	hide := func() {
+		if _, err := q.DB().Exec(`UPDATE local_media_state SET deleted_scope = 'everywhere' WHERE local_id = 'l1'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := q.RecordLocalMedia("l1", "n1", "h1", "ACTIVE"); err != nil {
+		t.Fatal(err)
+	}
+	hide()
+	if err := q.RecordLocalMedia("l1", "n1", "h1", "ACTIVE"); err != nil {
+		t.Fatal(err)
+	}
+	if scope() != "everywhere" {
+		t.Fatalf("scope = %q after same-node record, want everywhere", scope())
+	}
+	if err := q.RecordLocalMedia("l1", "n2", "h1", "ACTIVE"); err != nil {
+		t.Fatal(err)
+	}
+	if scope() != "" {
+		t.Fatalf("scope = %q after record with new node, want cleared", scope())
+	}
+	hide()
+	if err := q.MarkMediaRestored("EVENT_NODE_DELETED", []string{"l1"}); err != nil {
+		t.Fatal(err)
+	}
+	if scope() != "" {
+		t.Fatalf("scope = %q after MarkMediaRestored, want cleared", scope())
+	}
+}

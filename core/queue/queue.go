@@ -203,6 +203,10 @@ var addedColumns = []struct{ table, name, ddl string }{
 	// the phone no longer holds it, so it does not keep its server node
 	// alive for another item's delete (see HasOtherLiveMediaOnNode).
 	{"local_media_state", "local_deleted", "INTEGER NOT NULL DEFAULT 0"},
+	// deleted_scope is the scope ('everywhere' or 'review') of a delete this
+	// device sent that hid the item's server node and has not been taken
+	// back; '' otherwise. See EnqueueRestore.
+	{"local_media_state", "deleted_scope", "TEXT NOT NULL DEFAULT ''"},
 	// server_id is the serverId the row completed under, '' while unknown;
 	// value_text holds device_state's non-numeric values (server_identity.go).
 	{"upload_queue", "server_id", "TEXT NOT NULL DEFAULT ''"},
