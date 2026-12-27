@@ -39,6 +39,32 @@ public class AppleQrParser {
     }
 }
 
+// MARK: - Failed events
+
+/// The events of this device that the server marked permanently FAILED, as
+/// the Settings form shows them.
+@MainActor
+final class FailedEventsViewModel: ObservableObject {
+    @Published private(set) var count: Int64 = 0
+    private let read: () async -> Int64?
+
+    init(read: @escaping () async -> Int64? = { await BranchDamCoreBridge.shared.failedEventsCountAsync() }) {
+        self.read = read
+    }
+
+    /// The notice for `count`; nil (nothing shown) while it is zero.
+    var message: String? {
+        guard count > 0 else { return nil }
+        return String(localized: "\(count) events from this device failed on the server")
+    }
+
+    /// Reads the count the latest handshake reported; nil (engine not open
+    /// or the read failed) counts as none.
+    func refresh() async {
+        count = await read() ?? 0
+    }
+}
+
 // MARK: - Root Settings View
 
 public struct QrPairingView: View {
@@ -51,6 +77,7 @@ public struct QrPairingView: View {
     /// "trash", "ask" or "hide_and_review"); "" while unknown, which hides
     /// its line.
     @State private var deleteDefault: String = ""
+    @StateObject private var failedEvents = FailedEventsViewModel()
 
     public init() {}
 
@@ -79,6 +106,19 @@ public struct QrPairingView: View {
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }
+                        }
+                    }
+                }
+
+                if let failedEventsMessage = failedEvents.message {
+                    Section {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label(failedEventsMessage, systemImage: "exclamationmark.triangle.fill")
+                                .font(.headline)
+                                .foregroundColor(.red)
+                            Text("A server admin can re-queue them under Processing, \"Agent events\".")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
                         }
                     }
                 }
@@ -165,17 +205,20 @@ public struct QrPairingView: View {
     }
 
     /// Handshakes (which is how the engine learns of an undeliverable key
-    /// rotation, and of its withdrawal), then reads the re-pair deadline.
+    /// rotation, and of its withdrawal), then reads what it reported: the
+    /// re-pair deadline, the failed event count and the delete default.
     @MainActor
     private func refreshRepairDeadline() async {
         let bridge = BranchDamCoreBridge.shared
         guard bridge.isInitialized else {
             repairDeadlineUnix = 0
             deleteDefault = ""
+            await failedEvents.refresh()
             return
         }
         _ = await bridge.fetchNamingTemplateAsync()
         repairDeadlineUnix = await bridge.repairDeadlineUnixAsync() ?? 0
+        await failedEvents.refresh()
         deleteDefault = await bridge.deleteActionAsync()
     }
 

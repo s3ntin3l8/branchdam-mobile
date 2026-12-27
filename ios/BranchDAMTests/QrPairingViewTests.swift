@@ -150,6 +150,33 @@ final class QrPairingViewTests: XCTestCase {
         XCTAssertNil(QrPairingView.deleteDefaultText("something-new"))
     }
 
+    // MARK: - Failed server events
+
+    @MainActor func testFailedEventCountReachesViewStateAndZeroShowsNothing() async {
+        var reported: Int64? = 3
+        let model = FailedEventsViewModel(read: { reported })
+        XCTAssertNil(model.message)
+
+        await model.refresh()
+        XCTAssertEqual(model.count, 3)
+        XCTAssertEqual(model.message, "3 events from this device failed on the server")
+
+        reported = 1
+        await model.refresh()
+        XCTAssertEqual(model.message, "1 event from this device failed on the server")
+
+        reported = 0
+        await model.refresh()
+        XCTAssertEqual(model.count, 0)
+        XCTAssertNil(model.message)
+
+        reported = 2
+        await model.refresh()
+        reported = nil
+        await model.refresh()
+        XCTAssertNil(model.message)
+    }
+
     // MARK: - QrScanSheetState
 
     func testScanStartFailureMessageIsReadable() {
