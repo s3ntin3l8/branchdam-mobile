@@ -139,6 +139,17 @@ final class ServerGalleryTests: XCTestCase {
         }
     }
 
+    /// The bar item's host view carries the same label and, on iOS 26.5,
+    /// comes first but cannot be activated; only the button node can.
+    private func button(labelled label: String, in controller: UIViewController) throws -> NSObject {
+        try XCTUnwrap(
+            accessibilityNodes(controller.view).first {
+                $0.accessibilityLabel == label && $0.accessibilityTraits.contains(.button)
+            },
+            "\(labels(controller))"
+        )
+    }
+
     private func showsTitle(_ title: String, in controller: UIViewController) -> Bool {
         find(UINavigationBar.self, in: controller.view) { $0.topItem?.title == title } != nil
     }
@@ -149,11 +160,8 @@ final class ServerGalleryTests: XCTestCase {
         try await wait { self.showsTitle(title, in: controller) }
         try await settle()
 
-        let button = try XCTUnwrap(
-            accessibilityNodes(controller.view).first { $0.accessibilityLabel == "Safe Space" },
-            "\(labels(controller))"
-        )
-        XCTAssertTrue(button.accessibilityActivate())
+        let open = try button(labelled: "Safe Space", in: controller)
+        XCTAssertTrue(open.accessibilityActivate())
         try await wait {
             controller.presentedViewController.map { self.showsTitle("Safe Space", in: $0) } ?? false
         }
@@ -164,10 +172,7 @@ final class ServerGalleryTests: XCTestCase {
     private func assertSafeSpaceOpensAndCloses(from tab: AppTab, title: String) async throws {
         let controller = try await openSafeSpace(from: tab, title: title)
         let sheet = try XCTUnwrap(controller.presentedViewController)
-        let done = try XCTUnwrap(
-            accessibilityNodes(sheet.view).first { $0.accessibilityLabel == "Done" },
-            "\(labels(sheet))"
-        )
+        let done = try button(labelled: "Done", in: sheet)
         XCTAssertTrue(done.accessibilityActivate())
         try await wait { controller.presentedViewController == nil }
         XCTAssertTrue(showsTitle(title, in: controller))
