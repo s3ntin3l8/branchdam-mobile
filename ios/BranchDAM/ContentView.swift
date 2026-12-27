@@ -5,7 +5,6 @@ public enum AppTab: Int, Sendable {
     case lineage = 0
     case gallery = 1
     case sync = 2
-    case safeSpace = 3
     case settings = 4
     case server = 5
 }
@@ -71,23 +70,17 @@ public struct ContentView: View {
                     }
                     .tag(AppTab.gallery.rawValue)
 
-                SyncStatusView()
-                    .tabItem {
-                        Label("Sync", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                    .tag(AppTab.sync.rawValue)
-
-                SafeSpaceView()
-                    .tabItem {
-                        Label("Safe Space", systemImage: "sparkles.rectangle.stack")
-                    }
-                    .tag(AppTab.safeSpace.rawValue)
-
                 ServerGalleryView()
                     .tabItem {
                         Label("Server", systemImage: "cloud.fill")
                     }
                     .tag(AppTab.server.rawValue)
+
+                SyncStatusView()
+                    .tabItem {
+                        Label("Sync", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .tag(AppTab.sync.rawValue)
 
                 QrPairingView()
                     .tabItem {

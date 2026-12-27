@@ -23,6 +23,8 @@ public struct SafeSpaceView: View {
     @AppStorage(BranchDamKeys.pairedServerUrl.rawValue) private var pairedServerUrl = ""
     @AppStorage(BranchDamKeys.syncAuthFailedAt.rawValue) private var syncAuthFailedAt: Double = 0
 
+    @Environment(\.dismiss) private var dismiss
+
     public init() {}
 
     private var target: FreeUpTarget { kind == .oldest ? oldestTarget : largestTarget }
@@ -161,6 +163,14 @@ public struct SafeSpaceView: View {
                 .padding()
             }
             .navigationTitle("Safe Space")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                        // Closing mid-reclaim would lose its result and
+                        // allow a second one to be started.
+                        .disabled(isProcessing)
+                }
+            }
             .onAppear { loadCandidates() }
             .onChange(of: groups) { _, _ in updatePreview() }
             .onChange(of: selectedKeys) { _, _ in updatePreview() }
@@ -174,6 +184,10 @@ public struct SafeSpaceView: View {
                 updatePreview()
             }
         }
+        .interactiveDismissDisabled(isProcessing)
+        // This screen is a sheet: close it so the requested tab shows.
+        .onReceive(NotificationCenter.default.publisher(for: .branchdamSwitchToSettings)) { _ in dismiss() }
+        .onReceive(NotificationCenter.default.publisher(for: .branchdamSwitchToSync)) { _ in dismiss() }
     }
 
     /// A LocalizedStringKey (not a String) so the title is looked up in

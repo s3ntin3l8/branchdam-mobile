@@ -365,6 +365,7 @@ public struct AuditTriageView: View {
     public init() {}
 
     @State private var playing: LineageVideoSource? = nil
+    @State private var isShowingSafeSpace = false
 
     private var isPaired: Bool {
         PairingStatus.isPaired(serverUrl: serverUrl, pairedServerUrl: pairedServerUrl)
@@ -465,8 +466,20 @@ public struct AuditTriageView: View {
             .sheet(item: $playing) { source in
                 LineageVideoSheet(source: source)
             }
+            // A reclaim there removes photos, so scan again on the way back.
+            .sheet(isPresented: $isShowingSafeSpace, onDismiss: { Task { await viewModel.loadCandidates() } }) {
+                SafeSpaceView()
+            }
             .navigationTitle("Lineage Audit")
             .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        isShowingSafeSpace = true
+                    } label: {
+                        Image(systemName: "sparkles.rectangle.stack")
+                    }
+                    .accessibilityLabel("Safe Space")
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         Task { await viewModel.loadCandidates() }
