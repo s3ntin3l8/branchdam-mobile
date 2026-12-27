@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.7.27](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.26...branchdam-mobile-v0.7.27) (2026-12-27)
+
+
+### Features
+
+* **android:** show the server's permanently failed event count from the handshake ([f01894e](https://github.com/s3ntin3l8/branchdam-mobile/commit/f01894e418bae596a4fc9db684b8b1ce9f361d67)), refs [#647](https://github.com/s3ntin3l8/branchdam-mobile/issues/647)
+* **ios:** show the server's permanently failed event count from the handshake ([8314000](https://github.com/s3ntin3l8/branchdam-mobile/commit/83140001be307b99b2e7bbf3c95df4a14296e5b3)), refs [#648](https://github.com/s3ntin3l8/branchdam-mobile/issues/648)
+
+
+### Bug Fixes
+
+* **ios:** keep Server and Settings out of the iPhone More tab ([3dc9a45](https://github.com/s3ntin3l8/branchdam-mobile/commit/3dc9a4599133fcd47db7f0213b728cec3c2c33d7))
+
 ## [0.7.26](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.25...branchdam-mobile-v0.7.26) (2026-12-26)
 
 
