@@ -80,28 +80,102 @@ final class ServerGalleryTests: XCTestCase {
 
     // MARK: - Tab
 
-    /// An iPhone shows five bar items, so the fifth and sixth tabs are
-    /// listed under More.
-    func testServerTabSitsBeforeSettings() async throws {
+    /// An iPhone shows five bar items; a sixth tab would turn the fifth
+    /// into More.
+    func testTabBarShowsAllFiveTabsWithoutMore() async throws {
         let controller = try host(ContentView(initialTab: .server))
         try await wait {
             self.find(UINavigationBar.self, in: controller.view) { $0.topItem?.title == "Server Gallery" } != nil
         }
 
         let bar = try XCTUnwrap(find(UITabBar.self, in: controller.view) { _ in true })
-        XCTAssertEqual(bar.items?.map { $0.title ?? "" }, ["Lineage", "Gallery", "Sync", "Safe Space", "More"])
+        XCTAssertEqual(bar.items?.map { $0.title ?? "" }, ["Lineage", "Gallery", "Server", "Sync", "Settings"])
+    }
 
-        let more = try XCTUnwrap(find(controller) {
-            String(describing: type(of: $0)).contains("MoreList") ? $0 : nil
-        })
-        more.loadViewIfNeeded()
-        let table = try XCTUnwrap(find(UITableView.self, in: more.view) { _ in true })
-        let dataSource = try XCTUnwrap(table.dataSource)
-        let rows = (0..<dataSource.tableView(table, numberOfRowsInSection: 0)).map { row -> String in
-            let cell = dataSource.tableView(table, cellForRowAt: IndexPath(row: row, section: 0))
-            return (cell.contentConfiguration as? UIListContentConfiguration)?.text ?? cell.textLabel?.text ?? ""
+    func testSafeSpaceOpensFromGalleryAndCloses() async throws {
+        try await assertSafeSpaceOpensAndCloses(from: .gallery, title: "Gallery")
+    }
+
+    func testSafeSpaceOpensFromLineageAndCloses() async throws {
+        try await assertSafeSpaceOpensAndCloses(from: .lineage, title: "Lineage Audit")
+    }
+
+    func testSwitchToSettingsNotificationSelectsSettingsTab() async throws {
+        let controller = try host(ContentView(initialTab: .lineage))
+        try await wait { self.showsTitle("Lineage Audit", in: controller) }
+
+        NotificationCenter.default.post(name: .branchdamSwitchToSettings, object: nil)
+        try await wait { self.showsTitle("Settings", in: controller) }
+    }
+
+    /// Both requests can arrive while Safe Space covers the tabs.
+    func testTabSwitchClosesSafeSpace() async throws {
+        addTeardownBlock { _ = AppNavigationRequest.shared.consumePendingTab() }
+        let requests: [(Notification.Name, String)] = [
+            (.branchdamSwitchToSettings, "Settings"),
+            (.branchdamSwitchToSync, "Sync Status")
+        ]
+        for (name, title) in requests {
+            let controller = try await openSafeSpace(from: .gallery, title: "Gallery")
+            NotificationCenter.default.post(name: name, object: nil)
+            try await wait { controller.presentedViewController == nil && self.showsTitle(title, in: controller) }
+            window?.isHidden = true
         }
-        XCTAssertEqual(rows, ["Server", "Settings"])
+    }
+
+    /// Closing then would lose the result and allow a second reclaim.
+    func testTabSwitchKeepsSafeSpaceOpenMidReclaim() async throws {
+        let controller = try host(MidReclaimSheetHarness())
+        try await wait {
+            controller.presentedViewController.map { self.showsTitle("Safe Space", in: $0) } ?? false
+        }
+        try await settle()
+
+        for name in [Notification.Name.branchdamSwitchToSettings, .branchdamSwitchToSync] {
+            NotificationCenter.default.post(name: name, object: nil)
+            // Outlasts the dismissal animation, during which the sheet is still presented.
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+            XCTAssertNotNil(controller.presentedViewController, name.rawValue)
+        }
+    }
+
+    /// The bar item's host view carries the same label and, on iOS 26.5,
+    /// comes first but cannot be activated; only the button node can.
+    private func button(labelled label: String, in controller: UIViewController) throws -> NSObject {
+        try XCTUnwrap(
+            accessibilityNodes(controller.view).first {
+                $0.accessibilityLabel == label && $0.accessibilityTraits.contains(.button)
+            },
+            "\(labels(controller))"
+        )
+    }
+
+    private func showsTitle(_ title: String, in controller: UIViewController) -> Bool {
+        find(UINavigationBar.self, in: controller.view) { $0.topItem?.title == title } != nil
+    }
+
+    private func openSafeSpace(from tab: AppTab, title: String) async throws -> UIViewController {
+        try enableAccessibilityAutomation()
+        let controller = try host(ContentView(initialTab: tab))
+        try await wait { self.showsTitle(title, in: controller) }
+        try await settle()
+
+        let open = try button(labelled: "Safe Space", in: controller)
+        XCTAssertTrue(open.accessibilityActivate())
+        try await wait {
+            controller.presentedViewController.map { self.showsTitle("Safe Space", in: $0) } ?? false
+        }
+        try await settle()
+        return controller
+    }
+
+    private func assertSafeSpaceOpensAndCloses(from tab: AppTab, title: String) async throws {
+        let controller = try await openSafeSpace(from: tab, title: title)
+        let sheet = try XCTUnwrap(controller.presentedViewController)
+        let done = try button(labelled: "Done", in: sheet)
+        XCTAssertTrue(done.accessibilityActivate())
+        try await wait { controller.presentedViewController == nil }
+        XCTAssertTrue(showsTitle(title, in: controller))
     }
 
     func testSwitchToSyncNotificationSelectsSyncTab() async throws {
@@ -661,5 +735,26 @@ final class ServerGalleryTests: XCTestCase {
         let shown = try await renderDetail(core).joined(separator: "\n")
         XCTAssertTrue(shown.contains("Update the branchDAM server to see more details"), shown)
         XCTAssertTrue(shown.contains("TIER3_MASTER_ARCHIVE"), shown)
+    }
+}
+
+/// Safe Space over a tab that a switch request leaves, as under ContentView.
+private struct MidReclaimSheetHarness: View {
+    @State private var tab = 0
+    @State private var isShowingSafeSpace = false
+
+    var body: some View {
+        TabView(selection: $tab) {
+            Color.clear
+                .sheet(isPresented: $isShowingSafeSpace) { SafeSpaceView(isProcessing: true) }
+                .onAppear { isShowingSafeSpace = true }
+                .tabItem { Text("First") }
+                .tag(0)
+            Color.clear
+                .tabItem { Text("Second") }
+                .tag(1)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .branchdamSwitchToSettings)) { _ in tab = 1 }
+        .onReceive(NotificationCenter.default.publisher(for: .branchdamSwitchToSync)) { _ in tab = 1 }
     }
 }

@@ -465,6 +465,7 @@ public struct GalleryFilters: Equatable, Sendable {
 public struct GalleryView: View {
     @StateObject private var viewModel = GalleryViewModel()
     @State private var isShowingFilters = false
+    @State private var isShowingSafeSpace = false
     @State private var showTrashedUploadPrompt = false
     @State private var showCollectionUploadConfirm = false
     @State private var isDraggingScrubber = false
@@ -578,6 +579,12 @@ public struct GalleryView: View {
                             } label: {
                                 Image(systemName: "arrow.clockwise")
                             }
+                            Button {
+                                isShowingSafeSpace = true
+                            } label: {
+                                Image(systemName: "sparkles.rectangle.stack")
+                            }
+                            .accessibilityLabel("Safe Space")
                         }
                         Menu {
                             Picker("Group by", selection: $viewModel.grouping) {
@@ -599,6 +606,10 @@ public struct GalleryView: View {
                         .accessibilityLabel("Filter")
                     }
                 }
+            }
+            // A reclaim there removes photos, so reload on the way back.
+            .sheet(isPresented: $isShowingSafeSpace, onDismiss: { Task { await viewModel.load() } }) {
+                SafeSpaceView()
             }
             .sheet(isPresented: $isShowingFilters) {
                 GalleryFilterSheet(

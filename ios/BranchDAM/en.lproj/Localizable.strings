@@ -15,7 +15,6 @@
 "Lineage" = "Lineage";
 "Gallery" = "Gallery";
 "Sync" = "Sync";
-"Safe Space" = "Safe Space";
 "Settings" = "Settings";
 
 /* Common */
@@ -189,6 +188,7 @@
 "Refresh Metrics" = "Refresh Metrics";
 
 /* Safe Space */
+"Safe Space" = "Safe Space";
 "%lld MB" = "%lld MB";
 "<1 MB" = "<1 MB";
 "Reclaimable Storage" = "Reclaimable Storage";
