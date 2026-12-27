@@ -123,6 +123,22 @@ final class ServerGalleryTests: XCTestCase {
         }
     }
 
+    /// Closing then would lose the result and allow a second reclaim.
+    func testTabSwitchKeepsSafeSpaceOpenMidReclaim() async throws {
+        let controller = try host(MidReclaimSheetHarness())
+        try await wait {
+            controller.presentedViewController.map { self.showsTitle("Safe Space", in: $0) } ?? false
+        }
+        try await settle()
+
+        for name in [Notification.Name.branchdamSwitchToSettings, .branchdamSwitchToSync] {
+            NotificationCenter.default.post(name: name, object: nil)
+            // Outlasts the dismissal animation, during which the sheet is still presented.
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+            XCTAssertNotNil(controller.presentedViewController, name.rawValue)
+        }
+    }
+
     private func showsTitle(_ title: String, in controller: UIViewController) -> Bool {
         find(UINavigationBar.self, in: controller.view) { $0.topItem?.title == title } != nil
     }
@@ -714,5 +730,26 @@ final class ServerGalleryTests: XCTestCase {
         let shown = try await renderDetail(core).joined(separator: "\n")
         XCTAssertTrue(shown.contains("Update the branchDAM server to see more details"), shown)
         XCTAssertTrue(shown.contains("TIER3_MASTER_ARCHIVE"), shown)
+    }
+}
+
+/// Safe Space over a tab that a switch request leaves, as under ContentView.
+private struct MidReclaimSheetHarness: View {
+    @State private var tab = 0
+    @State private var isShowingSafeSpace = false
+
+    var body: some View {
+        TabView(selection: $tab) {
+            Color.clear
+                .sheet(isPresented: $isShowingSafeSpace) { SafeSpaceView(isProcessing: true) }
+                .onAppear { isShowingSafeSpace = true }
+                .tabItem { Text("First") }
+                .tag(0)
+            Color.clear
+                .tabItem { Text("Second") }
+                .tag(1)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .branchdamSwitchToSettings)) { _ in tab = 1 }
+        .onReceive(NotificationCenter.default.publisher(for: .branchdamSwitchToSync)) { _ in tab = 1 }
     }
 }

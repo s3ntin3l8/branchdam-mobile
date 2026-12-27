@@ -27,6 +27,11 @@ public struct SafeSpaceView: View {
 
     public init() {}
 
+    /// Lets a test hold the screen in the mid-reclaim state.
+    init(isProcessing: Bool) {
+        _isProcessing = State(initialValue: isProcessing)
+    }
+
     private var target: FreeUpTarget { kind == .oldest ? oldestTarget : largestTarget }
 
     /// What the picked mode would free from the selected groups.
@@ -185,9 +190,14 @@ public struct SafeSpaceView: View {
             }
         }
         .interactiveDismissDisabled(isProcessing)
-        // This screen is a sheet: close it so the requested tab shows.
-        .onReceive(NotificationCenter.default.publisher(for: .branchdamSwitchToSettings)) { _ in dismiss() }
-        .onReceive(NotificationCenter.default.publisher(for: .branchdamSwitchToSync)) { _ in dismiss() }
+        // This screen is a sheet: close it so the requested tab shows. Not
+        // mid-reclaim: dismiss() ignores interactiveDismissDisabled.
+        .onReceive(NotificationCenter.default.publisher(for: .branchdamSwitchToSettings)) { _ in dismissUnlessProcessing() }
+        .onReceive(NotificationCenter.default.publisher(for: .branchdamSwitchToSync)) { _ in dismissUnlessProcessing() }
+    }
+
+    private func dismissUnlessProcessing() {
+        if !isProcessing { dismiss() }
     }
 
     /// A LocalizedStringKey (not a String) so the title is looked up in
