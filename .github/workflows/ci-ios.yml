@@ -44,6 +44,8 @@ jobs:
               - 'go.sum'
               - 'third_party/**'
               - 'scripts/build-mobile.sh'
+              - 'scripts/ios-sim-dest.sh'
+              - 'Makefile'
               - '.github/workflows/ci-ios.yml'
 
   # A platform is skipped through the reusable workflow's run-* inputs, never
