@@ -2,12 +2,17 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
 	"github.com/s3ntin3l8/branchdam-mobile/core/client"
 	"github.com/s3ntin3l8/branchdam-mobile/core/queue"
 )
+
+// ErrInvalidRemovalResult is returned by RecordRemovalResults when a result
+// value is not one of the four allowed outcomes.
+var ErrInvalidRemovalResult = errors.New("invalid removal result")
 
 // PendingRemoval is a removal waiting for the user: the server trashed the
 // item "everywhere" and asks this phone to remove its copy. A removal whose
@@ -131,7 +136,7 @@ func (e *Engine) RecordRemovalResults(ctx context.Context, results map[int64]str
 		switch r {
 		case client.RemovalRemoved, client.RemovalDeclined, client.RemovalNotFound, client.RemovalKeptModified:
 		default:
-			return fmt.Errorf("removal %d: unknown result %q", id, r)
+			return fmt.Errorf("%w: removal %d: unknown result %q", ErrInvalidRemovalResult, id, r)
 		}
 	}
 	if _, err := e.q.RecordRemovalResults(results); err != nil {

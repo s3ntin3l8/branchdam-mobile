@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -196,8 +197,8 @@ func TestRecordRemovalResults_AcksRemovedAndDeclined(t *testing.T) {
 	if pending, _ := eng.GetPendingRemovals(); len(pending) != 0 {
 		t.Errorf("pending = %+v, want none after the decisions", pending)
 	}
-	if err := eng.RecordRemovalResults(context.Background(), map[int64]string{1: "bogus"}); err == nil {
-		t.Error("an unknown result was accepted")
+	if err := eng.RecordRemovalResults(context.Background(), map[int64]string{1: "bogus"}); !errors.Is(err, ErrInvalidRemovalResult) {
+		t.Errorf("unknown result err = %v, want ErrInvalidRemovalResult", err)
 	}
 }
 

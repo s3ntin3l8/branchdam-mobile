@@ -2,6 +2,7 @@ package branchdam
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -84,5 +85,33 @@ func TestSyncBatch_FetchesAndAcksRemovals(t *testing.T) {
 	}
 	if err := e.RecordRemovalResults(`{"x":"removed"}`); err == nil {
 		t.Error("a non-numeric removal id was accepted")
+	}
+}
+
+func TestRecordRemovalResults_ErrorCodes(t *testing.T) {
+	e, err := NewEngine(EngineOptions{
+		DBPath: filepath.Join(t.TempDir(), "engine.db"), BaseURL: "https://example.test",
+		APIKey: "k", AgentID: "pixel",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+
+	// Unknown status is a validation error -> CodeInvalidInput.
+	err = e.RecordRemovalResults(`{"1":"bogus"}`)
+	var be *Error
+	if !errors.As(err, &be) || be.Code != CodeInvalidInput {
+		t.Fatalf("unknown status err = %v, want *Error with Code=%s", err, CodeInvalidInput)
+	}
+
+	// Simulate a DB failure (e.g. SQLITE_BUSY / I/O error) -> CodeDBError.
+	if err := e.queue.DB().Close(); err != nil {
+		t.Fatalf("close underlying db: %v", err)
+	}
+	err = e.RecordRemovalResults(`{"1":"removed"}`)
+	be = nil
+	if !errors.As(err, &be) || be.Code != CodeDBError {
+		t.Fatalf("db error err = %v, want *Error with Code=%s", err, CodeDBError)
 	}
 }

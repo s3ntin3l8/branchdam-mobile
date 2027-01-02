@@ -711,6 +711,7 @@ const maxRemovalPages = 40
 func (c *Client) ListRemovals(ctx context.Context) ([]Removal, error) {
 	var all []Removal
 	cursor := ""
+	seen := map[string]bool{}
 	for range maxRemovalPages {
 		page, err := c.ListRemovalsPage(ctx, cursor, MaxRemovalPageSize)
 		if err != nil {
@@ -720,6 +721,10 @@ func (c *Client) ListRemovals(ctx context.Context) ([]Removal, error) {
 		if page.NextCursor == "" {
 			return all, nil
 		}
+		if seen[page.NextCursor] {
+			return nil, fmt.Errorf("list removals: server repeated cursor %q", page.NextCursor)
+		}
+		seen[page.NextCursor] = true
 		cursor = page.NextCursor
 	}
 	return nil, fmt.Errorf("list removals: more than %d pages", maxRemovalPages)

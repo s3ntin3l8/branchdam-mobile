@@ -883,7 +883,10 @@ func (e *Engine) RecordRemovalResults(resultsJSON string) error {
 		if errors.As(err, &be) {
 			return be
 		}
-		return newError(CodeInvalidInput, "record removal results: %v", err)
+		if errors.Is(err, engine.ErrInvalidRemovalResult) {
+			return newError(CodeInvalidInput, "record removal results: %v", err)
+		}
+		return newError(CodeDBError, "record removal results: %v", err)
 	}
 	return nil
 }

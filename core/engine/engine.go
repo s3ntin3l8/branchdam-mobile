@@ -450,6 +450,15 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 		}
 	}
 
+	var staleTusURL string
+	// Deferred before uploadRecordMu.Lock/Unlock so any network TusDelete
+	// always runs after the lock is released (LIFO).
+	defer func() {
+		if staleTusURL != "" {
+			e.deleteTusUpload(context.Background(), staleTusURL)
+		}
+	}()
+
 	e.uploadRecordMu.Lock()
 	defer e.uploadRecordMu.Unlock()
 
@@ -465,7 +474,8 @@ func (e *Engine) EnqueueLocalCaptureWithBaseline(localPath, filename string, cap
 	// Dedup gate: check if this blake3Hash is already queued or uploaded
 	if existing, err := e.q.GetUploadItemByBlake3Hash(fullHash); err == nil && existing != nil {
 		recordNode := existing.NodeUUID
-		requeued, err := e.requeueIfNeeded(existing, forced, localPath, srcPathHash, sizeBytes, mtime)
+		var requeued *queue.UploadItem
+		requeued, staleTusURL, err = e.requeueIfNeeded(existing, forced, localPath, srcPathHash, sizeBytes, mtime)
 		if err != nil {
 			return nil, err
 		}
@@ -1446,133 +1456,6 @@ func (e *Engine) deleteTusUpload(ctx context.Context, uploadURL string) {
 	if err := e.c.TusDelete(delCtx, uploadURL); err != nil {
 		slog.Warn("engine: deleting abandoned tus upload failed", "err", err)
 	}
-}
-
-// SyncEvents dispatches pending events with the default SyncPolicy. See
-// SyncEventsWithPolicy.
-func (e *Engine) SyncEvents(ctx context.Context, batchSize int) (int, error) {
-	return e.SyncEventsWithPolicy(ctx, batchSize, SyncPolicy{})
-}
-
-// SyncEventsWithPolicy dispatches pending lifecycle events to the central
-// branchDAM server and returns how many were accepted. Lineage and delete
-// events are translated from their queued local-ID form into the server's
-// schema first (see planEvent): an event whose media has not reached the
-// server yet is deferred without using a retry, one with nothing to act on
-// is SKIPPED, and one the server could never accept is FAILED without
-// being sent. A 4xx answer other than 401/403/408/429 is terminal for that
-// event (FAILED with the status and response body), so one bad payload
-// cannot jam the queue; transport errors, 5xx, 408 and 429 are retried.
-// A 401/403 stops the batch and is returned as a client.ClientError with
-// CodeAuthFailed or CodeAccountDisabled; a server that cannot be reached at all stops it with a
-// NETWORK_ERROR wrapping ErrServerUnreachable (see checkReachable); and
-// cancellation or the batch deadline stops it too: in
-// those cases the event in flight and every event not yet reached go back
-// to PENDING without using a retry.
-func (e *Engine) SyncEventsWithPolicy(ctx context.Context, batchSize int, policy SyncPolicy) (int, error) {
-	if batchSize <= 0 {
-		batchSize = 10
-	}
-	p := policy.normalized()
-
-	e.syncMu.Lock()
-	defer e.syncMu.Unlock()
-
-	// B.2.2: see SyncUploads.
-	cancelled := e.cancelRequested.Swap(false)
-
-	if cancelled {
-		slog.Info("engine: event sync cancelled before claim")
-		return 0, ctx.Err()
-	}
-
-	e.reclaimStaleClaims()
-
-	if ok, err := e.confirmPairing(ctx); !ok {
-		return 0, err
-	}
-
-	events, err := e.q.ClaimPendingEvents(batchSize, p.RetryBackoffSecs, p.MaxRetries)
-	if err != nil {
-		return 0, fmt.Errorf("claim events failed: %w", err)
-	}
-
-	e.learnReviewScope(ctx, events)
-
-	sentCount := 0
-	for i, evt := range events {
-		if e.cancelRequested.Load() || ctx.Err() != nil {
-			e.releaseEvents(events[i:])
-			return sentCount, ctx.Err()
-		}
-
-		plan := e.planEvent(evt)
-		switch plan.action {
-		case actionDefer:
-			_ = e.q.MarkEventDeferred(evt.ID, plan.reason)
-			continue
-		case actionSkip:
-			slog.Info("engine: event not sent", "eventUUID", evt.EventUUID, "eventType", evt.EventType, "reason", plan.reason)
-			_ = e.q.MarkEventTerminal(evt.ID, queue.EventSkipped, plan.reason)
-			continue
-		case actionFail:
-			slog.Warn("engine: event dropped", "eventUUID", evt.EventUUID, "eventType", evt.EventType, "reason", plan.reason)
-			_ = e.q.MarkEventTerminal(evt.ID, queue.EventFailed, plan.reason)
-			continue
-		case actionRetry:
-			_ = e.q.MarkEventFailed(evt.ID, plan.reason, p.MaxRetries)
-			continue
-		}
-
-		_, err := e.c.SubmitEvent(ctx, evt.EventUUID, evt.EventType, plan.payload)
-		if err != nil {
-			// Cancelled, or out of batch time, mid-request: not the
-			// event's fault, and nothing to probe for.
-			if e.cancelRequested.Load() || ctx.Err() != nil {
-				e.releaseEvents(events[i:])
-				return sentCount, ctx.Err()
-			}
-			reachErr := e.checkReachable(ctx, err)
-			// Cancelled during the probe.
-			if e.cancelRequested.Load() || ctx.Err() != nil {
-				e.releaseEvents(events[i:])
-				return sentCount, ctx.Err()
-			}
-			if client.IsAuthError(err) {
-				slog.Warn("engine: server rejected device credentials; stopping event batch", "eventUUID", evt.EventUUID)
-				e.releaseEvents(events[i:])
-				return sentCount, err
-			}
-			if reachErr != nil {
-				e.releaseEvents(events[i:])
-				return sentCount, reachErr
-			}
-			var ce *client.ClientError
-			if errors.As(err, &ce) && ce.StatusCode != 0 &&
-				(client.IsPermanentError(err) || !client.IsRetryableStatus(ce.StatusCode)) {
-				reason := fmt.Sprintf("server rejected event: http %d", ce.StatusCode)
-				if ce.Body != "" {
-					reason += ": " + ce.Body
-				}
-				slog.Warn("engine: event rejected by server", "eventUUID", evt.EventUUID, "eventType", evt.EventType, "status", ce.StatusCode)
-				_ = e.q.MarkEventTerminal(evt.ID, queue.EventFailed, reason)
-				continue
-			}
-			_ = e.q.MarkEventFailed(evt.ID, err.Error(), p.MaxRetries)
-			continue
-		}
-
-		if err := e.q.MarkEventSent(evt.ID); err != nil {
-			// Still IN_PROGRESS; hand it back. Re-sending reuses the
-			// event UUID, which the server treats as idempotent.
-			e.releaseEvents([]*queue.EventItem{evt})
-			continue
-		}
-
-		sentCount++
-	}
-
-	return sentCount, nil
 }
 
 // CheckSafeSpaceCandidates queries the server to determine which local items are safely archived.
