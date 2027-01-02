@@ -262,6 +262,9 @@ private final class FakeServerAssetSaving: ServerAssetSaving, @unchecked Sendabl
     var pendingImports = Set<String>()
     var downloadError: Error?
     var recordError: Error?
+    /// When set, only the nth `recordDownloadedMedia` call (1-based) throws.
+    var failingRecordCall: (number: Int, error: Error)?
+    private var recordCalls = 0
     var cancelCalled = false
     var downloadCalls = 0
     var progress: ServerDownloadProgress?
@@ -322,8 +325,10 @@ private final class FakeServerAssetSaving: ServerAssetSaving, @unchecked Sendabl
         sizeBytes: Int64,
         modifiedUnix: Int64
     ) throws {
-        let err = lock.withLock {
+        let err: Error? = lock.withLock {
             events.append("record:\(localID):\(sizeBytes):\(modifiedUnix)")
+            recordCalls += 1
+            if let failing = failingRecordCall, failing.number == recordCalls { return failing.error }
             return recordError
         }
         if let err { throw err }
@@ -429,6 +434,56 @@ final class ServerAssetSaveViewModelTests: XCTestCase {
         XCTAssertFalse(fake.hasPendingImport(createdID))
         let cacheURL = ServerAssetSaveViewModel.downloadCacheURL(nodeUuid: item.nodeUuid, baseDirectory: cacheDir)!
         XCTAssertFalse(FileManager.default.fileExists(atPath: cacheURL.path))
+    }
+
+    private func makeSavingViewModel(_ fake: FakeServerAssetSaving) -> ServerAssetSaveViewModel {
+        ServerAssetSaveViewModel(
+            saving: fake,
+            photoSaver: ServerAssetPhotoSaver(
+                authorizationStatus: { .authorized },
+                createAsset: { _, _, _, _, completion in completion(.success("NEW-ID")) },
+                fetchModifiedUnix: { _ in 1_700_000_123 }
+            ),
+            cacheDirectory: cacheDir,
+            isOnCellular: { false },
+            allowMobileData: { false }
+        )
+    }
+
+    private func pendingImportsChanged(count: Int) -> XCTNSNotificationExpectation {
+        let expectation = XCTNSNotificationExpectation(
+            name: .branchdamPendingImportsChanged, object: nil, notificationCenter: .default
+        )
+        expectation.expectedFulfillmentCount = count
+        return expectation
+    }
+
+    func testSavePostsPendingImportsChanged() async {
+        let viewModel = makeSavingViewModel(FakeServerAssetSaving())
+        let posted = pendingImportsChanged(count: 1)
+
+        viewModel.requestSave(item: makeItem())
+        await viewModel.saveTask?.value
+
+        XCTAssertEqual(viewModel.state, .saved(localID: "NEW-ID"))
+        await fulfillment(of: [posted], timeout: 2)
+    }
+
+    func testFailedBaselineRecordPostsPendingImportsChangedForBothDeletes() async {
+        let fake = FakeServerAssetSaving()
+        fake.failingRecordCall = (2, NSError(domain: "t", code: 1))
+        let viewModel = makeSavingViewModel(fake)
+        // One post per delete: the one before the baseline record, and the catch path's.
+        let posted = pendingImportsChanged(count: 2)
+
+        viewModel.requestSave(item: makeItem())
+        await viewModel.saveTask?.value
+
+        XCTAssertEqual(fake.snapshotEvents().filter { $0 == "deletePending:NEW-ID" }.count, 2)
+        guard case .failed = viewModel.state else {
+            return XCTFail("expected .failed, got \(viewModel.state)")
+        }
+        await fulfillment(of: [posted], timeout: 2)
     }
 
     func testFailedPerformChangesRecordsNothingAndKeepsCacheFile() async {
