@@ -251,6 +251,36 @@ final class AppleCameraRollImportNotifierTests: XCTestCase {
         XCTAssertEqual(afterImport.first?.0, .later)
     }
 
+    func testImportAssetPostsPendingImportsChangedOnlyWhenQueued() async {
+        let notifier = makeNotifier(failing: ["B/L0/001"])
+        // The post is dispatched to the main queue before `importAsset`
+        // resumes, so draining that queue is enough; no wall-clock wait.
+        @Sendable func drainMain() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        await drainMain()
+        let posts = HandledCount()
+        posts.value = 0
+        let observer = NotificationCenter.default.addObserver(
+            forName: .branchdamPendingImportsChanged, object: nil, queue: nil
+        ) { _ in posts.value += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let failed = await notifier.importAsset(
+            PendingImportItem(localId: "B/L0/001", filename: "b.heic", capturedAtUnix: 1, createdAtUnix: 0))
+        await drainMain()
+        XCTAssertEqual(failed, .failed)
+        XCTAssertEqual(posts.value, 0)
+
+        let queued = await notifier.importAsset(
+            PendingImportItem(localId: "A/L0/001", filename: "a.heic", capturedAtUnix: 1, createdAtUnix: 0))
+        await drainMain()
+        XCTAssertEqual(queued, .queued)
+        XCTAssertEqual(posts.value, 1)
+    }
+
     func testGalleryImportOfAnAssetWhoseStagingFailsQueuesNothing() async {
         // The same staging-failure path as above, driven without any wall-clock
         // wait: `importAssets` suspends until the import finishes, so the only

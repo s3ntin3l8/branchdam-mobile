@@ -34,6 +34,8 @@ final class SyncStatusViewModel: ObservableObject {
     /// Asked for by the user, not copied yet.
     @Published var waitingImportCount = 0
     @Published var isApplyingImportAction = false
+    /// The last Import or Skip tap changed nothing.
+    @Published var importActionFailed = false
     /// Notifications are denied and auto-import is off, so new photos are
     /// not announced.
     @Published var showsNotificationsDeniedHint = false
@@ -124,6 +126,7 @@ final class SyncStatusViewModel: ObservableObject {
         } else if let rows {
             // Unreadable is not "nothing pending": keep what is shown.
             pendingImports = rows
+            importActionFailed = false
         }
     }
 
@@ -133,12 +136,14 @@ final class SyncStatusViewModel: ObservableObject {
         let shown = Set(pendingImports.map(\.localId))
         guard !shown.isEmpty, !isApplyingImportAction else { return }
         isApplyingImportAction = true
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            importer.handleAction(action, shownIDs: shown) { _ in
-                continuation.resume()
+        importActionFailed = false
+        let applied = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            importer.handleAction(action, shownIDs: shown) { ok in
+                continuation.resume(returning: ok)
             }
         }
         await reloadPendingImports()
+        importActionFailed = !applied
         isApplyingImportAction = false
         await reloadQueueMetrics()
     }
@@ -701,6 +706,11 @@ public struct SyncStatusView: View {
                 }
             }
             .disabled(viewModel.isApplyingImportAction)
+            if viewModel.importActionFailed {
+                Text("Nothing was changed. Try again.")
+                    .font(.caption)
+                    .foregroundColor(.red)
+            }
         }
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)

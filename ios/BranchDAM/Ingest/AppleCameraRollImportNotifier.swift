@@ -863,6 +863,8 @@ public final class AppleCameraRollImportNotifier: @unchecked Sendable {
         await withCheckedContinuation { continuation in
             queue.async {
                 self.importItem(item) { result in
+                    // A queued asset's pending row is forgotten.
+                    if result == .queued { Self.postPendingImportsChanged() }
                     continuation.resume(returning: result)
                 }
             }

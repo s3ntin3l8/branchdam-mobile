@@ -257,6 +257,26 @@ final class SyncStatusViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testFailedImportActionIsReportedUntilTheListReadsAgain() async {
+        let engine = FakePendingImportEngine()
+        stage("A", in: engine)
+        let vm = makeImportViewModel(engine: engine)
+        await vm.reloadPendingImports()
+
+        engine.failListing = true
+        await vm.applyImportAction(.importNow)
+
+        XCTAssertTrue(vm.importActionFailed)
+        XCTAssertFalse(vm.isApplyingImportAction)
+        XCTAssertTrue(engine.enqueued.isEmpty)
+
+        engine.failListing = false
+        await vm.reloadPendingImports()
+
+        XCTAssertFalse(vm.importActionFailed)
+    }
+
+    @MainActor
     func testImportQueuesOnlyTheShownAssets() async {
         let engine = FakePendingImportEngine()
         stage("A", in: engine)

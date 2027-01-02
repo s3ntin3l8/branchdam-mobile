@@ -1013,15 +1013,20 @@ final class GalleryViewModelTests: XCTestCase {
         final class Gate: @unchecked Sendable {
             private let lock = NSLock()
             private var continuation: CheckedContinuation<Void, Never>?
+            // `open()` can run before `wait()` has stored its continuation.
+            private var isOpen = false
             func wait() async {
                 await withCheckedContinuation { cont in
                     lock.lock()
-                    continuation = cont
+                    let alreadyOpen = isOpen
+                    if !alreadyOpen { continuation = cont }
                     lock.unlock()
+                    if alreadyOpen { cont.resume() }
                 }
             }
             func open() {
                 lock.lock()
+                isOpen = true
                 let cont = continuation
                 continuation = nil
                 lock.unlock()
