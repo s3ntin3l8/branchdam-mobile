@@ -425,6 +425,7 @@ final class ServerAssetSaveViewModel: ObservableObject {
                         modifiedUnix: 0
                     )
                     _ = saving.deletePendingImport(localID: localID)
+                    AppleCameraRollImportNotifier.postPendingImportsChanged()
                     let modifiedUnix = photoSaver.fetchModifiedUnix(localID)
                     try saving.recordDownloadedMedia(
                         localID: localID,
@@ -436,6 +437,7 @@ final class ServerAssetSaveViewModel: ObservableObject {
                     continuation.resume()
                 } catch {
                     _ = saving.deletePendingImport(localID: localID)
+                    AppleCameraRollImportNotifier.postPendingImportsChanged()
                     continuation.resume(throwing: error)
                 }
             }
