@@ -325,7 +325,7 @@ private final class FakeServerAssetSaving: ServerAssetSaving, @unchecked Sendabl
         sizeBytes: Int64,
         modifiedUnix: Int64
     ) throws {
-        let err = lock.withLock {
+        let err: Error? = lock.withLock {
             events.append("record:\(localID):\(sizeBytes):\(modifiedUnix)")
             recordCalls += 1
             if let failing = failingRecordCall, failing.number == recordCalls { return failing.error }
