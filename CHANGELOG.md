@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.28](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.27...branchdam-mobile-v0.7.28) (2027-01-02)
+
+
+### Bug Fixes
+
+* **core:** clone http.DefaultTransport with timeouts, harden FetchServerThumbnail temp file, and check rerootedPath containment ([36dc020](https://github.com/s3ntin3l8/branchdam-mobile/commit/36dc020727b89a680e4ec2e593383fc62f12940f))
+* **ios:** refresh the pending import card after saving a server asset ([ec5b2d5](https://github.com/s3ntin3l8/branchdam-mobile/commit/ec5b2d51a82d1716a91ff9c47fd3976c4a0a30df))
+
 ## [0.7.27](https://github.com/s3ntin3l8/branchdam-mobile/compare/branchdam-mobile-v0.7.26...branchdam-mobile-v0.7.27) (2026-12-27)
 
 
