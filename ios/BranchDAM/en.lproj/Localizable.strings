@@ -294,6 +294,11 @@
 "The camera is restricted on this device, for example by Screen Time or device management. Enter the server details manually." = "The camera is restricted on this device, for example by Screen Time or device management. Enter the server details manually.";
 "The camera could not be started. Try again, or enter the server details manually." = "The camera could not be started. Try again, or enter the server details manually.";
 "This is not a branchDAM pairing code." = "This is not a branchDAM pairing code.";
+"Pair with Server" = "Pair with Server";
+"Server: %@\nAgent ID: %@" = "Server: %1$@\nAgent ID: %2$@";
+"Server URL is required" = "Server URL is required";
+"URL must use HTTPS" = "URL must use HTTPS";
+"URL must use HTTPS or a local development host" = "URL must use HTTPS or a local development host";
 
 /* SD card import */
 "USB-C SD Card Detected" = "USB-C SD Card Detected";

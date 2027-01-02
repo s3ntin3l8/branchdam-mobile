@@ -67,6 +67,9 @@ final class PairingController: ObservableObject {
         return connect(url: lastRequest.url, key: lastRequest.key, agentId: lastRequest.agentId)
     }
 
+    // Validate the server URL before mutating Keychain, UserDefaults, or
+    // PairingStatus so an invalid or non-HTTPS URL never overwrites working
+    // credentials.
     // T2-5: persist the API key -- and the agent ID the server bound it
     // to -- into the iOS keychain before the bridge opens the engine, so
     // every later launch reopens as the same agent. An empty key clears
@@ -74,11 +77,23 @@ final class PairingController: ObservableObject {
     // If the Keychain refuses the write, nothing is changed and the user
     // is told, rather than connecting with credentials that would be gone
     // at the next launch.
-    static func pair(url: String, key: String, agentId rawAgentId: String) async -> PairingResult {
+    static func pair(
+        url rawUrl: String,
+        key: String,
+        agentId rawAgentId: String,
+        store: SecretStore = AppleKeychain.shared,
+        defaults: UserDefaults = .standard,
+        isDebug: Bool = UrlValidator.isDebugBuild
+    ) async -> PairingResult {
+        let url = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let validationError = UrlValidator.validationError(for: url, isDebug: isDebug) {
+            return .failed(validationError)
+        }
+
         let agentId = rawAgentId.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedAgentId = agentId.isEmpty ? BranchDamCoreBridge.defaultAgentID : agentId
         do {
-            try PairingCredentialStore(store: AppleKeychain.shared).save(apiKey: key, agentId: resolvedAgentId)
+            try PairingCredentialStore(store: store).save(apiKey: key, agentId: resolvedAgentId)
         } catch let error as PairingStoreError {
             return .failed(error.message)
         } catch {
@@ -87,11 +102,11 @@ final class PairingController: ObservableObject {
 
         // The only place the URL is stored. It is the configured one that
         // confirmPairing below checks against.
-        UserDefaults.standard.set(url, forKey: BranchDamKeys.serverUrl.rawValue)
+        defaults.set(url, forKey: BranchDamKeys.serverUrl.rawValue)
 
         // A confirmation made for another server no longer holds: the
         // device is unpaired until this URL answers.
-        PairingStatus.invalidateIfServerChanged(serverUrl: url)
+        PairingStatus.invalidateIfServerChanged(defaults: defaults, serverUrl: url)
 
         let paths = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)
         let dbPath = paths[0].appendingPathComponent("branchdam_queue.db").path
@@ -100,7 +115,8 @@ final class PairingController: ObservableObject {
             dbPath: dbPath,
             baseURL: url,
             apiKey: key,
-            agentID: resolvedAgentId
+            agentID: resolvedAgentId,
+            devCleartextHosts: UrlValidator.cleartextHostsCsv(isDebug: isDebug)
         )
         // Opening the engine does not prove the server answered; only
         // a reachability check without an error counts as connected.
@@ -113,8 +129,8 @@ final class PairingController: ObservableObject {
         if case .connected = result {
             // Confirm only the URL that was tested, not one another
             // attempt stored while the check ran.
-            PairingStatus.confirmPairing(testedServerUrl: url)
-            PairingPostConnect.run()
+            PairingStatus.confirmPairing(defaults: defaults, testedServerUrl: url)
+            PairingPostConnect.run(defaults: defaults)
         }
         return result
     }
@@ -166,6 +182,8 @@ struct ConnectionForm<Status: View>: View {
     @State private var apiKey = ""
     @State private var agentId = ""
     @State private var showQrScanner = false
+    @State private var scannedConfig: ApplePairingConfig?
+    @State private var pendingQrConfig: ApplePairingConfig?
 
     init(controller: PairingController, @ViewBuilder status: () -> Status) {
         self.controller = controller
@@ -203,14 +221,54 @@ struct ConnectionForm<Status: View>: View {
             apiKey = AppleKeychain.shared.apiKey ?? ""
             agentId = PairingCredentialStore(store: AppleKeychain.shared).resolvedAgentID()
         }
-        .sheet(isPresented: $showQrScanner) {
+        .sheet(isPresented: $showQrScanner, onDismiss: {
+            if let config = scannedConfig {
+                scannedConfig = nil
+                pendingQrConfig = config
+            }
+        }) {
             // This form is the manual entry, so closing the scanner is enough.
             QrScanSheet(onEnterManually: {}) { config in
-                serverUrl = config.serverUrl
-                apiKey = config.apiKey
-                agentId = config.agentId
-                controller.connect(url: config.serverUrl, key: config.apiKey, agentId: config.agentId)
+                scannedConfig = config
             }
+        }
+        .qrPairingConfirmationAlert(config: $pendingQrConfig) { config in
+            serverUrl = config.serverUrl
+            apiKey = config.apiKey
+            agentId = config.agentId
+            controller.connect(url: config.serverUrl, key: config.apiKey, agentId: config.agentId)
+        }
+    }
+}
+
+// MARK: - QR pairing confirmation
+
+extension View {
+    /// Presents a confirmation alert displaying the scanned server URL and
+    /// agent ID before connecting, so scanning an unexpected QR code never
+    /// silently overwrites Keychain credentials or UserDefaults.
+    @MainActor
+    func qrPairingConfirmationAlert(
+        config: Binding<ApplePairingConfig?>,
+        onConfirm: @escaping @MainActor (ApplePairingConfig) -> Void
+    ) -> some View {
+        alert(
+            "Pair with Server",
+            isPresented: Binding(
+                get: { config.wrappedValue != nil },
+                set: { if !$0 { config.wrappedValue = nil } }
+            ),
+            presenting: config.wrappedValue
+        ) { scanned in
+            Button("Save and Connect") {
+                config.wrappedValue = nil
+                onConfirm(scanned)
+            }
+            Button("Cancel", role: .cancel) {
+                config.wrappedValue = nil
+            }
+        } message: { scanned in
+            Text("Server: \(scanned.serverUrl)\nAgent ID: \(scanned.agentId)")
         }
     }
 }

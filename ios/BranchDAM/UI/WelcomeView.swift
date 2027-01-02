@@ -251,6 +251,8 @@ private struct OnboardingPairPage: View {
     @State private var showQrScanner = false
     @State private var showManualEntry = false
     @State private var enterManuallyAfterScan = false
+    @State private var scannedConfig: ApplePairingConfig?
+    @State private var pendingQrConfig: ApplePairingConfig?
 
     var body: some View {
         VStack(spacing: 24) {
@@ -277,16 +279,22 @@ private struct OnboardingPairPage: View {
                 .padding(.bottom, 16)
         }
         .sheet(isPresented: $showQrScanner, onDismiss: {
-            // Two sheets cannot be up at once: open the form once the
-            // scanner has closed.
+            // Two presentations cannot be up at once: open the manual form
+            // or the QR confirmation alert once the scanner has closed.
             if enterManuallyAfterScan {
                 enterManuallyAfterScan = false
                 showManualEntry = true
+            } else if let config = scannedConfig {
+                scannedConfig = nil
+                pendingQrConfig = config
             }
         }) {
             QrScanSheet(onEnterManually: { enterManuallyAfterScan = true }) { config in
-                controller.connect(url: config.serverUrl, key: config.apiKey, agentId: config.agentId)
+                scannedConfig = config
             }
+        }
+        .qrPairingConfirmationAlert(config: $pendingQrConfig) { config in
+            controller.connect(url: config.serverUrl, key: config.apiKey, agentId: config.agentId)
         }
         .sheet(isPresented: $showManualEntry) {
             NavigationStack {
