@@ -2,11 +2,13 @@ package client
 
 import (
 	"context"
+	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // TestDefaultClientsRefuseTLSDowngrade: an https server that redirects to
@@ -151,5 +153,72 @@ func TestRefuseUnsafeRedirectDefaultPorts(t *testing.T) {
 		if err := refuseUnsafeRedirect(req(c.to), []*http.Request{req(c.from)}); err == nil {
 			t.Errorf("%s -> %s allowed", c.from, c.to)
 		}
+	}
+}
+
+func TestNewClientClonesDefaultTransport(t *testing.T) {
+	defaultTr := http.DefaultTransport.(*http.Transport)
+	c := New(Config{BaseURL: "https://dam.example", APIKey: "k", AgentID: "a"})
+	defer c.Close()
+
+	if c.httpClient.Timeout != 30*time.Second {
+		t.Errorf("httpClient.Timeout = %v, want 30s", c.httpClient.Timeout)
+	}
+	if c.uploadClient.Timeout != 0 {
+		t.Errorf("uploadClient.Timeout = %v, want 0", c.uploadClient.Timeout)
+	}
+
+	httpTr, ok := c.httpClient.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("httpClient.Transport = %T, want *http.Transport", c.httpClient.Transport)
+	}
+	uploadTr, ok := c.uploadClient.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("uploadClient.Transport = %T, want *http.Transport", c.uploadClient.Transport)
+	}
+	if httpTr == defaultTr || uploadTr == defaultTr || httpTr == uploadTr {
+		t.Fatal("transports must be independent clones of http.DefaultTransport")
+	}
+
+	for name, tr := range map[string]*http.Transport{"httpClient": httpTr, "uploadClient": uploadTr} {
+		if tr.TLSClientConfig == nil || tr.TLSClientConfig.MinVersion != tls.VersionTLS12 {
+			t.Errorf("%s: TLSClientConfig.MinVersion not TLS 1.2: %+v", name, tr.TLSClientConfig)
+		}
+		if tr.TLSHandshakeTimeout != defaultTr.TLSHandshakeTimeout || tr.TLSHandshakeTimeout <= 0 {
+			t.Errorf("%s: TLSHandshakeTimeout = %v, want %v", name, tr.TLSHandshakeTimeout, defaultTr.TLSHandshakeTimeout)
+		}
+		if tr.IdleConnTimeout != defaultTr.IdleConnTimeout || tr.IdleConnTimeout <= 0 {
+			t.Errorf("%s: IdleConnTimeout = %v, want %v", name, tr.IdleConnTimeout, defaultTr.IdleConnTimeout)
+		}
+		if tr.DialContext == nil {
+			t.Errorf("%s: DialContext is nil", name)
+		}
+		if tr.Proxy == nil {
+			t.Errorf("%s: Proxy is nil", name)
+		}
+		if !tr.ForceAttemptHTTP2 {
+			t.Errorf("%s: ForceAttemptHTTP2 = false, want true", name)
+		}
+	}
+
+	// Close on a nil client is a no-op.
+	var nilClient *Client
+	nilClient.Close()
+}
+
+func TestNewClientHTTPTimeoutConfig(t *testing.T) {
+	c := New(Config{
+		BaseURL:     "https://dam.example",
+		APIKey:      "k",
+		AgentID:     "a",
+		HTTPTimeout: 7 * time.Second,
+	})
+	defer c.Close()
+
+	if c.httpClient.Timeout != 7*time.Second {
+		t.Errorf("httpClient.Timeout = %v, want 7s", c.httpClient.Timeout)
+	}
+	if c.uploadClient.Timeout != 0 {
+		t.Errorf("uploadClient.Timeout = %v, want 0 (uploads rely on request context)", c.uploadClient.Timeout)
 	}
 }

@@ -117,7 +117,15 @@ func rerootedPath(path string, roots map[string]string) (string, bool) {
 	if at < 0 {
 		return "", false
 	}
-	moved := filepath.Join(root, filepath.FromSlash(rel))
+	fromSlash := filepath.FromSlash(rel)
+	if filepath.IsAbs(rel) || filepath.IsAbs(fromSlash) {
+		return "", false
+	}
+	moved := filepath.Join(root, fromSlash)
+	relToRoot, err := filepath.Rel(root, moved)
+	if err != nil || relToRoot == ".." || strings.HasPrefix(relToRoot, ".."+string(filepath.Separator)) {
+		return "", false
+	}
 	return moved, isRegularFile(moved)
 }
 

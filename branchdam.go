@@ -1549,6 +1549,7 @@ func NewEngine(opts EngineOptions) (*Engine, error) {
 		APIKey:        opts.APIKey,
 		AgentID:       opts.AgentID,
 		ClientVersion: opts.ClientVersion,
+		HTTPTimeout:   time.Duration(opts.HTTPTimeoutSec) * time.Second,
 		HTTPClient:    nil,
 		UploadClient:  nil,
 	})
@@ -1573,8 +1574,8 @@ func NewEngine(opts EngineOptions) (*Engine, error) {
 	return e, nil
 }
 
-// Close releases the SQLite database. Idempotent; calling Close on an
-// already-closed Engine returns nil.
+// Close releases idle HTTP connections and closes the SQLite database.
+// Idempotent; calling Close on an already-closed Engine returns nil.
 func (e *Engine) Close() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -1582,6 +1583,9 @@ func (e *Engine) Close() error {
 		return nil
 	}
 	e.closed = true
+	if e.client != nil {
+		e.client.Close()
+	}
 	if e.queue != nil {
 		if err := e.queue.Close(); err != nil {
 			return newError(CodeDBError, "close queue: %v", err)
@@ -1606,16 +1610,20 @@ func (e *Engine) requireOpen() *Error {
 const fetchThumbnailTimeout = 20 * time.Second
 
 // FetchServerThumbnail downloads the server's thumbnail for nodeUUID into
-// destPath. It writes destPath+".part" and renames it over destPath only after
-// the whole body arrived, so destPath is either absent/old or a complete
-// image; the part file is removed on every failure. found is false, with no
-// file written, when the server has no thumbnail for the node. Errors carry
-// the same codes as ListServerAssets (AUTH_FAILED, SERVER_UNSUPPORTED for a
-// non-image 200, INVALID_INPUT for a bad UUID or empty path, NETWORK_ERROR,
-// RESPONSE_TOO_LARGE for a body over 4 MiB).
+// destPath. It writes a unique *.part temp file in destPath's directory and
+// renames it over destPath only after the whole body arrived, so destPath is
+// either absent/old or a complete image; the part file is removed on every
+// failure. found is false, with no file written, when the server has no
+// thumbnail for the node. Errors carry the same codes as ListServerAssets
+// (AUTH_FAILED, SERVER_UNSUPPORTED for a non-image 200, INVALID_INPUT for a
+// bad UUID or empty path, NETWORK_ERROR, RESPONSE_TOO_LARGE for a body over
+// 4 MiB).
 func (e *Engine) FetchServerThumbnail(nodeUUID, destPath string) (found bool, err error) {
 	if err := e.requireOpen(); err != nil {
 		return false, err
+	}
+	if !client.ValidNodeUUID(nodeUUID) {
+		return false, newError(CodeInvalidInput, "fetch server thumbnail: node uuid is not a UUID")
 	}
 	if destPath == "" {
 		return false, newError(CodeInvalidInput, "fetch server thumbnail: empty destination path")
@@ -1623,11 +1631,11 @@ func (e *Engine) FetchServerThumbnail(nodeUUID, destPath string) (found bool, er
 	ctx, cancel := context.WithTimeout(context.Background(), fetchThumbnailTimeout)
 	defer cancel()
 
-	part := destPath + ".part"
-	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	f, err := os.CreateTemp(filepath.Dir(destPath), filepath.Base(destPath)+".*.part")
 	if err != nil {
 		return false, newError(CodeIOError, "fetch server thumbnail: create part file: %v", err)
 	}
+	part := f.Name()
 	ok := false
 	defer func() {
 		if !ok {
