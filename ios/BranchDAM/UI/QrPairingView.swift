@@ -3,7 +3,7 @@ import Photos
 
 // MARK: - Models
 
-public struct ApplePairingConfig: Equatable {
+public struct ApplePairingConfig: Equatable, Sendable {
     public let serverUrl: String
     public let apiKey: String
     public let agentId: String
@@ -17,23 +17,32 @@ public struct ApplePairingConfig: Equatable {
 
 public class AppleQrParser {
     public static func parse(uriString: String) -> ApplePairingConfig? {
-        guard uriString.hasPrefix("branchdam://") else { return nil }
-        var body = uriString.replacingOccurrences(of: "branchdam://", with: "")
+        let prefix = "branchdam://"
+        guard uriString.hasPrefix(prefix) else { return nil }
+        var body = String(uriString.dropFirst(prefix.count))
         if body.hasPrefix("?") { body.removeFirst() }
 
         var dict = [String: String]()
         for comp in body.components(separatedBy: "&") where !comp.isEmpty {
-            let pair = comp.components(separatedBy: "=")
-            guard pair.count == 2,
-                  let decoded = pair[1].removingPercentEncoding else {
+            guard let eqIndex = comp.firstIndex(of: "=") else {
                 return nil
             }
-            dict[pair[0]] = decoded
+            let name = String(comp[..<eqIndex])
+            let rawValue = String(comp[comp.index(after: eqIndex)...])
+            guard let decoded = rawValue.removingPercentEncoding else {
+                return nil
+            }
+            dict[name] = decoded
         }
 
-        guard let server = dict["server"], !server.isEmpty else { return nil }
+        guard let server = dict["server"],
+              !server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
         let key = dict["key"] ?? ""
-        let agent = dict["agent"].flatMap { $0.isEmpty ? nil : $0 } ?? "iphone-companion"
+        let agent = dict["agent"].flatMap {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+        } ?? "iphone-companion"
 
         return ApplePairingConfig(serverUrl: server, apiKey: key, agentId: agent)
     }

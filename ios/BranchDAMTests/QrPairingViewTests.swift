@@ -93,6 +93,34 @@ final class QrPairingViewTests: XCTestCase {
         XCTAssertEqual(config?.apiKey, "abc=def")
     }
 
+    func testParseHandlesUnencodedEqualsInParameterValues() {
+        // Splitting on the first `=` only preserves unencoded `=` in base64
+        // keys or query-bearing server URLs.
+        let config = AppleQrParser.parse(
+            uriString: "branchdam://?server=https://dam.example.com?tenant=main&key=abc=def==&agent=phone=1"
+        )
+        XCTAssertNotNil(config)
+        XCTAssertEqual(config?.serverUrl, "https://dam.example.com?tenant=main")
+        XCTAssertEqual(config?.apiKey, "abc=def==")
+        XCTAssertEqual(config?.agentId, "phone=1")
+    }
+
+    func testParseStripsOnlyLeadingBranchdamPrefix() {
+        // A literal `branchdam://` appearing inside a parameter value must
+        // not be stripped when removing the leading URI scheme.
+        let config = AppleQrParser.parse(
+            uriString: "branchdam://?server=https://dam.example.com/branchdam://relay&key=branchdam://secret&agent=phone"
+        )
+        XCTAssertNotNil(config)
+        XCTAssertEqual(config?.serverUrl, "https://dam.example.com/branchdam://relay")
+        XCTAssertEqual(config?.apiKey, "branchdam://secret")
+        XCTAssertEqual(config?.agentId, "phone")
+    }
+
+    func testParseRejectsParameterWithoutEquals() {
+        XCTAssertNil(AppleQrParser.parse(uriString: "branchdam://?server=https://dam.example.com&malformed"))
+    }
+
     func testParseEncodedAndUnencodedFormsAgree() {
         // The two payload shapes (encoded by the server vs. unencoded in
         // some test fixtures) must yield identical ApplePairingConfig values.

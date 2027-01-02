@@ -153,4 +153,74 @@ final class PairingControllerTests: XCTestCase {
         XCTAssertEqual(PairingUiState(.connected("https://x")), .connected("https://x"))
         XCTAssertEqual(PairingUiState(.failed("nope")), .failed("nope"))
     }
+
+    func testPairRejectsInvalidUrlsWithoutModifyingKeychainOrDefaults() async {
+        let service = "PairingControllerTests.invalidUrl.\(UUID().uuidString)"
+        let keychain = AppleKeychain(service: service)
+        defer { keychain.deleteAll() }
+
+        let suiteName = "PairingControllerTests.invalidUrl.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let originalUrl = "https://existing.example.com"
+        let originalKey = "existing-api-key" // pragma: allowlist secret
+        let originalAgent = "existing-agent"
+
+        XCTAssertNoThrow(
+            try PairingCredentialStore(store: keychain).save(apiKey: originalKey, agentId: originalAgent)
+        )
+        defaults.set(originalUrl, forKey: BranchDamKeys.serverUrl.rawValue)
+        defaults.set(originalUrl, forKey: BranchDamKeys.pairedServerUrl.rawValue)
+
+        let cases: [(url: String, isDebug: Bool)] = [
+            ("http://attacker.example.com", true),
+            ("http://attacker.example.com", false),
+            ("http://localhost:8080", false),
+            ("javascript:alert(1)", true),
+            ("file:///etc/passwd", true),
+            ("   ", false),
+        ]
+
+        for testCase in cases {
+            let result = await PairingController.pair(
+                url: testCase.url,
+                key: "attacker-key", // pragma: allowlist secret
+                agentId: "attacker-agent",
+                store: keychain,
+                defaults: defaults,
+                isDebug: testCase.isDebug
+            )
+
+            guard case .failed(let message) = result else {
+                XCTFail("Expected failure for \(testCase.url) (isDebug=\(testCase.isDebug)), got \(result)")
+                continue
+            }
+            XCTAssertFalse(message.isEmpty)
+            XCTAssertEqual(
+                keychain.getString(account: PairingCredentialStore.apiKeyAccount),
+                originalKey,
+                "Keychain API key must stay untouched for \(testCase.url)"
+            )
+            XCTAssertEqual(
+                keychain.getString(account: PairingCredentialStore.agentIdAccount),
+                originalAgent,
+                "Keychain agent ID must stay untouched for \(testCase.url)"
+            )
+            XCTAssertEqual(
+                defaults.string(forKey: BranchDamKeys.serverUrl.rawValue),
+                originalUrl,
+                "UserDefaults serverUrl must stay untouched for \(testCase.url)"
+            )
+            XCTAssertEqual(
+                defaults.string(forKey: BranchDamKeys.pairedServerUrl.rawValue),
+                originalUrl,
+                "UserDefaults pairedServerUrl must stay untouched for \(testCase.url)"
+            )
+            XCTAssertTrue(
+                PairingStatus.isPaired(defaults: defaults),
+                "PairingStatus must stay paired for \(testCase.url)"
+            )
+        }
+    }
 }
