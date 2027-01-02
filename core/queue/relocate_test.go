@@ -129,3 +129,63 @@ func TestRepointPendingUploadLeavesOtherStatesAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestRerootedPathRejectsTraversal(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "new", "staged_media")
+	write := func(path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("bytes"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	outsideSibling := filepath.Join(dir, "new", "secret.jpg")
+	outsideParent := filepath.Join(dir, "outside.jpg")
+	insideOK := filepath.Join(root, "ok.jpg")
+	insideDotDotPrefix := filepath.Join(root, "..valid.jpg")
+	write(outsideSibling)
+	write(outsideParent)
+	write(insideOK)
+	write(insideDotDotPrefix)
+
+	roots := map[string]string{"staged_media": root}
+
+	rejected := []struct {
+		name string
+		path string
+	}{
+		{"parent traversal", "/old/staged_media/../secret.jpg"},
+		{"nested traversal", "/old/staged_media/a/../../secret.jpg"},
+		{"multi-level traversal", "/old/staged_media/../../outside.jpg"},
+		{"bare dotdot", "/old/staged_media/.."},
+		{"absolute rel via double slash", "/old/staged_media//ok.jpg"},
+	}
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			if moved, ok := rerootedPath(tc.path, roots); ok {
+				t.Errorf("rerootedPath(%q) = %q, true; want rejected", tc.path, moved)
+			}
+		})
+	}
+
+	accepted := []struct {
+		name string
+		path string
+		want string
+	}{
+		{"normal file", "/old/staged_media/ok.jpg", insideOK},
+		{"filename starting with dotdot", "/old/staged_media/..valid.jpg", insideDotDotPrefix},
+	}
+	for _, tc := range accepted {
+		t.Run(tc.name, func(t *testing.T) {
+			moved, ok := rerootedPath(tc.path, roots)
+			if !ok || moved != tc.want {
+				t.Errorf("rerootedPath(%q) = (%q, %v), want (%q, true)", tc.path, moved, ok, tc.want)
+			}
+		})
+	}
+}

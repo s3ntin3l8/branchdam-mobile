@@ -27,6 +27,11 @@ type Config struct {
 	APIKey        string
 	AgentID       string
 	ClientVersion string
+	// HTTPTimeout overrides the default 30s timeout on the default API
+	// httpClient when > 0. Ignored when HTTPClient is injected.
+	// UploadClient always keeps Timeout: 0 (request context controls upload
+	// cancellation/deadlines).
+	HTTPTimeout time.Duration
 	// HTTPClient, when set, replaces the default API client as-is. It must
 	// set CheckRedirect: refuseUnsafeRedirect itself; otherwise net/http
 	// follows redirects to any host and copies X-API-Key onto them.
@@ -79,15 +84,23 @@ func (c *Client) SetServerObserver(f func(serverID, apiKey string)) {
 	c.serverObserver = f
 }
 
+func newDefaultTransport() *http.Transport {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	return tr
+}
+
 func New(cfg Config) *Client {
 	baseURL := strings.TrimRight(cfg.BaseURL, "/")
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
+		timeout := 30 * time.Second
+		if cfg.HTTPTimeout > 0 {
+			timeout = cfg.HTTPTimeout
+		}
 		httpClient = &http.Client{
-			Timeout: 30 * time.Second,
-			Transport: &http.Transport{
-				TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
-			},
+			Timeout:       timeout,
+			Transport:     newDefaultTransport(),
 			CheckRedirect: refuseUnsafeRedirect,
 		}
 	}
@@ -96,10 +109,8 @@ func New(cfg Config) *Client {
 		// Upload transfers rely on request context for deadline/cancellation
 		// rather than a static 30s client-level timeout that would cut off large media streams.
 		uploadClient = &http.Client{
-			Timeout: 0,
-			Transport: &http.Transport{
-				TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
-			},
+			Timeout:       0,
+			Transport:     newDefaultTransport(),
 			CheckRedirect: refuseUnsafeRedirect,
 		}
 	}
@@ -110,6 +121,19 @@ func New(cfg Config) *Client {
 		clientVersion: cfg.ClientVersion,
 		httpClient:    httpClient,
 		uploadClient:  uploadClient,
+	}
+}
+
+// Close releases idle HTTP connections held by both the API and upload clients.
+func (c *Client) Close() {
+	if c == nil {
+		return
+	}
+	if c.httpClient != nil {
+		c.httpClient.CloseIdleConnections()
+	}
+	if c.uploadClient != nil {
+		c.uploadClient.CloseIdleConnections()
 	}
 }
 

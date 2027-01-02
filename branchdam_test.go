@@ -1,9 +1,13 @@
 package branchdam
 
 import (
+	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestVersionNonEmpty(t *testing.T) {
@@ -234,5 +238,40 @@ func TestBindingOpenReleaseRefusesCleartext(t *testing.T) {
 	}
 	if err := BindingOpen(filepath.Join(t.TempDir(), "engine.db"), "https://dam.example.com", "key", "agent", "test", ""); err != nil {
 		t.Fatalf("BindingOpen(https): %v", err)
+	}
+}
+
+func TestNewEngineHTTPTimeoutSecWired(t *testing.T) {
+	done := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-done:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(done)
+
+	e, err := NewEngine(EngineOptions{
+		DBPath:            filepath.Join(t.TempDir(), "engine.db"),
+		BaseURL:           srv.URL,
+		APIKey:            "test-key",
+		AgentID:           "test-agent",
+		HTTPTimeoutSec:    1,
+		DevCleartextHosts: []string{"127.0.0.1"},
+	})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	defer func() { _ = e.Close() }()
+
+	start := time.Now()
+	_, err = e.client.Handshake(context.Background(), "")
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("Handshake succeeded against stalled server, want timeout error")
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("Handshake took %v, want ~1s from HTTPTimeoutSec", elapsed)
 	}
 }
