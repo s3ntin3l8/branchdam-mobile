@@ -1,4 +1,5 @@
 import Combine
+import os
 import SwiftUI
 import UserNotifications
 
@@ -40,11 +41,19 @@ final class SyncStatusViewModel: ObservableObject {
     /// not announced.
     @Published var showsNotificationsDeniedHint = false
 
+    struct ProgressPollSnapshot: Sendable {
+        let progress: ActiveUploadProgress?
+        let pending: Int64
+        let storage: ServerSpaceStatus
+    }
+
     private static let lastSyncTimeKey = BranchDamKeys.lastSyncTime.rawValue
     private let defaults: UserDefaults
     private let readRequiredClientVersion: () async -> String
     private let countFailedUploads: @Sendable () async -> Int64?
-    private var pollingTask: Task<Void, Never>? = nil
+    private let pollingTask = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+    private let pollProgress: @Sendable () -> ProgressPollSnapshot
+    private let pollIntervalNanoseconds: UInt64
     private var isCancelled = false
     private var handshakeObserver: AnyCancellable? = nil
     private let importer: AppleCameraRollImportNotifier
@@ -66,13 +75,23 @@ final class SyncStatusViewModel: ObservableObject {
         // reference as non-Sendable.
         notificationsDenied: @escaping @Sendable () async -> Bool = {
             await SyncStatusViewModel.systemNotificationsDenied()
-        }
+        },
+        pollProgress: @escaping @Sendable () -> ProgressPollSnapshot = {
+            ProgressPollSnapshot(
+                progress: BranchDamCoreBridge.shared.getActiveUploadProgress(),
+                pending: BranchDamCoreBridge.shared.countPendingUploads() ?? 0,
+                storage: BranchDamCoreBridge.shared.serverStorage()
+            )
+        },
+        pollIntervalNanoseconds: UInt64 = 500_000_000
     ) {
         self.defaults = defaults
         self.readRequiredClientVersion = readRequiredClientVersion
         self.countFailedUploads = countFailedUploads
         self.importer = importer
         self.notificationsDenied = notificationsDenied
+        self.pollProgress = pollProgress
+        self.pollIntervalNanoseconds = pollIntervalNanoseconds
         // Handshakes also happen in syncs this screen did not start (card
         // import, background task), and `onAppear` does not fire again when
         // the app returns to the foreground.
@@ -83,6 +102,18 @@ final class SyncStatusViewModel: ObservableObject {
                 Task { @MainActor in await self?.reloadRequiredClientVersion() }
             }
         refresh()
+    }
+
+    deinit {
+        pollingTask.withLock { task in
+            task?.cancel()
+            task = nil
+        }
+    }
+
+    /// Exposed for tests to observe polling task termination on deallocation.
+    var currentPollingTask: Task<Void, Never>? {
+        pollingTask.withLock { $0 }
     }
 
     /// The reader answers "" while the engine is closed.
@@ -333,28 +364,37 @@ final class SyncStatusViewModel: ObservableObject {
         return String(localized: "Item \(min(max(itemIndex, 1), totalItems)) of \(totalItems)")
     }
 
-    private func startProgressPolling() {
+    func startProgressPolling() {
         stopProgressPolling()
-        pollingTask = Task.detached(priority: .utility) {
+        let pollProgress = self.pollProgress
+        let pollIntervalNanoseconds = self.pollIntervalNanoseconds
+        let task = Task.detached(priority: .utility) { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 500_000_000)
+                try? await Task.sleep(nanoseconds: pollIntervalNanoseconds)
                 if Task.isCancelled { break }
-                let progress = BranchDamCoreBridge.shared.getActiveUploadProgress()
-                let pending = BranchDamCoreBridge.shared.countPendingUploads() ?? 0
-                let storage = BranchDamCoreBridge.shared.serverStorage()
-                await MainActor.run { [weak self] in
-                    guard let self = self else { return }
-                    self.activeProgress = progress
-                    self.pendingCount = pending
-                    self.serverStorage = storage
+                guard self != nil else { break }
+                let snapshot = pollProgress()
+                let alive = await MainActor.run { [weak self] () -> Bool in
+                    guard let self else { return false }
+                    self.activeProgress = snapshot.progress
+                    self.pendingCount = snapshot.pending
+                    self.serverStorage = snapshot.storage
+                    return true
                 }
+                if !alive { break }
             }
+        }
+        pollingTask.withLock { current in
+            current?.cancel()
+            current = task
         }
     }
 
     private func stopProgressPolling() {
-        pollingTask?.cancel()
-        pollingTask = nil
+        pollingTask.withLock { task in
+            task?.cancel()
+            task = nil
+        }
     }
 
     func formatSpeed(_ speedBytesPerSec: Double) -> String {

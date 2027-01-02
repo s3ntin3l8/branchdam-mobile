@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import BranchDAM
 
@@ -305,5 +306,49 @@ final class SyncStatusViewModelTests: XCTestCase {
         XCTAssertFalse(engine.isImportSuppressed(localID: "B"))
         XCTAssertTrue(engine.enqueued.isEmpty)
         XCTAssertEqual(vm.pendingImports.map(\.localId), ["B"])
+    }
+
+    @MainActor
+    func testDeallocatingViewModelStopsProgressPolling() async {
+        let polls = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let firstPoll = expectation(description: "polling started")
+        let engine = FakePendingImportEngine()
+        var vm: SyncStatusViewModel? = SyncStatusViewModel(
+            importer: AppleCameraRollImportNotifier(
+                engine: engine,
+                stager: FakeAssetStager(),
+                budget: .open(),
+                approvals: .ephemeral(),
+                afterImport: { _, _ in }
+            ),
+            notificationsDenied: { false },
+            pollProgress: {
+                let count = polls.withLock { n -> Int in
+                    n += 1
+                    return n
+                }
+                if count == 1 {
+                    firstPoll.fulfill()
+                }
+                return SyncStatusViewModel.ProgressPollSnapshot(
+                    progress: nil,
+                    pending: 0,
+                    storage: .unknown
+                )
+            },
+            pollIntervalNanoseconds: 5_000_000
+        )
+        await vm?.reloadPendingImports()
+        vm?.startProgressPolling()
+        await fulfillment(of: [firstPoll], timeout: 5)
+
+        let task = vm?.currentPollingTask
+        XCTAssertNotNil(task)
+        weak var weakVM = vm
+        vm = nil
+
+        await task?.value
+        XCTAssertNil(weakVM)
+        XCTAssertTrue(task?.isCancelled == true)
     }
 }

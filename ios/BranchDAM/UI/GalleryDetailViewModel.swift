@@ -15,17 +15,16 @@ struct PhotoKitGalleryDetailMediaLibrary: GalleryDetailMediaLibrary {
 
     func fullImage() async -> UIImage? {
         let options = PHImageRequestOptions()
-        // One callback only, so the continuation resumes exactly once.
         options.deliveryMode = .highQualityFormat
         options.isNetworkAccessAllowed = true
-        return await withCheckedContinuation { continuation in
+        return await PhotoKitRequest.image { resume in
             PHImageManager.default().requestImage(
                 for: asset,
                 targetSize: PHImageManagerMaximumSize,
                 contentMode: .aspectFit,
                 options: options
             ) { image, _ in
-                continuation.resume(returning: image)
+                resume(image)
             }
         }
     }
@@ -34,9 +33,9 @@ struct PhotoKitGalleryDetailMediaLibrary: GalleryDetailMediaLibrary {
         let options = PHVideoRequestOptions()
         options.deliveryMode = .highQualityFormat
         options.isNetworkAccessAllowed = true
-        return await withCheckedContinuation { continuation in
+        return await PhotoKitRequest.image { resume in
             PHImageManager.default().requestPlayerItem(forVideo: asset, options: options) { item, _ in
-                continuation.resume(returning: item)
+                resume(item)
             }
         }
     }

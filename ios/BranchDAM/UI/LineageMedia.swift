@@ -94,17 +94,16 @@ struct PhotoKitLineageMediaLibrary: LineageMediaLibrary {
     func image(localId: String) async -> UIImage? {
         guard let asset = Self.asset(localId: localId) else { return nil }
         let options = PHImageRequestOptions()
-        // One callback only, so the continuation resumes exactly once.
         options.deliveryMode = .highQualityFormat
         options.isNetworkAccessAllowed = true
-        return await withCheckedContinuation { continuation in
+        return await PhotoKitRequest.image { resume in
             PHImageManager.default().requestImage(
                 for: asset,
                 targetSize: CGSize(width: 1024, height: 1024),
                 contentMode: .aspectFit,
                 options: options
             ) { image, _ in
-                continuation.resume(returning: image)
+                resume(image)
             }
         }
     }
@@ -113,12 +112,12 @@ struct PhotoKitLineageMediaLibrary: LineageMediaLibrary {
         guard let resource = Self.resource(localId: localId, index: resourceIndex) else { return nil }
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
-        return await withCheckedContinuation { continuation in
+        return await PhotoKitRequest.resourceData { resume in
             let buffer = NSMutableData()
-            PHAssetResourceManager.default().requestData(for: resource, options: options, dataReceivedHandler: { chunk in
+            return PHAssetResourceManager.default().requestData(for: resource, options: options, dataReceivedHandler: { chunk in
                 buffer.append(chunk)
             }, completionHandler: { error in
-                continuation.resume(returning: error == nil ? buffer as Data : nil)
+                resume(error == nil ? buffer as Data : nil)
             })
         }
     }
@@ -198,9 +197,9 @@ struct LineageVideoSheet: View {
         guard let asset = PhotoKitLineageMediaLibrary.asset(localId: localId) else { return nil }
         let options = PHVideoRequestOptions()
         options.isNetworkAccessAllowed = true
-        return await withCheckedContinuation { continuation in
+        return await PhotoKitRequest.image { resume in
             PHImageManager.default().requestPlayerItem(forVideo: asset, options: options) { item, _ in
-                continuation.resume(returning: item)
+                resume(item)
             }
         }
     }

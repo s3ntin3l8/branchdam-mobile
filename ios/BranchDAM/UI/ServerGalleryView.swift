@@ -114,18 +114,17 @@ struct ServerAssetImages: Sendable {
               let asset = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil).firstObject else {
             return nil
         }
-        return await withCheckedContinuation { continuation in
+        return await PhotoKitRequest.image { resume in
             let options = PHImageRequestOptions()
-            // Calls the handler exactly once.
             options.deliveryMode = .highQualityFormat
             options.isNetworkAccessAllowed = false
-            PHImageManager.default().requestImage(
+            return PHImageManager.default().requestImage(
                 for: asset,
                 targetSize: CGSize(width: 600, height: 600),
                 contentMode: .aspectFit,
                 options: options
             ) { image, _ in
-                continuation.resume(returning: image)
+                resume(image)
             }
         }
     }

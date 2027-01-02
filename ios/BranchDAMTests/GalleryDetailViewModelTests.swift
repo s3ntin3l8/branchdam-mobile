@@ -1,5 +1,7 @@
-import XCTest
 import AVKit
+import os
+import Photos
+import XCTest
 @testable import BranchDAM
 
 private struct FakeGalleryDetailMediaLibrary: GalleryDetailMediaLibrary {
@@ -102,5 +104,157 @@ final class GalleryDetailViewModelTests: XCTestCase {
         let unknown = model(isVideo: false, library: FakeGalleryDetailMediaLibrary())
         await unknown.loadBlake3()
         XCTAssertEqual(unknown.blake3Hash, "Not hashed")
+    }
+}
+
+final class PhotoKitRequestTests: XCTestCase {
+
+    func testDuplicateCallbacksResumeOnlyOnce() async {
+        let result: String? = await PhotoKitRequest.perform(
+            invalidID: PHInvalidImageRequestID,
+            cancel: { _ in }
+        ) { resume in
+            resume("first")
+            resume("second")
+            DispatchQueue.global().async {
+                resume("third")
+            }
+            return 1
+        }
+        XCTAssertEqual(result, "first")
+    }
+
+    func testConcurrentDuplicateCallbacksDoNotCrash() async {
+        let result: Int? = await PhotoKitRequest.perform(
+            invalidID: PHInvalidImageRequestID,
+            cancel: { _ in }
+        ) { resume in
+            for i in 1...8 {
+                DispatchQueue.global().async {
+                    resume(i)
+                }
+            }
+            return 2
+        }
+        XCTAssertNotNil(result)
+    }
+
+    func testTaskCancellationCancelsRequestIDAndIgnoresLateCallback() async {
+        let cancelledIDs = OSAllocatedUnfairLock<[PHImageRequestID]>(initialState: [])
+        let lateResume = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+        let started = expectation(description: "request started")
+        let cancelled = expectation(description: "request cancelled")
+
+        let task = Task<String?, Never> {
+            await PhotoKitRequest.perform(
+                invalidID: PHInvalidImageRequestID,
+                cancel: { id in
+                    cancelledIDs.withLock { $0.append(id) }
+                    cancelled.fulfill()
+                }
+            ) { resume in
+                lateResume.withLock { $0 = { resume("late") } }
+                started.fulfill()
+                return 42
+            }
+        }
+
+        await fulfillment(of: [started], timeout: 5)
+        task.cancel()
+        let result = await task.value
+        await fulfillment(of: [cancelled], timeout: 5)
+
+        XCTAssertNil(result)
+        XCTAssertEqual(cancelledIDs.withLock { $0 }, [42])
+
+        // A late callback from PhotoKit after cancellation must be a safe no-op.
+        lateResume.withLock { $0 }?()
+    }
+
+    func testPreCancelledTaskSkipsStartingRequest() async {
+        let started = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let cancelledIDs = OSAllocatedUnfairLock<[PHImageRequestID]>(initialState: [])
+
+        let task = Task<String?, Never> {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await PhotoKitRequest.perform(
+                invalidID: PHInvalidImageRequestID,
+                cancel: { id in
+                    cancelledIDs.withLock { $0.append(id) }
+                }
+            ) { _ in
+                started.withLock { $0 = true }
+                return 99
+            }
+        }
+
+        let result = await task.value
+        XCTAssertNil(result)
+        XCTAssertFalse(started.withLock { $0 })
+        XCTAssertTrue(cancelledIDs.withLock { $0 }.isEmpty)
+    }
+
+    func testCancellationDuringStartStillCancelsReturnedRequestID() async {
+        let cancelledIDs = OSAllocatedUnfairLock<[PHImageRequestID]>(initialState: [])
+        let cancelled = expectation(description: "request cancelled")
+
+        let task = Task<String?, Never> {
+            await PhotoKitRequest.perform(
+                invalidID: PHInvalidImageRequestID,
+                cancel: { id in
+                    cancelledIDs.withLock { $0.append(id) }
+                    cancelled.fulfill()
+                }
+            ) { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                return 77
+            }
+        }
+
+        let result = await task.value
+        await fulfillment(of: [cancelled], timeout: 5)
+        XCTAssertNil(result)
+        XCTAssertEqual(cancelledIDs.withLock { $0 }, [77])
+    }
+
+    func testInvalidRequestIDIsNeverPassedToCancel() async {
+        let cancelledIDs = OSAllocatedUnfairLock<[PHImageRequestID]>(initialState: [])
+
+        let task = Task<String?, Never> {
+            await PhotoKitRequest.perform(
+                invalidID: PHInvalidImageRequestID,
+                cancel: { id in
+                    cancelledIDs.withLock { $0.append(id) }
+                }
+            ) { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                return PHInvalidImageRequestID
+            }
+        }
+
+        let result = await task.value
+        XCTAssertNil(result)
+        XCTAssertTrue(cancelledIDs.withLock { $0 }.isEmpty)
+    }
+
+    func testCompletedRequestIsNotCancelledAfterwards() async {
+        let cancelledIDs = OSAllocatedUnfairLock<[PHImageRequestID]>(initialState: [])
+
+        let task = Task<String?, Never> {
+            await PhotoKitRequest.perform(
+                invalidID: PHInvalidImageRequestID,
+                cancel: { id in
+                    cancelledIDs.withLock { $0.append(id) }
+                }
+            ) { resume in
+                resume("done")
+                withUnsafeCurrentTask { $0?.cancel() }
+                return 55
+            }
+        }
+
+        let result = await task.value
+        XCTAssertEqual(result, "done")
+        XCTAssertTrue(cancelledIDs.withLock { $0 }.isEmpty)
     }
 }
