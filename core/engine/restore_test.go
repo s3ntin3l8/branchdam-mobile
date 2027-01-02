@@ -203,3 +203,63 @@ func TestEnqueueRestore_NeverDeleted(t *testing.T) {
 		t.Fatal("restore queued")
 	}
 }
+
+// When SubmitEvent fails for a delete event, local_deleted and deleted_scope
+// must remain unstamped so restoring the photo drops the unsent delete without
+// queueing a spurious EVENT_NODE_RESTORED.
+func TestEnqueueRestore_FailedDeleteSubmitDoesNotQueueRestore(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+	}{
+		{name: "500", status: http.StatusInternalServerError},
+		{name: "400", status: http.StatusBadRequest},
+		{name: "401", status: http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, q, srv := newEventTestEngine(t)
+			srv.status = tc.status
+			srv.body = `{"error":"boom"}`
+			recordMedia(t, q, "L1", parentNodeUUID)
+			delID := enqueueScopedDelete(t, q, "L1", DeleteScopeEverywhere)
+
+			_, _ = eng.SyncEvents(t.Context(), 10)
+
+			var localDeleted int
+			var deletedScope string
+			if err := q.DB().QueryRow(`SELECT local_deleted, deleted_scope FROM local_media_state WHERE local_id = 'L1'`).Scan(&localDeleted, &deletedScope); err != nil {
+				t.Fatalf("query local_media_state: %v", err)
+			}
+			if localDeleted != 0 || deletedScope != "" {
+				t.Fatalf("after failed SubmitEvent: local_deleted=%d deleted_scope=%q, want 0 and empty", localDeleted, deletedScope)
+			}
+
+			if got := enqueueRestore(t, eng, "L1"); got != "" {
+				t.Fatalf("EnqueueRestore = %q, want empty (no spurious EVENT_NODE_RESTORED)", got)
+			}
+			if _, err := q.GetEvent(delID); err == nil {
+				t.Errorf("unsent delete event %d was not dropped by EnqueueRestore", delID)
+			}
+		})
+	}
+}
+
+// actionSkip deletes (e.g. a shared node with another live copy) still mark
+// local_deleted = 1 with empty deleted_scope so deleting the last copy sends.
+func TestPlanNodeDeleted_ActionSkipMarksLocalDeletedWithEmptyScope(t *testing.T) {
+	eng, q, _ := newEventTestEngine(t)
+	recordMedia(t, q, "L1", parentNodeUUID)
+	recordMedia(t, q, "L2", parentNodeUUID)
+	enqueueScopedDelete(t, q, "L1", DeleteScopeEverywhere)
+
+	syncEvents(t, eng, 10)
+
+	var localDeleted int
+	var deletedScope string
+	if err := q.DB().QueryRow(`SELECT local_deleted, deleted_scope FROM local_media_state WHERE local_id = 'L1'`).Scan(&localDeleted, &deletedScope); err != nil {
+		t.Fatalf("query local_media_state: %v", err)
+	}
+	if localDeleted != 1 || deletedScope != "" {
+		t.Fatalf("after skipped delete: local_deleted=%d deleted_scope=%q, want 1 and empty", localDeleted, deletedScope)
+	}
+}

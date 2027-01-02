@@ -2,7 +2,9 @@ package branchdam
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/s3ntin3l8/branchdam-mobile/core/capturetime"
 	"strings"
@@ -710,7 +712,7 @@ func BindingLookupBlake3ForLocalID(localID string) (string, error) {
 	state, lookupErr := e.queue.GetMediaByLocalID(localID)
 	if lookupErr != nil {
 		// sql.ErrNoRows is the "no prior ingest" case; not an error.
-		if strings.Contains(lookupErr.Error(), "sql: no rows in result set") {
+		if errors.Is(lookupErr, sql.ErrNoRows) {
 			return "", nil
 		}
 		return "", lookupErr
