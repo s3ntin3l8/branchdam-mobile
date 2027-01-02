@@ -951,8 +951,8 @@ func BindingServerStorage() (string, error) {
 }
 
 // BindingCountFailedUploads returns the number of uploads that used up their
-// retries (not part of BindingCountPendingUploads). The Android Sync screen
-// shows it; the iOS one is wired up in issue #614.
+// retries (not part of BindingCountPendingUploads). The Android and iOS Sync
+// screens show it.
 func BindingCountFailedUploads() (int64, error) {
 	e, release, err := acquireBindingEngine()
 	if err != nil {

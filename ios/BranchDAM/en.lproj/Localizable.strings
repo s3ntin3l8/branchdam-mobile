@@ -389,6 +389,7 @@
 
 /* Sync tab: photos waiting for an import decision (SyncStatusView) */
 /* "%lld photos and videos are waiting to be imported" has plural forms: Localizable.stringsdict */
+"Nothing was changed. Try again." = "Nothing was changed. Try again.";
 "Notifications are off" = "Notifications are off";
 "You won't be told about new photos. Photos waiting for your decision are listed on this screen." = "You won't be told about new photos. Photos waiting for your decision are listed on this screen.";
 
